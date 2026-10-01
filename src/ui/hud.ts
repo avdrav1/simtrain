@@ -190,13 +190,16 @@ export class Hud {
     if (!goal) return;
     const names = this.world.towns.map((t) => t.name);
     const list = `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+    const railway = this.world.trains.find((t) => t.railway);
+    const depotStop = railway?.stops.find((s) => s.freight === "unload");
+    const depot = depotStop ? this.world.stations.get(depotStop.stationId) : undefined;
     this.openModal(
       "Connect the towns",
       [
         `Link ${list} by rail before the end of Day ${goal.deadlineDay}.`,
         "A town counts as connected once one of your trains runs between it and another town. A station serves a town when it is within the outlined area around it (shown while the Station tool is selected).",
         `Factories make ${FACTORY_OUTPUT} t of materials an hour into the yard of any station within their orange outline. Freight trains set to Load there carry the materials to stations set to Unload, where they stockpile. Nothing uses the stockpiles yet; freight is optional for this goal.`,
-        `The main line runs off the map at both ends. A train that stops at either end leaves the map and comes back ${OFF_MAP_MINUTES} minutes later; a freight train comes back full of materials.`,
+        `The main line runs off the map at both ends. The railway's ${railway?.name ?? "Main Line"} train brings materials in and unloads them at ${depot?.name ?? "its depot"}; carry them on from there with your own freight trains. Your trains can also stop at either end of the line: they leave the map and come back ${OFF_MAP_MINUTES} minutes later, freight trains full of materials.`,
         `You have ${formatMoney(goal.startingFunds)} and no income yet. Track costs ${formatMoney(COSTS.track)} a tile (+${formatMoney(COSTS.clearing)} to clear woods), stations ${formatMoney(COSTS.station)}, a 1-car train ${formatMoney(trainCost(1))}. Removing a train refunds half its price; demolition refunds nothing.`,
         "The clock is stopped while this is open. You can build while paused.",
       ],
@@ -293,6 +296,32 @@ export class Hud {
       status.textContent = describeTrain(this.world, train);
       cargo.textContent = `Carrying ${train.cargo} of ${cargoCapacity(train)} t of materials`;
     };
+    if (train.railway) {
+      const swatch = el("span", { className: "swatch" });
+      swatch.style.background = `#${train.color.toString(16).padStart(6, "0")}`;
+      const stopName = (stationId: number) => this.world.stations.get(stationId)?.name ?? "?";
+      this.panel.append(
+        el("h2", {}, [swatch, train.name]),
+        el("div", { className: "meta" }, [`Freight train run by the railway, ${train.cars} cars`]),
+        status,
+        cargo,
+        el("p", { className: "hint" }, [
+          "It brings materials in from off the map at each end of the main line and unloads them at the depot. It is not yours: you cannot sell it or change its timetable, and it shares the main line with your trains.",
+        ]),
+        el("h3", {}, ["Timetable"]),
+        el(
+          "ol",
+          {},
+          train.stops.map((s, i) =>
+            el("li", { className: i === train.stopIndex ? "current" : "" }, [
+              stopName(s.stationId),
+              s.freight === "unload" ? " — unload" : "",
+            ]),
+          ),
+        ),
+      );
+      return;
+    }
     const draft: Array<{ stationId: number; dwell: string; departures: string; freight: FreightAction }> = train.stops.map((s) => ({
       stationId: s.stationId,
       dwell: String(s.dwell),
@@ -473,6 +502,9 @@ export class Hud {
             ? "Not near any town, so trains calling here do not count towards the goal."
             : `Serves ${this.world.towns.find((t) => t.id === station.townId)?.name ?? "?"}.`,
       ]),
+      ...this.world.trains
+        .filter((t) => t.railway && t.stops.some((s) => s.stationId === id && s.freight === "unload"))
+        .map((t) => el("p", { className: "hint" }, [`${t.name} unloads materials from off the map here; it cannot be removed.`])),
       factory
         ? el("p", { className: "hint" }, [
             "Collects materials from ",

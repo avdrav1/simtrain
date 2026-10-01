@@ -11,7 +11,7 @@ import { type Result, STATION_LENGTH, type Station, World, axisOf } from "./worl
  * with a clear message rather than half-loaded, because a misread save silently corrupts a game.
  */
 export const SAVE_FORMAT = "simtrain-save";
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 
 const TERRAIN_CODE: Record<Terrain, string> = { grass: "g", water: "w", forest: "f" };
 const TERRAIN_BY_CODE: Record<string, Terrain> = { g: "grass", w: "water", f: "forest" };
@@ -30,6 +30,7 @@ const saveSchema = z.object({
   height: z.number().int().min(1).max(512),
   terrain: z.string().regex(/^[gwf]*$/),
   track: z.string().regex(/^[0-9a-f]*$/),
+  mainLine: z.array(tile),
   time: minutes,
   nextStationId: z.number().int().positive(),
   nextTrainId: z.number().int().positive(),
@@ -97,6 +98,7 @@ const saveSchema = z.object({
       retryAt: minutes,
       blockedBy: z.number().int().positive().nullable(),
       lastTownId: z.number().int().positive().nullable(),
+      railway: z.boolean(),
     }),
   ),
 });
@@ -121,6 +123,7 @@ export function serializeWorld(world: World): SaveData {
     height: world.height,
     terrain: world.terrain.map((t) => TERRAIN_CODE[t]).join(""),
     track: Array.from(world.track, (m) => m.toString(16)).join(""),
+    mainLine: [...world.mainLine].sort((a, b) => a - b),
     time: world.time,
     nextStationId: world.nextStationId,
     nextTrainId: world.nextTrainId,
@@ -155,6 +158,7 @@ export function serializeWorld(world: World): SaveData {
       retryAt: t.retryAt,
       blockedBy: t.blockedBy,
       lastTownId: t.lastTownId,
+      railway: t.railway,
     })),
   };
 }
@@ -271,10 +275,13 @@ export function deserializeWorld(json: unknown): Result<World> {
       retryAt: t.retryAt,
       blockedBy: t.blockedBy,
       lastTownId: t.lastTownId,
+      railway: t.railway,
     };
     world.trains.push(train);
   }
 
+  if (!data.mainLine.every((t) => inMap(t) && world.track[t] !== 0)) return damaged("the main line has no track");
+  for (const t of data.mainLine) world.mainLine.add(t);
   if (data.goal && !data.goal.connected.every((id) => townExists(id))) return damaged("goal names a missing town");
   world.time = data.time;
   world.money = data.money;

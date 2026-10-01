@@ -168,4 +168,23 @@ describe("the line off the map", () => {
     const train = unwrap(world.addTrain(exit.id, 1, "freight"));
     expect(world.setTimetable(train.id, [{ stationId: exit.id, dwell: 0, departures: [], freight: "load" }]).ok).toBe(false);
   });
+
+  it("runs the railway's own train for free, and keeps it, its depot and the main line out of the player's hands", () => {
+    const { world, exit, yard } = mainLine();
+    for (let x = 0; x <= 20; x++) world.mainLine.add(world.index(x, 6));
+    world.money = 1_000_000;
+    const train = unwrap(
+      world.addRailwayTrain(exit.id, 3, "Main Line", [
+        { stationId: exit.id, dwell: 0, departures: [] },
+        { stationId: yard.id, dwell: 10, departures: [], freight: "unload" },
+      ]),
+    );
+    expect(world.money).toBe(1_000_000);
+    expect(world.removeTrain(train.id).ok).toBe(false);
+    expect(world.setTimetable(train.id, []).ok).toBe(false);
+    expect(world.bulldoze(18, 6).ok).toBe(false);
+    expect(world.bulldoze(10, 6).ok).toBe(false);
+    runUntil(world, () => yard.stock > 0, 4 * 60);
+    expect(yard.stock).toBe(3 * WAGON_CAPACITY);
+  });
 });

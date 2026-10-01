@@ -241,7 +241,8 @@ button.primary {
   white-space: nowrap;
 }
 
-.panel .stop.current {
+.panel .stop.current,
+.panel li.current {
   background: rgba(61, 110, 168, 0.35);
 }
 

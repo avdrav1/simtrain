@@ -14,9 +14,10 @@ function run(world: World, minutes: number): void {
 }
 
 /**
- * A busy little network on a goal map: two towns, a quarry, a main line with two spurs, four stations,
- * an exit off the south edge and four trains mid-journey, so a save carries money, goal progress, each
- * train's last town, materials in a yard and aboard a freight train, and a train off the map.
+ * A busy little network on a goal map: two towns, a quarry, a line with two spurs, four stations, an
+ * exit off the south edge on a stretch of railway main line, and four trains mid-journey, so a save
+ * carries money, goal progress, each train's last town, materials in a yard and aboard a freight
+ * train, and the railway's own train off the map.
  */
 function busyWorld(): World {
   const world = new World(30, 20);
@@ -55,14 +56,14 @@ function busyWorld(): World {
       { stationId: west.id, dwell: 2, departures: [], freight: "unload" },
     ]),
   );
-  const away = unwrap(world.addTrain(south.id, 1, "freight"));
-  unwrap(
-    world.setTimetable(away.id, [
+  const railway = unwrap(
+    world.addRailwayTrain(south.id, 1, "Main Line", [
       { stationId: south.id, dwell: 0, departures: [] },
       { stationId: west.id, dwell: 2, departures: [], freight: "unload" },
     ]),
   );
-  expect(away.status).toBe("away");
+  for (let y = 10; y < 20; y++) world.mainLine.add(world.index(5, y));
+  expect(railway.status).toBe("away");
   world.renameStation(north.id, "Hilltop");
   return world;
 }

@@ -85,6 +85,9 @@ export interface Town {
   buildings: number[];
 }
 
+/** The railway's own trains are a sober grey, so they stand apart from the player's. */
+const RAILWAY_COLOR = 0x8a96a3;
+
 export type GoalStatus = "playing" | "won" | "lost";
 
 export interface Goal {
@@ -128,6 +131,8 @@ export class World implements TrainWorld {
   readonly towns: Town[] = [];
   readonly factories: Factory[] = [];
   readonly trains: Train[] = [];
+  /** Tiles of the railway's main line; their track cannot be bulldozed, though it can be built onto. */
+  readonly mainLine = new Set<number>();
   time = 6 * 60;
   /** Cash in hand. null: building is free (sandbox and tests). */
   money: number | null = null;
@@ -412,6 +417,8 @@ export class World implements TrainWorld {
     const station = this.stations.get(this.stationOf[tile]!);
     if (station) {
       if (station.exit !== null) return fail(`${station.name} is where the line leaves the map; it cannot be removed`);
+      const railway = this.trains.find((t) => t.railway && t.stops.some((s) => s.stationId === station.id));
+      if (railway) return fail(`${railway.name} calls at ${station.name}; it cannot be removed`);
       if (station.tiles.some((t) => this.trainOnTile(t))) return fail(`A train is standing in ${station.name}`);
       for (const t of station.tiles) this.stationOf[t] = -1;
       this.stations.delete(station.id);
@@ -430,6 +437,7 @@ export class World implements TrainWorld {
       return ok("station");
     }
     if (this.track[tile] === 0) return ok("nothing");
+    if (this.mainLine.has(tile)) return fail("The main line belongs to the railway; it cannot be removed");
     if (this.trainOnTile(tile)) return fail("A train is on that track");
     for (const d of DIRS) {
       if ((this.track[tile]! & bit(d)) === 0) continue;
@@ -463,22 +471,45 @@ export class World implements TrainWorld {
   addTrain(stationId: number, cars: number, kind: TrainKind = "passenger"): Result<Train> {
     const reason = this.checkTrain(stationId, cars);
     if (reason) return fail(reason);
-    const station = this.stations.get(stationId)!;
-    const id = this.nextTrainId++;
-    const color = TRAIN_COLORS[(id - 1) % TRAIN_COLORS.length]!;
-    const train = createTrainAt(id, color, cars, kind, station.tiles, station.axis === "x" ? E : S);
+    const id = this.nextTrainId;
+    const train = this.placeTrain(this.stations.get(stationId)!, cars, kind, TRAIN_COLORS[(id - 1) % TRAIN_COLORS.length]!);
+    this.spend(trainCost(cars));
+    return ok(train);
+  }
+
+  /**
+   * The railway's own freight train: free, and the player can neither sell it nor change its
+   * timetable. Generated maps add one to run the main line.
+   */
+  addRailwayTrain(stationId: number, cars: number, name: string, stops: readonly StopInput[]): Result<Train> {
+    const station = this.stations.get(stationId);
+    if (!station) return fail("No such station");
+    if (station.tiles.some((t) => this.trainOnTile(t))) return fail(`${station.name} already has a train in it`);
+    const train = this.placeTrain(station, cars, "freight", RAILWAY_COLOR);
+    train.name = name;
+    const timetable = this.setTimetable(train.id, stops);
+    if (!timetable.ok) {
+      this.trains.pop();
+      return timetable;
+    }
+    train.railway = true;
+    return ok(train);
+  }
+
+  private placeTrain(station: Station, cars: number, kind: TrainKind, color: number): Train {
+    const train = createTrainAt(this.nextTrainId++, color, cars, kind, station.tiles, station.axis === "x" ? E : S);
     // A train starts out as having last called where it was placed.
     train.lastTownId = station.townId;
     this.trains.push(train);
-    this.spend(trainCost(cars));
     this.version++;
-    return ok(train);
+    return train;
   }
 
   /** Removes a train, refunding part of its price. */
   removeTrain(id: number): Result<number> {
     const i = this.trains.findIndex((t) => t.id === id);
     if (i < 0) return fail("No such train");
+    if (this.trains[i]!.railway) return fail(`${this.trains[i]!.name} belongs to the railway`);
     const [train] = this.trains.splice(i, 1);
     const refund = this.money === null ? 0 : trainRefund(train!.cars);
     this.spend(-refund);
@@ -490,6 +521,7 @@ export class World implements TrainWorld {
   setTimetable(trainId: number, stops: readonly StopInput[]): Result {
     const train = this.trains.find((t) => t.id === trainId);
     if (!train) return fail("No such train");
+    if (train.railway) return fail(`${train.name} belongs to the railway; its timetable cannot be changed`);
     for (const stop of stops) {
       const station = this.stations.get(stop.stationId);
       if (!station) return fail("Timetable names a station that no longer exists");
@@ -530,7 +562,8 @@ export class World implements TrainWorld {
       train.departAt = this.time + OFF_MAP_MINUTES;
       return;
     }
-    const townId = station?.townId ?? null;
+    // The railway's train is not the player's, so its runs connect nothing.
+    const townId = train.railway ? null : (station?.townId ?? null);
     if (townId === null) return;
     const from = train.lastTownId;
     train.lastTownId = townId;

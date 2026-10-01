@@ -168,6 +168,13 @@ describe("generated scenarios", () => {
     const train = unwrap(world.addTrain(exits[0]!.id, 1));
     unwrap(world.setTimetable(train.id, [{ stationId: exits[1]!.id, dwell: 0, departures: [] }]));
     expect(train.status).toBe("running");
+    // The railway's Main Line train delivers to a depot on the main line within the first day.
+    const railway = world.trains.find((t) => t.railway)!;
+    const depot = world.stations.get(railway.stops.find((s) => s.freight === "unload")!.stationId)!;
+    expect(depot.exit).toBeNull();
+    expect(depot.tiles.every((t) => world.mainLine.has(t))).toBe(true);
+    for (let t = 0; t < MINUTES_PER_DAY && depot.stock === 0; t += 0.25) world.step(0.25);
+    expect(depot.stock).toBeGreaterThan(0);
   });
 
   it("is the same map for the same seed", () => {

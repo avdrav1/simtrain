@@ -56,6 +56,8 @@ export interface Train {
   blockedBy: number | null;
   /** Town of the last town station this train called at (or was placed in). */
   lastTownId: number | null;
+  /** Run by the railway, not the player: it cannot be sold and its timetable cannot be changed. */
+  railway: boolean;
 }
 
 /** What train stepping needs from the world beyond track topology. */
@@ -271,6 +273,7 @@ export function createTrainAt(
     retryAt: 0,
     blockedBy: null,
     lastTownId: null,
+    railway: false,
   };
   trimPath(train);
   return train;

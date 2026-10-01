@@ -3,6 +3,7 @@ import { FACTORY_CATCHMENT, FACTORY_SIZE, distanceToFactory } from "./industry";
 import { createRng } from "./rng";
 import { generateTerrain } from "./terrain";
 import { MINUTES_PER_DAY } from "./time";
+import { MAX_CARS } from "./train";
 import { type Axis, CATCHMENT, type Result, STATION_LENGTH, type Station, World } from "./world";
 
 export interface ScenarioConfig {
@@ -36,6 +37,8 @@ const MAX_ATTEMPTS = 20;
 /** Edge points tried at each end of the main line, nearest the towns first. */
 const MAIN_LINE_TRIES = 6;
 const SIDE_NAMES = ["North", "East", "South", "West"] as const;
+/** Minutes the Main Line train stands at its depot to unload. */
+const DEPOT_DWELL = 10;
 
 function shuffle<T>(items: T[], rng: () => number): T[] {
   for (let i = items.length - 1; i > 0; i--) {
@@ -114,16 +117,26 @@ function layOut(seed: number, config: ScenarioConfig): World | null {
   });
   if (!placeFactories(world, land, rng, config.factories)) return null;
   const sides: Array<[Dir, Dir]> = rng() < 0.5 ? [[W, E], [N, S]] : [[N, S], [W, E]];
-  return sides.some(([from, to]) => layMainLine(world, land, from, to)) ? world : null;
+  for (const [from, to] of sides) {
+    const line = layMainLine(world, land, from, to);
+    if (line) return startMainLineService(world, line) ? world : null;
+  }
+  return null;
+}
+
+interface MainLine {
+  /** Every tile from one map edge to the other, in order. */
+  path: Array<[number, number]>;
+  exits: [Station, Station];
 }
 
 /**
  * The line every map starts with, as in A-Train: track from the `from` edge to the opposite `to`
  * edge across the towns' landmass, ending at an exit on each edge where trains leave the map and
  * come back with materials. It crosses as near the middle of the towns as the land allows.
- * False if no pair of edge points can be joined.
+ * Null if no pair of edge points can be joined.
  */
-function layMainLine(world: World, land: Uint8Array, from: Dir, to: Dir): boolean {
+function layMainLine(world: World, land: Uint8Array, from: Dir, to: Dir): MainLine | null {
   const { width, height } = world;
   const eastWest = from === W;
   /** Grid point `depth` tiles in from `side`, at position `k` along that edge. */
@@ -154,16 +167,58 @@ function layMainLine(world: World, land: Uint8Array, from: Dir, to: Dir): boolea
       }
       if (route.some(([x, y]) => platforms.has(world.index(x, y)))) continue;
       const centre = Math.floor(STATION_LENGTH / 2);
-      const results = [
-        world.placeExit(...at(from, a, centre), from, `${SIDE_NAMES[from]} line`),
-        world.placeExit(...at(to, b, centre), to, `${SIDE_NAMES[to]} line`),
-        world.layTrack([at(from, a, STATION_LENGTH - 1), ...route, at(to, b, STATION_LENGTH - 1)]),
-      ];
-      for (const r of results) if (!r.ok) throw new Error(`main line: ${r.reason}`);
-      return true;
+      const exitA = built(world.placeExit(...at(from, a, centre), from, `${SIDE_NAMES[from]} line`));
+      const exitB = built(world.placeExit(...at(to, b, centre), to, `${SIDE_NAMES[to]} line`));
+      built(world.layTrack([at(from, a, STATION_LENGTH - 1), ...route, at(to, b, STATION_LENGTH - 1)]));
+      const path: Array<[number, number]> = [];
+      for (let depth = 0; depth < STATION_LENGTH; depth++) path.push(at(from, a, depth));
+      path.push(...route);
+      for (let depth = STATION_LENGTH - 1; depth >= 0; depth--) path.push(at(to, b, depth));
+      for (const [x, y] of path) world.mainLine.add(world.index(x, y));
+      return { path, exits: [exitA, exitB] };
     }
   }
-  return false;
+  return null;
+}
+
+/** The value of a build step the generator has already checked will succeed. */
+function built<T>(result: Result<T>): T {
+  if (!result.ok) throw new Error(`main line: ${result.reason}`);
+  return result.value;
+}
+
+/**
+ * The railway's service on the main line, as in A-Train: a depot on a straight stretch nearest the
+ * towns, and the Main Line freight train, which comes in from each end in turn and unloads at the
+ * depot. False if the line has no straight stretch for the depot.
+ */
+function startMainLineService(world: World, line: MainLine): boolean {
+  const cx = world.towns.reduce((sum, t) => sum + t.x, 0) / world.towns.length;
+  const cy = world.towns.reduce((sum, t) => sum + t.y, 0) / world.towns.length;
+  let best: { x: number; y: number; axis: Axis; dist: number } | null = null;
+  // Keep a gap from the exits, so the depot is a stop of its own.
+  for (let i = STATION_LENGTH + 2; i < line.path.length - STATION_LENGTH - 2; i++) {
+    const [px, py] = line.path[i - 1]!;
+    const [x, y] = line.path[i]!;
+    const [nx, ny] = line.path[i + 1]!;
+    const axis = py === y && ny === y ? "x" : px === x && nx === x ? "y" : null;
+    if (!axis || world.checkStation(x, y, axis) !== null) continue;
+    const dist = Math.hypot(x - cx, y - cy);
+    if (!best || dist < best.dist) best = { x, y, axis, dist };
+  }
+  if (!best) return false;
+  const depot = built(world.placeStation(best.x, best.y, best.axis));
+  if (depot.townId === null) built(world.renameStation(depot.id, "Main Line Depot"));
+  const [a, b] = line.exits;
+  built(
+    world.addRailwayTrain(a.id, MAX_CARS, "Main Line", [
+      { stationId: a.id, dwell: 0, departures: [] },
+      { stationId: depot.id, dwell: DEPOT_DWELL, departures: [], freight: "unload" },
+      { stationId: b.id, dwell: 0, departures: [] },
+      { stationId: depot.id, dwell: DEPOT_DWELL, departures: [], freight: "unload" },
+    ]),
+  );
+  return true;
 }
 
 /** Whether a platform could go somewhere within the catchment of a factory at (x, y), clear of its footprint. */
