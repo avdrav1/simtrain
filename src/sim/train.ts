@@ -28,7 +28,8 @@ export interface Stop {
   freight: FreightAction;
 }
 
-export type TrainStatus = "idle" | "running" | "dwelling" | "blocked" | "noRoute";
+/** "away": off the map after berthing at a map-edge exit; the World brings it back. */
+export type TrainStatus = "idle" | "running" | "dwelling" | "blocked" | "noRoute" | "away";
 
 export interface Train {
   id: number;
@@ -48,6 +49,7 @@ export interface Train {
   status: TrainStatus;
   /** Steps still to take before berthing at the current stop. */
   route: RouteStep[];
+  /** While dwelling, when it may leave; while away, when it may come back onto the map. */
   departAt: number;
   retryAt: number;
   /** Train occupying the tile this one is waiting to enter, while status is "blocked". */
@@ -61,7 +63,7 @@ export interface TrainWorld extends TrackView {
   readonly time: number;
   /** Another train on `tile`, if any. */
   occupant(train: Train, tile: number): Train | undefined;
-  /** Called each time a train berths at a timetabled stop. */
+  /** Called each time a train berths at a timetabled stop; may send it off the map. */
   onArrive(train: Train, stationId: number): void;
 }
 
@@ -224,6 +226,7 @@ function move(world: TrainWorld, train: Train, dt: number): void {
 export function stepTrain(world: TrainWorld, train: Train, dt: number): void {
   switch (train.status) {
     case "idle":
+    case "away":
       return;
     case "dwelling":
       if (world.time >= train.departAt) {

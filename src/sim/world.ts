@@ -4,11 +4,12 @@ import {
   FACTORY_OUTPUT,
   FACTORY_SIZE,
   type Factory,
+  OFF_MAP_MINUTES,
   STOCKPILE_CAPACITY,
   distanceToFactory,
 } from "./industry";
 import type { Terrain } from "./terrain";
-import { MINUTES_PER_DAY } from "./time";
+import { MINUTES_PER_DAY, nextDeparture } from "./time";
 import {
   type FreightAction,
   MAX_CARS,
@@ -64,6 +65,11 @@ export interface Station {
   factoryId: number | null;
   /** Tonnes of materials in the station's yard, at most STOCKPILE_CAPACITY. */
   stock: number;
+  /**
+   * Set on the stations where a line runs off the map: the direction it leaves by. Trains that
+   * berth here leave the map and come back OFF_MAP_MINUTES later, freight trains fully loaded.
+   */
+  exit: Dir | null;
 }
 
 /** A timetable stop as given to setTimetable; freight defaults to "none". */
@@ -353,23 +359,38 @@ export class World implements TrainWorld {
     const reason = this.checkStation(x, y, axis);
     if (reason) return fail(reason);
     const tiles = this.stationTiles(x, y, axis)!;
-    const along = axis === "x" ? E : S;
-    for (let i = 0; i + 1 < tiles.length; i++) this.connect(tiles[i]!, tiles[i + 1]!, along);
     const town = this.townNear(tiles);
     const factory = this.factoryNear(tiles);
-    const id = this.nextStationId++;
     // Named after the town it serves, else the factory it collects from; later ones get a number.
     const namesake = town?.name ?? factory?.name;
     const earlier = [...this.stations.values()].filter((s) =>
       town ? s.townId === town.id : factory !== undefined && s.townId === null && s.factoryId === factory.id,
     ).length;
-    const name = namesake === undefined ? `Station ${id}` : earlier === 0 ? namesake : `${namesake} ${earlier + 1}`;
-    const station: Station = { id, name, axis, tiles, townId: town?.id ?? null, factoryId: factory?.id ?? null, stock: 0 };
+    const name =
+      namesake === undefined ? `Station ${this.nextStationId}` : earlier === 0 ? namesake : `${namesake} ${earlier + 1}`;
+    return ok(this.buildStation(tiles, axis, { name, townId: town?.id ?? null, factoryId: factory?.id ?? null, exit: null }));
+  }
+
+  /** A station whose outer end is at the map edge, where the line runs off the map in direction `exit`. */
+  placeExit(x: number, y: number, exit: Dir, name: string): Result<Station> {
+    const axis = axisOf(exit);
+    const reason = this.checkStation(x, y, axis);
+    if (reason) return fail(reason);
+    const tiles = this.stationTiles(x, y, axis)!;
+    const outer = exit === E || exit === S ? tiles[tiles.length - 1]! : tiles[0]!;
+    if (this.neighbor(outer, exit) >= 0) return fail("An exit must end at the edge of the map");
+    return ok(this.buildStation(tiles, axis, { name, townId: null, factoryId: null, exit }));
+  }
+
+  private buildStation(tiles: number[], axis: Axis, props: Pick<Station, "name" | "townId" | "factoryId" | "exit">): Station {
+    const along = axis === "x" ? E : S;
+    for (let i = 0; i + 1 < tiles.length; i++) this.connect(tiles[i]!, tiles[i + 1]!, along);
+    const station: Station = { id: this.nextStationId++, axis, tiles, stock: 0, ...props };
     for (const tile of tiles) this.stationOf[tile] = station.id;
     this.stations.set(station.id, station);
     this.spend(COSTS.station);
     this.version++;
-    return ok(station);
+    return station;
   }
 
   renameStation(id: number, name: string): Result {
@@ -390,6 +411,7 @@ export class World implements TrainWorld {
     if (tile < 0) return ok("nothing");
     const station = this.stations.get(this.stationOf[tile]!);
     if (station) {
+      if (station.exit !== null) return fail(`${station.name} is where the line leaves the map; it cannot be removed`);
       if (station.tiles.some((t) => this.trainOnTile(t))) return fail(`A train is standing in ${station.name}`);
       for (const t of station.tiles) this.stationOf[t] = -1;
       this.stations.delete(station.id);
@@ -398,7 +420,8 @@ export class World implements TrainWorld {
         train.stops = train.stops.filter((s) => s.stationId !== station.id);
         if (target?.stationId === station.id || train.stopIndex >= train.stops.length) {
           train.stopIndex = 0;
-          planRoute(this, train);
+          // A train off the map picks its route when it comes back.
+          if (train.status !== "away") planRoute(this, train);
         } else {
           train.stopIndex = train.stops.indexOf(target!);
         }
@@ -420,12 +443,13 @@ export class World implements TrainWorld {
 
   // ---- trains ----
 
+  /** The train on `tile`, if any. Trains off the map are on no tile. */
   trainOnTile(tile: number): Train | undefined {
-    return this.trains.find((t) => t.path.some((s) => s.tile === tile));
+    return this.trains.find((t) => t.status !== "away" && t.path.some((s) => s.tile === tile));
   }
 
   occupant(train: Train, tile: number): Train | undefined {
-    return this.trains.find((t) => t !== train && t.path.some((s) => s.tile === tile));
+    return this.trains.find((t) => t !== train && t.status !== "away" && t.path.some((s) => s.tile === tile));
   }
 
   checkTrain(stationId: number, cars: number): string | null {
@@ -467,12 +491,17 @@ export class World implements TrainWorld {
     const train = this.trains.find((t) => t.id === trainId);
     if (!train) return fail("No such train");
     for (const stop of stops) {
-      if (!this.stations.has(stop.stationId)) return fail("Timetable names a station that no longer exists");
+      const station = this.stations.get(stop.stationId);
+      if (!station) return fail("Timetable names a station that no longer exists");
       if (!Number.isFinite(stop.dwell) || stop.dwell < 0) return fail("Dwell time must be zero or more minutes");
       if (stop.departures.some((d) => !Number.isInteger(d) || d < 0 || d >= MINUTES_PER_DAY)) {
         return fail("Departure times must be within the day");
       }
-      if (train.kind !== "freight" && (stop.freight ?? "none") !== "none") return fail("Only freight trains carry materials");
+      const freight = stop.freight ?? "none";
+      if (train.kind !== "freight" && freight !== "none") return fail("Only freight trains carry materials");
+      if (station.exit !== null && freight !== "none") {
+        return fail(`Trains fill up off the map at ${station.name}; it takes no Load or Unload`);
+      }
     }
     train.stops = stops.map((s) => ({
       stationId: s.stationId,
@@ -481,19 +510,27 @@ export class World implements TrainWorld {
       freight: s.freight ?? "none",
     }));
     train.stopIndex = 0;
-    planRoute(this, train);
+    // A train off the map picks its route when it comes back.
+    if (train.status !== "away") planRoute(this, train);
     this.version++;
     return ok(undefined);
   }
 
-  // ---- goal ----
+  // ---- goal and exits ----
 
   /**
-   * A town is connected once a train runs between it and a different town: arriving at a town's
-   * station having last called at another town connects both.
+   * Berthing at an exit sends the train off the map. Otherwise this is about the goal: a town is
+   * connected once a train runs between it and a different town, so arriving at a town's station
+   * having last called at another town connects both.
    */
   onArrive(train: Train, stationId: number): void {
-    const townId = this.stations.get(stationId)?.townId ?? null;
+    const station = this.stations.get(stationId);
+    if (station?.exit != null) {
+      train.status = "away";
+      train.departAt = this.time + OFF_MAP_MINUTES;
+      return;
+    }
+    const townId = station?.townId ?? null;
     if (townId === null) return;
     const from = train.lastTownId;
     train.lastTownId = townId;
@@ -523,6 +560,7 @@ export class World implements TrainWorld {
     const before = this.time;
     this.time += dt;
     for (let hour = Math.floor(before / 60) + 1; hour <= Math.floor(this.time / 60); hour++) this.produce();
+    this.bringBackTrains();
     // Before trains move, so a train that arrived last step works its stop even if it leaves this step.
     this.handleFreight();
     for (const train of this.trains) stepTrain(this, train, dt);
@@ -531,6 +569,27 @@ export class World implements TrainWorld {
       goal.status = "lost";
       goal.endedAt = this.time;
       this.version++;
+    }
+  }
+
+  /**
+   * Trains whose time off the map is up come back onto the platform they left from, freight trains
+   * fully loaded, once no other train is standing there.
+   */
+  private bringBackTrains(): void {
+    for (const train of this.trains) {
+      if (train.status !== "away" || this.time < train.departAt) continue;
+      if (train.path.some((s) => this.occupant(train, s.tile))) continue;
+      train.cargo = cargoCapacity(train);
+      const stop = train.stops[train.stopIndex];
+      if (stop && stop.stationId === this.stationOf[train.path[0]!.tile]) {
+        // The trip off the map stands in for the dwell; scheduled departures still apply.
+        train.status = "dwelling";
+        train.departAt = nextDeparture(this.time, stop.departures);
+      } else {
+        // The timetable changed while it was away.
+        planRoute(this, train);
+      }
     }
   }
 

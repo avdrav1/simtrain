@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { FACTORY_OUTPUT, STOCKPILE_CAPACITY } from "../src/sim/industry";
-import { WAGON_CAPACITY } from "../src/sim/train";
+import { W } from "../src/sim/dir";
+import { FACTORY_OUTPUT, OFF_MAP_MINUTES, STOCKPILE_CAPACITY } from "../src/sim/industry";
+import { type Train, WAGON_CAPACITY } from "../src/sim/train";
 import { World } from "../src/sim/world";
 
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
@@ -10,6 +11,14 @@ function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string 
 
 function run(world: World, minutes: number): void {
   for (let t = 0; t < minutes; t += 0.25) world.step(0.25);
+}
+
+/** Steps until `done` holds, failing if it takes longer than `limit` game minutes. */
+function runUntil(world: World, done: () => boolean, limit = 240): void {
+  for (let t = 0; !done(); t += 0.25) {
+    if (t > limit) throw new Error("condition not reached");
+    world.step(0.25);
+  }
 }
 
 /**
@@ -103,5 +112,60 @@ describe("freight trains", () => {
     const result = world.setTimetable(train.id, [{ stationId: depot.id, dwell: 1, departures: [], freight: "unload" }]);
     expect(result).toEqual({ ok: false, reason: "Only freight trains carry materials" });
     expect(train.stops).toEqual([]);
+  });
+});
+
+describe("the line off the map", () => {
+  /** An exit off the west edge of row 6, line east from it to a yard at x 17–19. */
+  function mainLine() {
+    const world = new World(30, 12);
+    unwrap(world.layTrack(World.trackPath(2, 6, 20, 6)));
+    const exit = unwrap(world.placeExit(1, 6, W, "West line"));
+    const yard = unwrap(world.placeStation(18, 6, "x"));
+    return { world, exit, yard };
+  }
+
+  function shuttle(world: World, exit: number, yard: number): Train {
+    const train = unwrap(world.addTrain(yard, 2, "freight"));
+    unwrap(
+      world.setTimetable(train.id, [
+        { stationId: exit, dwell: 0, departures: [] },
+        { stationId: yard, dwell: 1, departures: [], freight: "unload" },
+      ]),
+    );
+    return train;
+  }
+
+  it("takes a train off the map at an exit and brings it back full an hour later", () => {
+    const { world, exit, yard } = mainLine();
+    const train = shuttle(world, exit.id, yard.id);
+    runUntil(world, () => train.status === "away");
+    const leftAt = world.time;
+    expect(exit.tiles.some((t) => world.trainOnTile(t))).toBe(false);
+    runUntil(world, () => train.status !== "away");
+    expect(world.time - leftAt).toBeCloseTo(OFF_MAP_MINUTES);
+    expect(train.cargo).toBe(2 * WAGON_CAPACITY);
+    runUntil(world, () => yard.stock > 0);
+    expect(yard.stock).toBe(2 * WAGON_CAPACITY);
+  });
+
+  it("keeps a train off the map while another stands where it would come back", () => {
+    const { world, exit, yard } = mainLine();
+    const train = shuttle(world, exit.id, yard.id);
+    runUntil(world, () => train.status === "away");
+    const blocker = unwrap(world.addTrain(exit.id, 1));
+    run(world, OFF_MAP_MINUTES * 2);
+    expect(train.status).toBe("away");
+    unwrap(world.removeTrain(blocker.id));
+    run(world, 0.25);
+    expect(train.status).not.toBe("away");
+  });
+
+  it("cannot be removed, and takes no Load or Unload", () => {
+    const { world, exit } = mainLine();
+    expect(world.bulldoze(0, 6).ok).toBe(false);
+    expect(world.stations.has(exit.id)).toBe(true);
+    const train = unwrap(world.addTrain(exit.id, 1, "freight"));
+    expect(world.setTimetable(train.id, [{ stationId: exit.id, dwell: 0, departures: [], freight: "load" }]).ok).toBe(false);
   });
 });

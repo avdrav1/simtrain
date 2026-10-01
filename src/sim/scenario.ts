@@ -1,9 +1,9 @@
-import { DIRS, E, N, S, W } from "./dir";
+import { DIRS, type Dir, E, N, S, W } from "./dir";
 import { FACTORY_CATCHMENT, FACTORY_SIZE, distanceToFactory } from "./industry";
 import { createRng } from "./rng";
 import { generateTerrain } from "./terrain";
 import { MINUTES_PER_DAY } from "./time";
-import { type Axis, CATCHMENT, type Result, type Station, World } from "./world";
+import { type Axis, CATCHMENT, type Result, STATION_LENGTH, type Station, World } from "./world";
 
 export interface ScenarioConfig {
   size: number;
@@ -33,6 +33,9 @@ const FACTORY_TOWN_GAP = CATCHMENT + FACTORY_CATCHMENT + 3;
 const FACTORY_SPACING = 12;
 const FUNDS_ROUNDING = 50_000;
 const MAX_ATTEMPTS = 20;
+/** Edge points tried at each end of the main line, nearest the towns first. */
+const MAIN_LINE_TRIES = 6;
+const SIDE_NAMES = ["North", "East", "South", "West"] as const;
 
 function shuffle<T>(items: T[], rng: () => number): T[] {
   for (let i = items.length - 1; i > 0; i--) {
@@ -69,7 +72,7 @@ function largestLandmass(world: World): Uint8Array {
   return Uint8Array.from(label, (l) => (l === best.id ? 1 : 0));
 }
 
-/** Map with towns but no network, or null if the land cannot fit them. */
+/** Map with towns, factories and the main line but no player network, or null if the land cannot fit them. */
 function layOut(seed: number, config: ScenarioConfig): World | null {
   const { size } = config;
   const world = new World(size, size, generateTerrain(size, size, seed));
@@ -109,7 +112,58 @@ function layOut(seed: number, config: ScenarioConfig): World | null {
     }
     world.addTown(names[i]!, x, y, buildings);
   });
-  return placeFactories(world, land, rng, config.factories) ? world : null;
+  if (!placeFactories(world, land, rng, config.factories)) return null;
+  const sides: Array<[Dir, Dir]> = rng() < 0.5 ? [[W, E], [N, S]] : [[N, S], [W, E]];
+  return sides.some(([from, to]) => layMainLine(world, land, from, to)) ? world : null;
+}
+
+/**
+ * The line every map starts with, as in A-Train: track from the `from` edge to the opposite `to`
+ * edge across the towns' landmass, ending at an exit on each edge where trains leave the map and
+ * come back with materials. It crosses as near the middle of the towns as the land allows.
+ * False if no pair of edge points can be joined.
+ */
+function layMainLine(world: World, land: Uint8Array, from: Dir, to: Dir): boolean {
+  const { width, height } = world;
+  const eastWest = from === W;
+  /** Grid point `depth` tiles in from `side`, at position `k` along that edge. */
+  const at = (side: Dir, k: number, depth: number): [number, number] =>
+    side === W ? [depth, k] : side === E ? [width - 1 - depth, k] : side === N ? [k, depth] : [k, height - 1 - depth];
+  const middle = world.towns.reduce((sum, t) => sum + (eastWest ? t.y : t.x), 0) / world.towns.length;
+  const ends = (side: Dir): number[] => {
+    const ks: number[] = [];
+    for (let k = EDGE_MARGIN; k < (eastWest ? height : width) - EDGE_MARGIN; k++) {
+      let clear = true;
+      // The exit's platform plus the tile the line leaves it by.
+      for (let depth = 0; depth <= STATION_LENGTH && clear; depth++) {
+        const t = world.index(...at(side, k, depth));
+        clear = land[t] === 1 && passable(world, t);
+      }
+      if (clear) ks.push(k);
+    }
+    return ks.sort((a, b) => Math.abs(a - middle) - Math.abs(b - middle)).slice(0, MAIN_LINE_TRIES);
+  };
+  for (const a of ends(from)) {
+    for (const b of ends(to)) {
+      const route = walk(world, world.index(...at(from, a, STATION_LENGTH)), world.index(...at(to, b, STATION_LENGTH)));
+      if (!route) continue;
+      const platforms = new Set<number>();
+      for (let depth = 0; depth < STATION_LENGTH; depth++) {
+        platforms.add(world.index(...at(from, a, depth)));
+        platforms.add(world.index(...at(to, b, depth)));
+      }
+      if (route.some(([x, y]) => platforms.has(world.index(x, y)))) continue;
+      const centre = Math.floor(STATION_LENGTH / 2);
+      const results = [
+        world.placeExit(...at(from, a, centre), from, `${SIDE_NAMES[from]} line`),
+        world.placeExit(...at(to, b, centre), to, `${SIDE_NAMES[to]} line`),
+        world.layTrack([at(from, a, STATION_LENGTH - 1), ...route, at(to, b, STATION_LENGTH - 1)]),
+      ];
+      for (const r of results) if (!r.ok) throw new Error(`main line: ${r.reason}`);
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Whether a platform could go somewhere within the catchment of a factory at (x, y), clear of its footprint. */

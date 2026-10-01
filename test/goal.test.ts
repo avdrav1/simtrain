@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { opposite } from "../src/sim/dir";
 import { buildReferenceNetwork, createScenario, DEFAULT_SCENARIO } from "../src/sim/scenario";
 import type { Terrain } from "../src/sim/terrain";
 import { MINUTES_PER_DAY } from "../src/sim/time";
@@ -160,6 +161,13 @@ describe("generated scenarios", () => {
     while (world.goal!.status === "playing") world.step(0.25);
     expect(world.goal!.status).toBe("won");
     expect(world.goal!.endedAt!).toBeLessThan(DEFAULT_SCENARIO.deadlineDay * MINUTES_PER_DAY);
+    // The main line runs between exits on opposite edges, and a train can get from one to the other.
+    const exits = [...world.stations.values()].filter((s) => s.exit !== null);
+    expect(exits).toHaveLength(2);
+    expect(exits[1]!.exit).toBe(opposite(exits[0]!.exit!));
+    const train = unwrap(world.addTrain(exits[0]!.id, 1));
+    unwrap(world.setTimetable(train.id, [{ stationId: exits[1]!.id, dwell: 0, departures: [] }]));
+    expect(train.status).toBe("running");
   });
 
   it("is the same map for the same seed", () => {

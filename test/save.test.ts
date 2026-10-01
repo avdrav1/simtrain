@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { S } from "../src/sim/dir";
 import { SAVE_VERSION, deserializeWorld, serializeWorld } from "../src/sim/save";
 import { generateTerrain } from "../src/sim/terrain";
 import { World } from "../src/sim/world";
@@ -13,9 +14,9 @@ function run(world: World, minutes: number): void {
 }
 
 /**
- * A busy little network on a goal map: two towns, a quarry, a main line with a spur, four stations
- * and three trains mid-journey, so a save carries money, goal progress, each train's last town, and
- * materials in a yard and aboard a freight train.
+ * A busy little network on a goal map: two towns, a quarry, a main line with two spurs, four stations,
+ * an exit off the south edge and four trains mid-journey, so a save carries money, goal progress, each
+ * train's last town, materials in a yard and aboard a freight train, and a train off the map.
  */
 function busyWorld(): World {
   const world = new World(30, 20);
@@ -26,6 +27,8 @@ function busyWorld(): World {
   world.addFactory("Southby Quarry", 20, 13);
   unwrap(world.layTrack(World.trackPath(1, 10, 28, 10)));
   unwrap(world.layTrack(World.trackPath(14, 10, 14, 4)));
+  unwrap(world.layTrack(World.trackPath(5, 10, 5, 17)));
+  const south = unwrap(world.placeExit(5, 18, S, "South line"));
   const west = unwrap(world.placeStation(2, 10, "x"));
   const east = unwrap(world.placeStation(27, 10, "x"));
   const north = unwrap(world.placeStation(14, 3, "y"));
@@ -52,6 +55,14 @@ function busyWorld(): World {
       { stationId: west.id, dwell: 2, departures: [], freight: "unload" },
     ]),
   );
+  const away = unwrap(world.addTrain(south.id, 1, "freight"));
+  unwrap(
+    world.setTimetable(away.id, [
+      { stationId: south.id, dwell: 0, departures: [] },
+      { stationId: west.id, dwell: 2, departures: [], freight: "unload" },
+    ]),
+  );
+  expect(away.status).toBe("away");
   world.renameStation(north.id, "Hilltop");
   return world;
 }

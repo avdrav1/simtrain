@@ -6,6 +6,8 @@ export const FACTORY_CATCHMENT = 3;
 export const FACTORY_OUTPUT = 10;
 /** Tonnes of materials a station's yard holds. */
 export const STOCKPILE_CAPACITY = 200;
+/** Game minutes a train spends off the map after leaving by an exit; it comes back full. */
+export const OFF_MAP_MINUTES = 60;
 
 export interface Factory {
   id: number;

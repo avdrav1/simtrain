@@ -1,4 +1,4 @@
-import { FACTORY_OUTPUT, STOCKPILE_CAPACITY } from "../sim/industry";
+import { FACTORY_OUTPUT, OFF_MAP_MINUTES, STOCKPILE_CAPACITY } from "../sim/industry";
 import { MINUTES_PER_DAY, formatClock, formatDateTime, parseDepartures } from "../sim/time";
 import { type FreightAction, MAX_CARS, type Train, type TrainKind, cargoCapacity } from "../sim/train";
 import { COSTS, type GoalStatus, type StopInput, type World, trainCost, trainRefund } from "../sim/world";
@@ -45,6 +45,10 @@ export function describeTrain(world: World, train: Train): string {
       return `At ${name}, departs ${formatClock(train.departAt)}`;
     case "noRoute":
       return `No route to ${name} — connect the track`;
+    case "away":
+      return world.time < train.departAt
+        ? `Off the map, back at ${formatClock(train.departAt)}${train.kind === "freight" ? " with a full load" : ""}`
+        : "Waiting to come back onto the map: another train is on the platform";
   }
 }
 
@@ -192,6 +196,7 @@ export class Hud {
         `Link ${list} by rail before the end of Day ${goal.deadlineDay}.`,
         "A town counts as connected once one of your trains runs between it and another town. A station serves a town when it is within the outlined area around it (shown while the Station tool is selected).",
         `Factories make ${FACTORY_OUTPUT} t of materials an hour into the yard of any station within their orange outline. Freight trains set to Load there carry the materials to stations set to Unload, where they stockpile. Nothing uses the stockpiles yet; freight is optional for this goal.`,
+        `The main line runs off the map at both ends. A train that stops at either end leaves the map and comes back ${OFF_MAP_MINUTES} minutes later; a freight train comes back full of materials.`,
         `You have ${formatMoney(goal.startingFunds)} and no income yet. Track costs ${formatMoney(COSTS.track)} a tile (+${formatMoney(COSTS.clearing)} to clear woods), stations ${formatMoney(COSTS.station)}, a 1-car train ${formatMoney(trainCost(1))}. Removing a train refunds half its price; demolition refunds nothing.`,
         "The clock is stopped while this is open. You can build while paused.",
       ],
@@ -321,6 +326,7 @@ export class Hud {
         {
           onchange: () => {
             row.stationId = Number(select.value);
+            if (this.world.stations.get(row.stationId)?.exit != null) row.freight = "none";
             apply();
           },
         },
@@ -368,6 +374,10 @@ export class Hud {
         (Object.keys(FREIGHT_LABELS) as FreightAction[]).map((a) => el("option", { value: a }, [FREIGHT_LABELS[a]])),
       );
       action.value = row.freight;
+      if (this.world.stations.get(row.stationId)?.exit != null) {
+        action.disabled = true;
+        action.title = "Trains fill up off the map here";
+      }
       rows.append(
         el("div", { className: `stop ${current}` }, [
           el("span", { className: "idx" }, [String(i + 1)]),
@@ -395,7 +405,8 @@ export class Hud {
         const next = stations.find((s) => s.id !== last) ?? stations[0];
         if (!next) return;
         // A guess the player can change: pick up where a factory delivers, drop off everywhere else.
-        const action: FreightAction = !freight ? "none" : next.factoryId !== null ? "load" : "unload";
+        const action: FreightAction =
+          !freight || next.exit !== null ? "none" : next.factoryId !== null ? "load" : "unload";
         draft.push({ stationId: next.id, dwell: "1", departures: "", freight: action });
         apply();
       },
@@ -413,7 +424,7 @@ export class Hud {
       ...(freight
         ? [
             el("p", { className: "hint" }, [
-              "Load and Unload work while the train stands at the platform, so a longer dwell at a Load stop waits for more materials.",
+              "Load and Unload work while the train stands at the platform, so a longer dwell at a Load stop waits for more materials. At a map exit it fills up off the map instead.",
             ]),
           ]
         : []),
@@ -456,9 +467,11 @@ export class Hud {
       el("h2", {}, [station.name]),
       el("label", { className: "field" }, ["Name ", name]),
       el("p", { className: "hint" }, [
-        station.townId === null
-          ? "Not near any town, so trains calling here do not count towards the goal."
-          : `Serves ${this.world.towns.find((t) => t.id === station.townId)?.name ?? "?"}.`,
+        station.exit !== null
+          ? `The line runs off the map here. Trains that stop here leave the map and come back ${OFF_MAP_MINUTES} minutes later, freight trains full of materials.`
+          : station.townId === null
+            ? "Not near any town, so trains calling here do not count towards the goal."
+            : `Serves ${this.world.towns.find((t) => t.id === station.townId)?.name ?? "?"}.`,
       ]),
       factory
         ? el("p", { className: "hint" }, [
@@ -469,7 +482,7 @@ export class Hud {
             ".",
           ])
         : "",
-      stock,
+      station.exit === null ? stock : "",
       el("h3", {}, ["Trains calling here"]),
       serving.length
         ? el(

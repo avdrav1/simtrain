@@ -45,6 +45,8 @@ const LABEL_FONT = "system-ui, sans-serif";
 const CAR_HEIGHT = 7;
 /** Freight wagons are open and lower than passenger cars. */
 const WAGON_HEIGHT = 4;
+/** How far, in tiles from its entry edge, an exit's last track tile is drawn: on past the map edge. */
+const EXIT_OVERHANG = 1.8;
 const CAR_HALF_WIDTH = 0.2;
 const CAR_GAP = 0.08;
 /** How far each rail sits from the track centreline, in tiles. */
@@ -238,6 +240,11 @@ export class Renderer {
     for (const station of this.world.stations.values()) {
       const selected = station.id === selectedId;
       for (const tile of station.tiles) {
+        // An exit is plain line running off the map, not a platform; it only shows when selected.
+        if (station.exit !== null) {
+          if (selected) g.poly(this.tileCorners(tile)).stroke({ width: 2, color: 0xffffff });
+          continue;
+        }
         g.poly(this.tileCorners(tile))
           .fill(PLATFORM)
           .stroke({ width: selected ? 2 : 1, color: selected ? 0xffffff : PLATFORM_EDGE });
@@ -255,8 +262,9 @@ export class Renderer {
         text: "",
         style: { fontFamily: LABEL_FONT, fontSize: 12, fontWeight: "700", fill: MATERIALS, stroke: { color: 0x1b1f24, width: 4 } },
       });
-      stock.anchor.set(0.5, 0);
-      stock.position.set(anchor.x, anchor.y + 10);
+      // Above the name: below the platform it would run into factory labels.
+      stock.anchor.set(0.5, 1);
+      stock.position.set(anchor.x, anchor.y - 34);
       this.labelLayer.addChild(stock);
       this.stockLabels.push({ station, label: stock });
     }
@@ -269,8 +277,11 @@ export class Renderer {
     for (let tile = 0; tile < track.length; tile++) {
       const edges = edgesOf(track[tile]!);
       if (edges.length === 1) {
-        // Dead end: half a tile of track ending at a buffer stop.
-        pieces.push({ tile, entry: edges[0]!, exit: opposite(edges[0]!), to: 0.5 });
+        const station = this.world.stations.get(this.world.stationOf[tile]!);
+        // A straight piece extrapolates linearly past t = 1, so an exit's line carries on past the map edge.
+        const offMap = station?.exit === opposite(edges[0]!) && this.world.neighbor(tile, station.exit) < 0;
+        // Otherwise a dead end: half a tile of track ending at a buffer stop.
+        pieces.push({ tile, entry: edges[0]!, exit: opposite(edges[0]!), to: offMap ? EXIT_OVERHANG : 0.5 });
       }
       for (let i = 0; i < edges.length; i++) {
         for (let j = i + 1; j < edges.length; j++) pieces.push({ tile, entry: edges[i]!, exit: edges[j]!, to: 1 });
@@ -282,7 +293,7 @@ export class Renderer {
       for (let s = 0; s <= steps; s++) {
         const t = (s / steps) * p.to;
         const a = segPoint(width, p, Math.max(0, t - 0.01));
-        const b = segPoint(width, p, Math.min(1, t + 0.01));
+        const b = segPoint(width, p, Math.min(Math.max(1, p.to), t + 0.01));
         const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
         pts.push({ p: segPoint(width, p, t), n: { x: -(b.y - a.y) / len, y: (b.x - a.x) / len } });
       }
@@ -330,7 +341,7 @@ export class Renderer {
     g.stroke({ width: 1.5, color: RAIL });
 
     for (const { piece, pts } of samples) {
-      if (piece.to === 1) continue;
+      if (piece.to >= 1) continue;
       const { p, n } = pts[pts.length - 1]!;
       const a = toScreen(p.x + n.x * 0.2, p.y + n.y * 0.2);
       const b = toScreen(p.x - n.x * 0.2, p.y - n.y * 0.2);
@@ -369,6 +380,7 @@ export class Renderer {
     const { width } = this.world;
     const cars: Array<{ depth: number; train: Train; corners: Pt[]; load: number }> = [];
     for (const train of this.world.trains) {
+      if (train.status === "away") continue;
       for (let i = 0; i < train.cars; i++) {
         const front = pointBehindHead(width, train, i * CAR_LENGTH + CAR_GAP / 2);
         const back = pointBehindHead(width, train, (i + 1) * CAR_LENGTH - CAR_GAP / 2);

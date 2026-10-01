@@ -248,6 +248,7 @@ export class Controller {
     const g = this.gridAt(e);
     let best: { id: number; dist: number } | null = null;
     for (const train of this.world.trains) {
+      if (train.status === "away") continue;
       for (let i = 0; i < train.cars; i++) {
         const c = pointBehindHead(this.world.width, train, (i + 0.5) * CAR_LENGTH);
         const dist = Math.hypot(c.x - g.x, c.y - g.y);
