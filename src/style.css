@@ -96,6 +96,78 @@ kbd {
   min-width: 110px;
 }
 
+.toolbar .funds {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: #9dff9d;
+  min-width: 90px;
+}
+
+.toolbar .goal {
+  font-variant-numeric: tabular-nums;
+  background: #3b3420;
+  border-color: #6e6136;
+  color: #fff2c4;
+}
+
+.hint-bar {
+  position: absolute;
+  bottom: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  background: rgba(20, 27, 33, 0.75);
+  border-radius: 6px;
+  font-size: 12px;
+  color: #d6dde2;
+  pointer-events: none !important;
+}
+
+.modal-backdrop {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 12, 16, 0.55);
+}
+
+.modal-backdrop[hidden] {
+  display: none;
+}
+
+.modal {
+  width: min(520px, calc(100% - 32px));
+  padding: 20px 24px;
+  background: #1f2830;
+  border: 1px solid #45535e;
+  border-radius: 10px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+
+.modal h1 {
+  margin: 0 0 10px;
+  font-size: 20px;
+  color: #fff2c4;
+}
+
+.modal p {
+  margin: 0 0 10px;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+button.primary {
+  background: #3d6ea8;
+  border-color: #5b8fce;
+  font-weight: 600;
+}
+
 .message {
   position: absolute;
   bottom: 16px;

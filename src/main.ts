@@ -1,13 +1,12 @@
 import { Application } from "pixi.js";
 import { Renderer } from "./render/renderer";
-import { generateTerrain } from "./sim/terrain";
-import { World } from "./sim/world";
+import { createScenario } from "./sim/scenario";
+import type { World } from "./sim/world";
 import { Controller, type UiState } from "./ui/controller";
 import { Hud } from "./ui/hud";
 import { downloadSave, importSaveFile, loadFromBrowser, saveToBrowser } from "./ui/persistence";
 import "./style.css";
 
-const MAP_SIZE = 80;
 /** Fixed simulation step in game minutes; keeps a train from skipping a tile in one step. */
 const STEP_MINUTES = 0.25;
 /** Game minutes per real second at 1× speed: a game day lasts 12 real minutes. */
@@ -15,10 +14,6 @@ const MINUTES_PER_SECOND = 2;
 /** Cap on catch-up work after a stalled frame (tab in background, debugger pause). */
 const MAX_STEPS_PER_FRAME = 400;
 const AUTOSAVE_MS = 30_000;
-
-function newWorld(seed: number): World {
-  return new World(MAP_SIZE, MAP_SIZE, generateTerrain(MAP_SIZE, MAP_SIZE, seed));
-}
 
 function randomSeed(): number {
   return Math.floor(Math.random() * 1_000_000);
@@ -28,30 +23,44 @@ function randomSeed(): number {
  * `?seed=N` starts a fresh game on that map; otherwise the browser save is resumed. The seed is then
  * dropped from the address so a refresh resumes the game rather than starting it over.
  */
-function startingWorld(): { world: World; notice: string | null } {
+function startingWorld(): { world: World; fresh: boolean; notice: string | null } {
   const seedParam = new URLSearchParams(location.search).get("seed");
   if (seedParam !== null) {
     history.replaceState(null, "", location.pathname);
     const seed = Number(seedParam);
-    return { world: newWorld(Number.isFinite(seed) ? seed : randomSeed()), notice: null };
+    return { world: createScenario(Number.isFinite(seed) ? seed : randomSeed()), fresh: true, notice: null };
   }
   const saved = loadFromBrowser();
-  if (saved?.ok) return { world: saved.value, notice: "Resumed your saved game" };
+  if (saved?.ok) return { world: saved.value, fresh: false, notice: "Resumed your saved game" };
   const notice = saved ? `Could not resume your saved game (${saved.reason}). Started a new one.` : null;
-  return { world: newWorld(randomSeed()), notice };
+  return { world: createScenario(randomSeed()), fresh: true, notice };
 }
 
-const { world, notice } = startingWorld();
+const { world, fresh, notice } = startingWorld();
 
 const app = new Application();
 await app.init({ resizeTo: window, background: "#1a2229", antialias: true, autoDensity: true, resolution: devicePixelRatio });
 document.getElementById("game")!.append(app.canvas);
 
-const ui: UiState = { tool: "track", stationAxis: "x", cars: 2, speed: 1, paused: false, selection: null, message: null };
+const ui: UiState = {
+  tool: "track",
+  stationAxis: "x",
+  cars: 1,
+  speed: 1,
+  paused: false,
+  selection: null,
+  message: null,
+  hint: null,
+};
 const renderer = new Renderer(world);
 app.stage.addChild(renderer.camera);
 const controller = new Controller(world, renderer, ui, app.canvas);
-controller.centerOn(MAP_SIZE / 2, MAP_SIZE / 2);
+// Start looking at the towns, the things the goal is about, rather than the middle of the map.
+const focus = world.towns.length > 0 ? world.towns : [{ x: world.width / 2, y: world.height / 2 }];
+controller.centerOn(
+  focus.reduce((sum, t) => sum + t.x, 0) / focus.length,
+  focus.reduce((sum, t) => sum + t.y, 0) / focus.length,
+);
 
 /** Set while leaving the page on purpose, so the outgoing game does not overwrite what replaces it. */
 let leaving = false;
@@ -85,6 +94,7 @@ const hud = new Hud(world, ui, controller, {
   },
 }, document.getElementById("hud")!);
 if (notice) controller.say(notice);
+if (fresh) hud.showIntro();
 // Persist straight away: a fresh ?seed game must replace the old save before any refresh can resume it.
 autosave();
 
@@ -112,4 +122,4 @@ app.ticker.add((ticker) => {
   hud.update();
 });
 
-if (import.meta.env.DEV) Object.assign(window, { world });
+if (import.meta.env.DEV) Object.assign(window, { world, renderer });

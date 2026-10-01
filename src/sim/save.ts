@@ -30,12 +30,32 @@ const saveSchema = z.object({
   time: minutes,
   nextStationId: z.number().int().positive(),
   nextTrainId: z.number().int().positive(),
+  money: z.number().int().nullable(),
+  towns: z.array(
+    z.object({
+      id: z.number().int().positive(),
+      name: z.string().min(1).max(80),
+      x: z.number().int().nonnegative(),
+      y: z.number().int().nonnegative(),
+      buildings: z.array(tile),
+    }),
+  ),
+  goal: z
+    .object({
+      deadlineDay: z.number().int().positive(),
+      startingFunds: z.number().int().nonnegative(),
+      status: z.enum(["playing", "won", "lost"]),
+      connected: z.array(z.number().int().positive()),
+      endedAt: minutes.nullable(),
+    })
+    .nullable(),
   stations: z.array(
     z.object({
       id: z.number().int().positive(),
       name: z.string().min(1).max(80),
       axis: z.enum(["x", "y"]),
       tiles: z.array(tile).length(STATION_LENGTH),
+      townId: z.number().int().positive().nullable(),
     }),
   ),
   trains: z.array(
@@ -59,6 +79,7 @@ const saveSchema = z.object({
       departAt: minutes,
       retryAt: minutes,
       blockedBy: z.number().int().positive().nullable(),
+      lastTownId: z.number().int().positive().nullable(),
     }),
   ),
 });
@@ -86,7 +107,16 @@ export function serializeWorld(world: World): SaveData {
     time: world.time,
     nextStationId: world.nextStationId,
     nextTrainId: world.nextTrainId,
-    stations: [...world.stations.values()].map((s) => ({ id: s.id, name: s.name, axis: s.axis, tiles: [...s.tiles] })),
+    money: world.money,
+    towns: world.towns.map((t) => ({ id: t.id, name: t.name, x: t.x, y: t.y, buildings: [...t.buildings] })),
+    goal: world.goal ? { ...world.goal, connected: [...world.goal.connected] } : null,
+    stations: [...world.stations.values()].map((s) => ({
+      id: s.id,
+      name: s.name,
+      axis: s.axis,
+      tiles: [...s.tiles],
+      townId: s.townId,
+    })),
     trains: world.trains.map((t) => ({
       id: t.id,
       name: t.name,
@@ -101,6 +131,7 @@ export function serializeWorld(world: World): SaveData {
       departAt: t.departAt,
       retryAt: t.retryAt,
       blockedBy: t.blockedBy,
+      lastTownId: t.lastTownId,
     })),
   };
 }
@@ -146,6 +177,17 @@ export function deserializeWorld(json: unknown): Result<World> {
     }
   }
 
+  for (const [i, t] of data.towns.entries()) {
+    if (t.id !== i + 1) return damaged(`town ids out of order`);
+    if (world.index(t.x, t.y) < 0 || !t.buildings.every(inMap)) return damaged(`${t.name} is off the map`);
+    try {
+      world.addTown(t.name, t.x, t.y, t.buildings);
+    } catch {
+      return damaged(`${t.name} has overlapping houses`);
+    }
+  }
+  const townExists = (id: number | null) => id === null || world.towns.some((t) => t.id === id);
+
   for (const s of data.stations) {
     if (world.stations.has(s.id) || s.id >= data.nextStationId) return damaged(`bad station id ${s.id}`);
     if (!s.tiles.every(inMap)) return damaged(`${s.name} is off the map`);
@@ -153,7 +195,8 @@ export function deserializeWorld(json: unknown): Result<World> {
     const aligned = s.tiles.every((t, i) => i === 0 || t - s.tiles[i - 1]! === step);
     const sameRow = s.axis === "y" || s.tiles.every((t) => Math.floor(t / data.width) === Math.floor(s.tiles[0]! / data.width));
     if (!aligned || !sameRow) return damaged(`${s.name} platform is not straight`);
-    const station: Station = { id: s.id, name: s.name, axis: s.axis, tiles: [...s.tiles] };
+    if (!townExists(s.townId)) return damaged(`${s.name} belongs to a missing town`);
+    const station: Station = { id: s.id, name: s.name, axis: s.axis, tiles: [...s.tiles], townId: s.townId };
     for (const t of station.tiles) {
       if (world.stationOf[t] !== -1) return damaged(`${s.name} overlaps another station`);
       if (edgesOf(world.track[t]!).some((d) => axisOf(d) !== s.axis)) return damaged(`${s.name} has track branching off it`);
@@ -168,6 +211,7 @@ export function deserializeWorld(json: unknown): Result<World> {
     if (!segs.every(([tl]) => inMap(tl))) return damaged(`${t.name} is off the map`);
     if (!t.stops.every((s) => world.stations.has(s.stationId))) return damaged(`${t.name} calls at a missing station`);
     if (t.stops.length > 0 ? t.stopIndex >= t.stops.length : t.stopIndex !== 0) return damaged(`${t.name} timetable`);
+    if (!townExists(t.lastTownId)) return damaged(`${t.name} came from a missing town`);
     const train: Train = {
       id: t.id,
       name: t.name,
@@ -182,11 +226,15 @@ export function deserializeWorld(json: unknown): Result<World> {
       departAt: t.departAt,
       retryAt: t.retryAt,
       blockedBy: t.blockedBy,
+      lastTownId: t.lastTownId,
     };
     world.trains.push(train);
   }
 
+  if (data.goal && !data.goal.connected.every((id) => townExists(id))) return damaged("goal names a missing town");
   world.time = data.time;
+  world.money = data.money;
+  world.goal = data.goal ? { ...data.goal, connected: [...data.goal.connected] } : null;
   world.nextStationId = data.nextStationId;
   world.nextTrainId = data.nextTrainId;
   world.version++;

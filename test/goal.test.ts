@@ -1,0 +1,158 @@
+import { describe, expect, it } from "vitest";
+import { buildReferenceNetwork, createScenario, DEFAULT_SCENARIO } from "../src/sim/scenario";
+import type { Terrain } from "../src/sim/terrain";
+import { MINUTES_PER_DAY } from "../src/sim/time";
+import { COSTS, World, trainCost } from "../src/sim/world";
+
+function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
+  if (!result.ok) throw new Error(result.reason);
+  return result.value;
+}
+
+function run(world: World, minutes: number): void {
+  for (let t = 0; t < minutes; t += 0.25) world.step(0.25);
+}
+
+/**
+ * Three towns along row 10 of a flat map, a goal to connect them by the end of Day 2, and funds.
+ * Each town has one house on its centre tile.
+ */
+function goalWorld(money = 10_000_000): World {
+  const world = new World(60, 20);
+  world.addTown("Ashford", 8, 6, [world.index(8, 6)]);
+  world.addTown("Brookvale", 30, 6, [world.index(30, 6)]);
+  world.addTown("Cedar Hill", 52, 6, [world.index(52, 6)]);
+  world.money = money;
+  world.goal = { deadlineDay: 2, startingFunds: money, status: "playing", connected: [], endedAt: null };
+  return world;
+}
+
+describe("spending", () => {
+  it("charges only for new connections, plus woods cleared for them", () => {
+    const terrain: Terrain[] = Array.from({ length: 200 }, () => "grass");
+    terrain[5] = "forest";
+    const world = new World(20, 10, terrain);
+    world.money = 1_000_000;
+    unwrap(world.layTrack(World.trackPath(0, 0, 9, 0)));
+    expect(world.money).toBe(1_000_000 - 9 * COSTS.track - COSTS.clearing);
+    // Re-laying over existing track and extending by two tiles pays only for the extension.
+    unwrap(world.layTrack(World.trackPath(0, 0, 11, 0)));
+    expect(world.money).toBe(1_000_000 - 11 * COSTS.track - COSTS.clearing);
+  });
+
+  it("refuses anything you cannot afford and changes nothing", () => {
+    const world = new World(20, 10);
+    world.money = COSTS.track * 3;
+    const result = world.layTrack(World.trackPath(0, 0, 4, 0));
+    expect(result.ok).toBe(false);
+    expect(world.money).toBe(COSTS.track * 3);
+    expect([...world.track].every((m) => m === 0)).toBe(true);
+    expect(world.placeStation(5, 5, "x").ok).toBe(false);
+  });
+
+  it("charges for stations and trains and refunds half a train when it is sold", () => {
+    const world = new World(20, 10);
+    world.money = 1_000_000;
+    const station = unwrap(world.placeStation(5, 5, "x"));
+    const train = unwrap(world.addTrain(station.id, 2));
+    expect(world.money).toBe(1_000_000 - COSTS.station - trainCost(2));
+    unwrap(world.removeTrain(train.id));
+    expect(world.money).toBe(1_000_000 - COSTS.station - trainCost(2) + trainCost(2) / 2);
+  });
+});
+
+describe("towns", () => {
+  it("houses block track and platforms", () => {
+    const world = goalWorld();
+    expect(world.layTrack(World.trackPath(5, 6, 11, 6)).ok).toBe(false);
+    expect(world.placeStation(8, 6, "y").ok).toBe(false);
+  });
+
+  it("a station near a town serves it and takes its name; one further out serves nothing", () => {
+    const world = goalWorld();
+    const near = unwrap(world.placeStation(8, 10, "x"));
+    const second = unwrap(world.placeStation(4, 9, "y"));
+    const far = unwrap(world.placeStation(19, 15, "x"));
+    expect([near.name, near.townId]).toEqual(["Ashford", 1]);
+    expect([second.name, second.townId]).toEqual(["Ashford 2", 1]);
+    expect(far.townId).toBeNull();
+  });
+});
+
+describe("the connect-the-towns goal", () => {
+  /** Line along row 10 with stations at Ashford, a halt between towns, Brookvale and Cedar Hill. */
+  function line(world: World) {
+    unwrap(world.layTrack(World.trackPath(2, 10, 58, 10)));
+    return {
+      a: unwrap(world.placeStation(8, 10, "x")),
+      halt: unwrap(world.placeStation(19, 10, "x")),
+      b: unwrap(world.placeStation(30, 10, "x")),
+      c: unwrap(world.placeStation(52, 10, "x")),
+    };
+  }
+
+  it("connects two towns only when a train runs between them, not via a station outside any town", () => {
+    const world = goalWorld();
+    const { a, halt, b } = line(world);
+    const train = unwrap(world.addTrain(a.id, 1));
+    unwrap(world.setTimetable(train.id, [{ stationId: halt.id, dwell: 1, departures: [] }]));
+    run(world, 30);
+    expect(world.goal!.connected).toEqual([]);
+    unwrap(world.setTimetable(train.id, [{ stationId: b.id, dwell: 1, departures: [] }]));
+    run(world, 30);
+    expect(world.goal!.connected).toEqual([1, 2]);
+    expect(world.goal!.status).toBe("playing");
+  });
+
+  it("is won the moment the last town is connected", () => {
+    const world = goalWorld();
+    const { a, b, c } = line(world);
+    const train = unwrap(world.addTrain(a.id, 1));
+    unwrap(
+      world.setTimetable(train.id, [
+        { stationId: b.id, dwell: 0, departures: [] },
+        { stationId: c.id, dwell: 0, departures: [] },
+      ]),
+    );
+    run(world, 120);
+    expect(world.goal!.status).toBe("won");
+    expect(world.goal!.endedAt).toBeLessThan(world.time);
+    expect(world.goal!.endedAt).toBeGreaterThan(6 * 60);
+  });
+
+  it("is lost at the end of the deadline day, and later arrivals no longer count", () => {
+    const world = goalWorld();
+    const { a, b } = line(world);
+    world.time = 2 * MINUTES_PER_DAY - 1;
+    run(world, 1);
+    expect(world.goal!.status).toBe("lost");
+    expect(world.goal!.endedAt).toBe(2 * MINUTES_PER_DAY);
+    const train = unwrap(world.addTrain(a.id, 1));
+    unwrap(world.setTimetable(train.id, [{ stationId: b.id, dwell: 1, departures: [] }]));
+    run(world, 60);
+    expect(world.goal!.connected).toEqual([]);
+  });
+});
+
+describe("generated scenarios", () => {
+  it.each([1, 2, 3, 42, 1985])("seed %i can be won with the money and time the player is given", (seed) => {
+    const world = createScenario(seed);
+    expect(world.towns).toHaveLength(DEFAULT_SCENARIO.towns);
+    expect(new Set(world.towns.map((t) => t.name)).size).toBe(world.towns.length);
+    const funds = world.money!;
+    unwrap(buildReferenceNetwork(world));
+    // The reference network must leave a real margin, not scrape by.
+    expect(world.money!).toBeGreaterThan(funds * 0.25);
+    while (world.goal!.status === "playing") world.step(0.25);
+    expect(world.goal!.status).toBe("won");
+    expect(world.goal!.endedAt!).toBeLessThan(DEFAULT_SCENARIO.deadlineDay * MINUTES_PER_DAY);
+  });
+
+  it("is the same map for the same seed", () => {
+    const a = createScenario(77);
+    const b = createScenario(77);
+    expect(b.terrain).toEqual(a.terrain);
+    expect(b.towns).toEqual(a.towns);
+    expect(b.money).toBe(a.money);
+  });
+});

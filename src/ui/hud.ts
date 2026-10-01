@@ -1,7 +1,8 @@
-import { formatClock, formatDateTime, parseDepartures } from "../sim/time";
+import { MINUTES_PER_DAY, formatClock, formatDateTime, parseDepartures } from "../sim/time";
 import { MAX_CARS, type Stop, type Train } from "../sim/train";
-import type { World } from "../sim/world";
+import { COSTS, type GoalStatus, type World, trainCost, trainRefund } from "../sim/world";
 import type { Controller, Tool, UiState } from "./controller";
+import { formatMoney } from "./format";
 
 const TOOLS: Array<{ tool: Tool; label: string; key: string }> = [
   { tool: "select", label: "Select", key: "Q" },
@@ -61,17 +62,23 @@ export class Hud {
   private readonly axisButton: HTMLButtonElement;
   private readonly carsSelect: HTMLSelectElement;
   private readonly clock: HTMLSpanElement;
+  private readonly funds: HTMLSpanElement;
+  private readonly goalChip: HTMLButtonElement;
+  private readonly hint: HTMLDivElement;
   private readonly message: HTMLDivElement;
   private readonly panel: HTMLDivElement;
+  private readonly modal: HTMLDivElement;
   private statusLine: HTMLElement | null = null;
   /** What the panel was last built for; rebuilt when this changes. */
   private panelKey = "";
+  /** Goal status last seen, so the end screen shows once, when it changes. */
+  private seenGoalStatus: GoalStatus | null;
 
   constructor(
     private readonly world: World,
     private readonly ui: UiState,
     private readonly controller: Controller,
-    actions: GameActions,
+    private readonly actions: GameActions,
     root: HTMLElement,
   ) {
     const toolbar = el("div", { className: "toolbar" });
@@ -110,7 +117,9 @@ export class Hud {
       toolbar.append(button);
     }
     this.clock = el("span", { className: "clock" });
-    toolbar.append(this.clock, el("span", { className: "sep" }));
+    this.funds = el("span", { className: "funds", title: "Cash in hand. There is no income yet." });
+    this.goalChip = el("button", { className: "goal", title: "Show the goal", onclick: () => this.showIntro() });
+    toolbar.append(this.clock, this.funds, this.goalChip, el("span", { className: "sep" }));
 
     const fileInput = el("input", {
       type: "file",
@@ -130,9 +139,73 @@ export class Hud {
       fileInput,
     );
 
+    this.hint = el("div", { className: "hint-bar" });
     this.message = el("div", { className: "message" });
     this.panel = el("div", { className: "panel", hidden: true });
-    root.append(toolbar, this.message, this.panel);
+    this.modal = el("div", { className: "modal-backdrop", hidden: true });
+    root.append(toolbar, this.hint, this.message, this.panel, this.modal);
+    this.seenGoalStatus = world.goal?.status ?? null;
+  }
+
+  private openModal(title: string, paragraphs: Array<string | Node>, buttons: HTMLButtonElement[]): void {
+    this.ui.paused = true;
+    this.modal.replaceChildren(
+      el("div", { className: "modal" }, [
+        el("h1", {}, [title]),
+        ...paragraphs.map((p) => (typeof p === "string" ? el("p", {}, [p]) : p)),
+        el("div", { className: "modal-actions" }, buttons),
+      ]),
+    );
+    this.modal.hidden = false;
+  }
+
+  private closeModal(resume: boolean): void {
+    this.modal.hidden = true;
+    if (resume) this.ui.paused = false;
+  }
+
+  /** The goal briefing: shown at the start of a new game and from the goal chip. */
+  showIntro(): void {
+    const goal = this.world.goal;
+    if (!goal) return;
+    const names = this.world.towns.map((t) => t.name);
+    const list = `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+    this.openModal(
+      "Connect the towns",
+      [
+        `Link ${list} by rail before the end of Day ${goal.deadlineDay}.`,
+        "A town counts as connected once one of your trains runs between it and another town. A station serves a town when it is within the outlined area around it (shown while the Station tool is selected).",
+        `You have ${formatMoney(goal.startingFunds)} and no income yet. Track costs ${formatMoney(COSTS.track)} a tile (+${formatMoney(COSTS.clearing)} to clear woods), stations ${formatMoney(COSTS.station)}, a 1-car train ${formatMoney(trainCost(1))}. Removing a train refunds half its price; demolition refunds nothing.`,
+        "The clock is stopped while this is open. You can build while paused.",
+      ],
+      [el("button", { className: "primary", onclick: () => this.closeModal(goal.status === "playing") }, ["Start"])],
+    );
+  }
+
+  private showEnd(status: GoalStatus): void {
+    const goal = this.world.goal!;
+    const when = goal.endedAt === null ? "" : formatDateTime(goal.endedAt);
+    const total = this.world.towns.length;
+    const body =
+      status === "won"
+        ? [`Every town is connected, on ${when}, with ${formatMoney(this.world.money ?? 0)} left of ${formatMoney(goal.startingFunds)}.`]
+        : [`Time ran out at the end of Day ${goal.deadlineDay} with ${goal.connected.length} of ${total} towns connected.`];
+    this.openModal(status === "won" ? "All towns connected!" : "Time's up", [...body, "You can keep playing this map without a goal, or start a new one."], [
+      el("button", { onclick: () => this.closeModal(true) }, ["Keep playing"]),
+      el("button", { className: "primary", onclick: () => this.actions.newGame() }, ["New game"]),
+    ]);
+  }
+
+  private goalText(): string {
+    const goal = this.world.goal;
+    if (!goal) return "";
+    const progress = `${goal.connected.length}/${this.world.towns.length} towns`;
+    if (goal.status === "won") return `✓ Won · ${progress}`;
+    if (goal.status === "lost") return `✗ Time's up · ${progress}`;
+    const left = goal.deadlineDay * MINUTES_PER_DAY - this.world.time;
+    const days = Math.floor(left / MINUTES_PER_DAY);
+    const hours = Math.floor((left % MINUTES_PER_DAY) / 60);
+    return `${progress} · ${days}d ${hours}h left`;
   }
 
   update(): void {
@@ -146,6 +219,18 @@ export class Hud {
     this.axisButton.hidden = this.ui.tool !== "station";
     this.carsSelect.hidden = this.ui.tool !== "train";
     this.clock.textContent = formatDateTime(this.world.time);
+    this.funds.textContent = this.world.money === null ? "" : formatMoney(this.world.money);
+    this.funds.hidden = this.world.money === null;
+    this.goalChip.textContent = this.goalText();
+    this.goalChip.hidden = this.world.goal === null;
+    this.hint.textContent = this.ui.hint ?? "";
+    this.hint.hidden = !this.ui.hint;
+
+    const status = this.world.goal?.status ?? null;
+    if (status !== this.seenGoalStatus) {
+      this.seenGoalStatus = status;
+      if (status === "won" || status === "lost") this.showEnd(status);
+    }
 
     const msg = this.ui.message;
     const visible = msg !== null && performance.now() - msg.at < MESSAGE_MS;
@@ -290,10 +375,11 @@ export class Hud {
         el("button", {
           className: "danger",
           onclick: () => {
-            this.world.removeTrain(train.id);
+            const result = this.world.removeTrain(train.id);
+            if (result.ok && this.world.money !== null) this.controller.say(`${train.name} sold for ${formatMoney(result.value)}`);
             this.controller.select(null);
           },
-        }, ["Remove train"]),
+        }, [this.world.money === null ? "Remove train" : `Sell train (${formatMoney(trainRefund(train.cars))})`]),
       ]),
     );
   }
@@ -316,6 +402,11 @@ export class Hud {
     this.panel.append(
       el("h2", {}, [station.name]),
       el("label", { className: "field" }, ["Name ", name]),
+      el("p", { className: "hint" }, [
+        station.townId === null
+          ? "Not near any town, so trains calling here do not count towards the goal."
+          : `Serves ${this.world.towns.find((t) => t.id === station.townId)?.name ?? "?"}.`,
+      ]),
       el("h3", {}, ["Trains calling here"]),
       serving.length
         ? el(

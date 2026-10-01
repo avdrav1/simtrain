@@ -12,9 +12,16 @@ function run(world: World, minutes: number): void {
   for (let t = 0; t < minutes; t += 0.25) world.step(0.25);
 }
 
-/** A busy little network: a main line with a spur, three stations and two trains mid-journey. */
+/**
+ * A busy little network on a goal map: two towns, a main line with a spur, three stations and two
+ * trains mid-journey, so a save carries money, goal progress and each train's last town.
+ */
 function busyWorld(): World {
   const world = new World(30, 20);
+  world.addTown("Westby", 2, 6, [world.index(2, 6), world.index(3, 6)]);
+  world.addTown("Eastby", 27, 6, [world.index(27, 6)]);
+  world.money = 5_000_000;
+  world.goal = { deadlineDay: 3, startingFunds: 5_000_000, status: "playing", connected: [], endedAt: null };
   unwrap(world.layTrack(World.trackPath(1, 10, 28, 10)));
   unwrap(world.layTrack(World.trackPath(14, 10, 14, 4)));
   const west = unwrap(world.placeStation(2, 10, "x"));

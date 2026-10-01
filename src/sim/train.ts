@@ -39,6 +39,8 @@ export interface Train {
   retryAt: number;
   /** Train occupying the tile this one is waiting to enter, while status is "blocked". */
   blockedBy: number | null;
+  /** Town of the last town station this train called at (or was placed in). */
+  lastTownId: number | null;
 }
 
 /** What train stepping needs from the world beyond track topology. */
@@ -46,6 +48,8 @@ export interface TrainWorld extends TrackView {
   readonly time: number;
   /** Another train on `tile`, if any. */
   occupant(train: Train, tile: number): Train | undefined;
+  /** Called each time a train berths at a timetabled stop. */
+  onArrive(train: Train, stationId: number): void;
 }
 
 const EPS = 1e-9;
@@ -102,6 +106,7 @@ function arrive(world: TrainWorld, train: Train, stop: Stop): void {
   train.status = "dwelling";
   train.route = [];
   train.departAt = nextDeparture(world.time + stop.dwell, stop.departures);
+  world.onArrive(train, stop.stationId);
 }
 
 function failRoute(world: TrainWorld, train: Train): void {
@@ -241,6 +246,7 @@ export function createTrainAt(
     departAt: 0,
     retryAt: 0,
     blockedBy: null,
+    lastTownId: null,
   };
   trimPath(train);
   return train;

@@ -1,7 +1,8 @@
 import { toGrid, toScreen } from "../render/iso";
 import type { Overlay, Renderer } from "../render/renderer";
 import { CAR_LENGTH, pointBehindHead } from "../sim/train";
-import { type Axis, World } from "../sim/world";
+import { type Axis, COSTS, World, trainCost } from "../sim/world";
+import { formatMoney } from "./format";
 
 export type Tool = "select" | "track" | "station" | "bulldoze" | "train";
 export type Selection = { kind: "train"; id: number } | { kind: "station"; id: number } | null;
@@ -15,6 +16,8 @@ export interface UiState {
   paused: boolean;
   selection: Selection;
   message: { text: string; at: number } | null;
+  /** What the current tool would do and cost at the cursor. */
+  hint: string | null;
 }
 
 const MIN_ZOOM = 0.35;
@@ -85,22 +88,54 @@ export class Controller {
   overlay(): Overlay {
     let preview: number[] = [];
     let previewValid = true;
+    let hint: string | null = null;
     const hover = this.hover;
-    if (this.ui.tool === "track" && hover) {
-      const start = this.trackStart ?? hover;
-      const path = World.trackPath(start.x, start.y, hover.x, hover.y);
-      preview = path.map(([x, y]) => this.world.index(x, y)).filter((t) => t >= 0);
-      // A single tile before dragging is just a cursor, not an error.
-      previewValid = path.length < 2 || this.world.checkTrack(path) === null;
-    } else if (this.ui.tool === "station" && hover) {
-      preview = this.world.stationTiles(hover.x, hover.y, this.ui.stationAxis) ?? [];
-      previewValid = this.world.checkStation(hover.x, hover.y, this.ui.stationAxis) === null;
+    const world = this.world;
+    switch (this.ui.tool) {
+      case "track": {
+        hint = `Track ${formatMoney(COSTS.track)} a tile, +${formatMoney(COSTS.clearing)} to clear woods`;
+        if (!hover) break;
+        const start = this.trackStart ?? hover;
+        const path = World.trackPath(start.x, start.y, hover.x, hover.y);
+        preview = path.map(([x, y]) => world.index(x, y)).filter((t) => t >= 0);
+        // A single tile before dragging is just a cursor, not an error.
+        if (path.length < 2) break;
+        const reason = world.checkTrack(path);
+        const cost = world.trackCost(path);
+        previewValid = reason === null;
+        hint = reason ?? (cost === 0 ? "Already built" : `${path.length} tiles: ${formatMoney(cost)}`);
+        break;
+      }
+      case "station": {
+        hint = `Station ${formatMoney(COSTS.station)}`;
+        if (!hover) break;
+        const tiles = world.stationTiles(hover.x, hover.y, this.ui.stationAxis) ?? [];
+        preview = tiles;
+        const reason = world.checkStation(hover.x, hover.y, this.ui.stationAxis);
+        previewValid = reason === null;
+        const town = world.townNear(tiles);
+        hint = reason ?? `${hint}: ${town ? `serves ${town.name}` : "not near any town"}`;
+        break;
+      }
+      case "train": {
+        const price = `${this.ui.cars}-car train ${formatMoney(trainCost(this.ui.cars))}`;
+        const stationId = hover ? world.stationOf[world.index(hover.x, hover.y)]! : -1;
+        hint = stationId < 0 ? `${price}: click a station` : (world.checkTrain(stationId, this.ui.cars) ?? price);
+        break;
+      }
+      case "bulldoze":
+        hint = "Demolition is free, but nothing is refunded";
+        break;
+      case "select":
+        break;
     }
+    this.ui.hint = hint;
     const sel = this.ui.selection;
     return {
-      hover: hover && preview.length === 0 ? this.world.index(hover.x, hover.y) : null,
+      hover: hover && preview.length === 0 ? world.index(hover.x, hover.y) : null,
       preview,
       previewValid,
+      showCatchments: this.ui.tool === "station",
       selectedTrainId: sel?.kind === "train" ? sel.id : null,
       selectedStationId: sel?.kind === "station" ? sel.id : null,
     };

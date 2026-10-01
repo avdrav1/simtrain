@@ -17,6 +17,29 @@ export type Axis = "x" | "y";
 
 /** Platform length in tiles. */
 export const STATION_LENGTH = 3;
+/** A station serves a town when any platform tile is within this many tiles (Chebyshev) of its centre. */
+export const CATCHMENT = 4;
+
+/** Construction prices, in whole dollars. */
+export const COSTS = {
+  /** Per new tile-to-tile connection; re-laying existing track is free. */
+  track: 5_000,
+  /** Per wooded tile cleared to make way for track. */
+  clearing: 2_000,
+  station: 50_000,
+  trainBase: 60_000,
+  trainPerCar: 40_000,
+  /** Share of a train's price returned when it is removed. */
+  trainRefund: 0.5,
+} as const;
+
+export function trainCost(cars: number): number {
+  return COSTS.trainBase + COSTS.trainPerCar * cars;
+}
+
+export function trainRefund(cars: number): number {
+  return Math.floor(trainCost(cars) * COSTS.trainRefund);
+}
 
 export interface Station {
   id: number;
@@ -24,6 +47,31 @@ export interface Station {
   axis: Axis;
   /** Platform tiles ordered west→east (axis x) or north→south (axis y). */
   tiles: number[];
+  /** Town this station serves, fixed when it is built. */
+  townId: number | null;
+}
+
+export interface Town {
+  id: number;
+  name: string;
+  /** Centre tile. */
+  x: number;
+  y: number;
+  /** Tiles covered by houses; track cannot be laid over them. */
+  buildings: number[];
+}
+
+export type GoalStatus = "playing" | "won" | "lost";
+
+export interface Goal {
+  /** The goal must be met before the end of this day. */
+  deadlineDay: number;
+  startingFunds: number;
+  status: GoalStatus;
+  /** Ids of towns a train has run to or from, sorted. */
+  connected: number[];
+  /** Game time the goal was won or lost. */
+  endedAt: number | null;
 }
 
 const TRAIN_COLORS = [0xd8433b, 0x2f7fd8, 0xe8a33a, 0x3aa865, 0x9b59b6, 0x1abc9c, 0xe67e22, 0xecf0f1];
@@ -48,10 +96,16 @@ export class World implements TrainWorld {
   readonly track: Uint8Array;
   /** Station id per tile, -1 when none. */
   readonly stationOf: Int32Array;
+  /** Town id per tile covered by a house, -1 when none. */
+  readonly buildingOf: Int32Array;
   readonly stations = new Map<number, Station>();
+  readonly towns: Town[] = [];
   readonly trains: Train[] = [];
   time = 6 * 60;
-  /** Bumped on every change to terrain, track, stations or trains, so views know to redraw. */
+  /** Cash in hand. null: building is free (sandbox and tests). */
+  money: number | null = null;
+  goal: Goal | null = null;
+  /** Bumped on every change views draw (terrain, track, stations, towns, trains, goal). */
   version = 0;
   /** Next ids to hand out. Public only so save.ts can restore them; ids are never reused. */
   nextStationId = 1;
@@ -64,6 +118,7 @@ export class World implements TrainWorld {
     if (this.terrain.length !== width * height) throw new Error("terrain size does not match map");
     this.track = new Uint8Array(width * height);
     this.stationOf = new Int32Array(width * height).fill(-1);
+    this.buildingOf = new Int32Array(width * height).fill(-1);
   }
 
   index(x: number, y: number): number {
@@ -72,6 +127,53 @@ export class World implements TrainWorld {
 
   neighbor(tile: number, d: Dir): number {
     return this.index((tile % this.width) + dx(d), Math.floor(tile / this.width) + dy(d));
+  }
+
+  // ---- money ----
+
+  /** Why `cost` cannot be paid, or null if it can. */
+  private unaffordable(cost: number): string | null {
+    if (this.money === null || cost <= this.money) return null;
+    return `Not enough money: that costs $${cost.toLocaleString("en-US")}, you have $${this.money.toLocaleString("en-US")}`;
+  }
+
+  private spend(cost: number): void {
+    if (this.money !== null) this.money -= cost;
+  }
+
+  // ---- towns ----
+
+  addTown(name: string, x: number, y: number, buildings: number[]): Town {
+    if (this.index(x, y) < 0) throw new Error(`town ${name} is off the map`);
+    const town: Town = { id: this.towns.length + 1, name, x, y, buildings: [...buildings] };
+    for (const tile of town.buildings) {
+      if (tile < 0 || tile >= this.buildingOf.length || this.buildingOf[tile] !== -1) {
+        throw new Error(`town ${name} has a bad building tile ${tile}`);
+      }
+      this.buildingOf[tile] = town.id;
+      if (this.terrain[tile] === "forest") this.terrain[tile] = "grass";
+    }
+    this.towns.push(town);
+    this.version++;
+    return town;
+  }
+
+  /** The town whose centre is nearest any of `tiles`, if one is within the catchment. */
+  townNear(tiles: readonly number[]): Town | undefined {
+    let best: { town: Town; dist: number } | undefined;
+    for (const town of this.towns) {
+      for (const tile of tiles) {
+        const dist = Math.max(Math.abs((tile % this.width) - town.x), Math.abs(Math.floor(tile / this.width) - town.y));
+        if (dist <= CATCHMENT && (!best || dist < best.dist)) best = { town, dist };
+      }
+    }
+    return best?.town;
+  }
+
+  private buildingReason(tile: number): string | null {
+    const townId = this.buildingOf[tile]!;
+    if (townId < 0) return null;
+    return `Cannot build over houses in ${this.towns.find((t) => t.id === townId)?.name ?? "town"}`;
   }
 
   // ---- track ----
@@ -92,6 +194,23 @@ export class World implements TrainWorld {
     return path;
   }
 
+  /** Price of laying `path`: only connections that do not exist yet, plus any woods cleared for them. */
+  trackCost(path: ReadonlyArray<readonly [number, number]>): number {
+    let cost = 0;
+    const cleared = new Set<number>();
+    for (let i = 0; i + 1 < path.length; i++) {
+      const [ax, ay] = path[i]!;
+      const [bx, by] = path[i + 1]!;
+      const a = this.index(ax, ay);
+      const b = this.index(bx, by);
+      const d = dirBetween(ax, ay, bx, by);
+      if (a < 0 || b < 0 || d === null || (this.track[a]! & bit(d)) !== 0) continue;
+      cost += COSTS.track;
+      for (const t of [a, b]) if (this.terrain[t] === "forest") cleared.add(t);
+    }
+    return cost + cleared.size * COSTS.clearing;
+  }
+
   /** Why the track along `path` cannot be laid, or null if it can. */
   checkTrack(path: ReadonlyArray<readonly [number, number]>): string | null {
     if (path.length < 2) return "Drag across at least two tiles to lay track";
@@ -100,6 +219,10 @@ export class World implements TrainWorld {
       const tile = this.index(x, y);
       if (tile < 0) return "Track must stay on the map";
       if (this.terrain[tile] === "water") return "Cannot lay track on water";
+      const houses = this.buildingReason(tile);
+      if (houses) return houses;
+      const next = path[i + 1];
+      if (next && dirBetween(x, y, next[0], next[1]) === null) return "Track tiles must be next to each other";
       const station = this.stations.get(this.stationOf[tile]!);
       if (!station) continue;
       for (const j of [i - 1, i + 1]) {
@@ -109,19 +232,21 @@ export class World implements TrainWorld {
         if (axisOf(d) !== station.axis) return `Track cannot branch off inside ${station.name}`;
       }
     }
-    return null;
+    return this.unaffordable(this.trackCost(path));
   }
 
   layTrack(path: ReadonlyArray<readonly [number, number]>): Result<number> {
     const reason = this.checkTrack(path);
     if (reason) return fail(reason);
+    const cost = this.trackCost(path);
     for (let i = 0; i + 1 < path.length; i++) {
       const [ax, ay] = path[i]!;
       const [bx, by] = path[i + 1]!;
       this.connect(this.index(ax, ay), this.index(bx, by), dirBetween(ax, ay, bx, by)!);
     }
+    this.spend(cost);
     this.version++;
-    return ok(path.length);
+    return ok(cost);
   }
 
   private connect(a: number, b: number, d: Dir): void {
@@ -150,12 +275,14 @@ export class World implements TrainWorld {
     if (!tiles) return "Station must fit on the map";
     for (const tile of tiles) {
       if (this.terrain[tile] === "water") return "Cannot build a station on water";
+      const houses = this.buildingReason(tile);
+      if (houses) return houses;
       if (this.stationOf[tile] !== -1) return "Overlaps another station";
       if (edgesOf(this.track[tile]!).some((d) => axisOf(d) !== axis)) {
         return "Platform must run along the existing track";
       }
     }
-    return null;
+    return this.unaffordable(COSTS.station);
   }
 
   placeStation(x: number, y: number, axis: Axis): Result<Station> {
@@ -164,10 +291,14 @@ export class World implements TrainWorld {
     const tiles = this.stationTiles(x, y, axis)!;
     const along = axis === "x" ? E : S;
     for (let i = 0; i + 1 < tiles.length; i++) this.connect(tiles[i]!, tiles[i + 1]!, along);
-    const station: Station = { id: this.nextStationId++, name: "", axis, tiles };
-    station.name = `Station ${station.id}`;
+    const town = this.townNear(tiles);
+    const id = this.nextStationId++;
+    const inTown = town ? [...this.stations.values()].filter((s) => s.townId === town.id).length : 0;
+    const name = town ? (inTown === 0 ? town.name : `${town.name} ${inTown + 1}`) : `Station ${id}`;
+    const station: Station = { id, name, axis, tiles, townId: town?.id ?? null };
     for (const tile of tiles) this.stationOf[tile] = station.id;
     this.stations.set(station.id, station);
+    this.spend(COSTS.station);
     this.version++;
     return ok(station);
   }
@@ -184,7 +315,7 @@ export class World implements TrainWorld {
 
   // ---- demolition ----
 
-  /** Removes the station on a tile (leaving its track), or else the track on it. */
+  /** Removes the station on a tile (leaving its track), or else the track on it. Demolition is free. */
   bulldoze(x: number, y: number): Result<"station" | "track" | "nothing"> {
     const tile = this.index(x, y);
     if (tile < 0) return ok("nothing");
@@ -228,25 +359,38 @@ export class World implements TrainWorld {
     return this.trains.find((t) => t !== train && t.path.some((s) => s.tile === tile));
   }
 
-  addTrain(stationId: number, cars: number): Result<Train> {
+  checkTrain(stationId: number, cars: number): string | null {
     const station = this.stations.get(stationId);
-    if (!station) return fail("No such station");
-    if (!Number.isInteger(cars) || cars < 1 || cars > MAX_CARS) return fail(`Trains have 1–${MAX_CARS} cars`);
-    if (station.tiles.some((t) => this.trainOnTile(t))) return fail(`${station.name} already has a train in it`);
+    if (!station) return "No such station";
+    if (!Number.isInteger(cars) || cars < 1 || cars > MAX_CARS) return `Trains have 1–${MAX_CARS} cars`;
+    if (station.tiles.some((t) => this.trainOnTile(t))) return `${station.name} already has a train in it`;
+    return this.unaffordable(trainCost(cars));
+  }
+
+  addTrain(stationId: number, cars: number): Result<Train> {
+    const reason = this.checkTrain(stationId, cars);
+    if (reason) return fail(reason);
+    const station = this.stations.get(stationId)!;
     const id = this.nextTrainId++;
     const color = TRAIN_COLORS[(id - 1) % TRAIN_COLORS.length]!;
     const train = createTrainAt(id, color, cars, station.tiles, station.axis === "x" ? E : S);
+    // A train starts out as having last called where it was placed.
+    train.lastTownId = station.townId;
     this.trains.push(train);
+    this.spend(trainCost(cars));
     this.version++;
     return ok(train);
   }
 
-  removeTrain(id: number): Result {
+  /** Removes a train, refunding part of its price. */
+  removeTrain(id: number): Result<number> {
     const i = this.trains.findIndex((t) => t.id === id);
     if (i < 0) return fail("No such train");
-    this.trains.splice(i, 1);
+    const [train] = this.trains.splice(i, 1);
+    const refund = this.money === null ? 0 : trainRefund(train!.cars);
+    this.spend(-refund);
     this.version++;
-    return ok(undefined);
+    return ok(refund);
   }
 
   /** Replaces a train's timetable and sends it towards the first stop. */
@@ -267,10 +411,48 @@ export class World implements TrainWorld {
     return ok(undefined);
   }
 
+  // ---- goal ----
+
+  /**
+   * A town is connected once a train runs between it and a different town: arriving at a town's
+   * station having last called at another town connects both.
+   */
+  onArrive(train: Train, stationId: number): void {
+    const townId = this.stations.get(stationId)?.townId ?? null;
+    if (townId === null) return;
+    const from = train.lastTownId;
+    train.lastTownId = townId;
+    if (from === null || from === townId) return;
+    this.markConnected(from);
+    this.markConnected(townId);
+  }
+
+  private markConnected(townId: number): void {
+    const goal = this.goal;
+    if (!goal || goal.status !== "playing" || goal.connected.includes(townId)) return;
+    goal.connected = [...goal.connected, townId].sort((a, b) => a - b);
+    if (goal.connected.length === this.towns.length) {
+      goal.status = "won";
+      goal.endedAt = this.time;
+    }
+    this.version++;
+  }
+
+  /** Game time at which the goal is lost if not yet met. */
+  get deadline(): number | null {
+    return this.goal ? this.goal.deadlineDay * MINUTES_PER_DAY : null;
+  }
+
   /** Advances the simulation by `dt` game minutes. */
   step(dt: number): void {
     this.time += dt;
     for (const train of this.trains) stepTrain(this, train, dt);
+    const goal = this.goal;
+    if (goal?.status === "playing" && this.time >= this.deadline!) {
+      goal.status = "lost";
+      goal.endedAt = this.time;
+      this.version++;
+    }
   }
 }
 

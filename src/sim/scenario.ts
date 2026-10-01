@@ -1,0 +1,242 @@
+import { DIRS, E, N, S, W } from "./dir";
+import { createRng } from "./rng";
+import { generateTerrain } from "./terrain";
+import { MINUTES_PER_DAY } from "./time";
+import { type Axis, CATCHMENT, type Result, type Station, World } from "./world";
+
+export interface ScenarioConfig {
+  size: number;
+  towns: number;
+  /** The goal must be met before the end of this day. */
+  deadlineDay: number;
+  /** Starting funds as a multiple of what the reference network costs on this map. */
+  budgetMargin: number;
+}
+
+/** At 1× a game day is 12 real minutes, so Day 5 is an hour of unpaused play. */
+export const DEFAULT_SCENARIO: ScenarioConfig = { size: 80, towns: 5, deadlineDay: 5, budgetMargin: 1.5 };
+
+const TOWN_NAMES = [
+  "Ashford", "Brookvale", "Cedar Hill", "Dunmore", "Elmstead", "Fairhaven", "Glenrock", "Harrowgate",
+  "Ivybridge", "Juniper Falls", "Kingsbury", "Larkspur", "Millbrook", "Northcliff", "Oakridge",
+  "Pinehurst", "Queensferry", "Riverton", "Stonebridge", "Thornbury",
+];
+/** Houses fill a square of this Chebyshev radius around a town centre. */
+const HOUSE_RADIUS = 2;
+const HOUSE_DENSITY = 0.55;
+const EDGE_MARGIN = 5;
+const FUNDS_ROUNDING = 50_000;
+const MAX_ATTEMPTS = 20;
+
+function shuffle<T>(items: T[], rng: () => number): T[] {
+  for (let i = items.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [items[i], items[j]] = [items[j]!, items[i]!];
+  }
+  return items;
+}
+
+/** Tiles of the largest 4-connected landmass: towns all go here, so every pair is reachable without bridges. */
+function largestLandmass(world: World): Uint8Array {
+  const label = new Int32Array(world.width * world.height).fill(-1);
+  let best = { id: -1, size: 0 };
+  let id = 0;
+  for (let start = 0; start < label.length; start++) {
+    if (label[start] !== -1 || world.terrain[start] === "water") continue;
+    const stack = [start];
+    label[start] = id;
+    let size = 0;
+    while (stack.length > 0) {
+      const t = stack.pop()!;
+      size++;
+      for (const d of DIRS) {
+        const n = world.neighbor(t, d);
+        if (n >= 0 && label[n] === -1 && world.terrain[n] !== "water") {
+          label[n] = id;
+          stack.push(n);
+        }
+      }
+    }
+    if (size > best.size) best = { id, size };
+    id++;
+  }
+  return Uint8Array.from(label, (l) => (l === best.id ? 1 : 0));
+}
+
+/** Map with towns but no network, or null if the land cannot fit them. */
+function layOut(seed: number, config: ScenarioConfig): World | null {
+  const { size } = config;
+  const world = new World(size, size, generateTerrain(size, size, seed));
+  const rng = createRng(seed ^ 0x5eed5eed);
+  const land = largestLandmass(world);
+  const candidates: Array<[number, number]> = [];
+  for (let y = EDGE_MARGIN; y < size - EDGE_MARGIN; y++) {
+    for (let x = EDGE_MARGIN; x < size - EDGE_MARGIN; x++) {
+      let roomy = true;
+      for (let oy = -HOUSE_RADIUS; oy <= HOUSE_RADIUS && roomy; oy++) {
+        for (let ox = -HOUSE_RADIUS; ox <= HOUSE_RADIUS && roomy; ox++) {
+          roomy = land[world.index(x + ox, y + oy)] === 1;
+        }
+      }
+      if (roomy) candidates.push([x, y]);
+    }
+  }
+  shuffle(candidates, rng);
+  // Spread towns as far apart as the land allows, relaxing the spacing until they all fit.
+  let centres: Array<[number, number]> = [];
+  for (let spacing = 26; spacing >= 12 && centres.length < config.towns; spacing -= 2) {
+    centres = [];
+    for (const c of candidates) {
+      if (centres.every(([x, y]) => Math.hypot(x - c[0], y - c[1]) >= spacing)) centres.push(c);
+      if (centres.length === config.towns) break;
+    }
+  }
+  if (centres.length < config.towns) return null;
+
+  const names = shuffle([...TOWN_NAMES], rng);
+  centres.forEach(([x, y], i) => {
+    const buildings: number[] = [];
+    for (let oy = -HOUSE_RADIUS; oy <= HOUSE_RADIUS; oy++) {
+      for (let ox = -HOUSE_RADIUS; ox <= HOUSE_RADIUS; ox++) {
+        if ((ox === 0 && oy === 0) || rng() < HOUSE_DENSITY) buildings.push(world.index(x + ox, y + oy));
+      }
+    }
+    world.addTown(names[i]!, x, y, buildings);
+  });
+  return world;
+}
+
+function passable(world: World, tile: number): boolean {
+  return world.terrain[tile] !== "water" && world.buildingOf[tile] === -1 && world.stationOf[tile] === -1;
+}
+
+/** Shortest 4-connected walk between two tiles over buildable ground, as [x, y] pairs. */
+function walk(world: World, from: number, to: number): Array<[number, number]> | null {
+  const prev = new Int32Array(world.width * world.height).fill(-2);
+  prev[from] = -1;
+  const queue = [from];
+  for (let i = 0; i < queue.length && prev[to] === -2; i++) {
+    const t = queue[i]!;
+    for (const d of DIRS) {
+      const n = world.neighbor(t, d);
+      if (n >= 0 && prev[n] === -2 && passable(world, n)) {
+        prev[n] = t;
+        queue.push(n);
+      }
+    }
+  }
+  if (prev[to] === -2) return null;
+  const path: Array<[number, number]> = [];
+  for (let t = to; t !== -1; t = prev[t]!) path.push([t % world.width, Math.floor(t / world.width)]);
+  return path.reverse();
+}
+
+/** Platform end tiles paired with the tile just beyond each end. */
+function stationEnds(world: World, station: Station): Array<{ end: number; beyond: number }> {
+  const first = station.tiles[0]!;
+  const last = station.tiles[station.tiles.length - 1]!;
+  const [back, ahead] = station.axis === "x" ? [W, E] : [N, S];
+  return [
+    { end: first, beyond: world.neighbor(first, back) },
+    { end: last, beyond: world.neighbor(last, ahead) },
+  ].filter((e) => e.beyond >= 0 && passable(world, e.beyond));
+}
+
+function distance(world: World, a: number, b: number): number {
+  return Math.hypot((a % world.width) - (b % world.width), Math.floor(a / world.width) - Math.floor(b / world.width));
+}
+
+/**
+ * A plain solution any player could build: one station per town, a single line visiting them in
+ * nearest-neighbour order, and one train calling at each in turn. The generator prices the budget
+ * from it and replays it to prove the map is winnable before handing it to the player.
+ */
+export function buildReferenceNetwork(world: World): Result<{ trainId: number }> {
+  const order = [world.towns[0]!];
+  const rest = world.towns.slice(1);
+  while (rest.length > 0) {
+    const here = order[order.length - 1]!;
+    rest.sort((a, b) => Math.hypot(a.x - here.x, a.y - here.y) - Math.hypot(b.x - here.x, b.y - here.y));
+    order.push(rest.shift()!);
+  }
+
+  const stations: Station[] = [];
+  for (const [i, town] of order.entries()) {
+    const toward = order[i + 1] ?? order[i - 1]!;
+    let best: { x: number; y: number; axis: Axis; score: number } | null = null;
+    for (let oy = -CATCHMENT; oy <= CATCHMENT; oy++) {
+      for (let ox = -CATCHMENT; ox <= CATCHMENT; ox++) {
+        for (const axis of ["x", "y"] as const) {
+          const x = town.x + ox;
+          const y = town.y + oy;
+          const tiles = world.stationTiles(x, y, axis);
+          if (!tiles || world.checkStation(x, y, axis) !== null) continue;
+          if (world.townNear(tiles)?.id !== town.id) continue;
+          const score = Math.hypot(x - toward.x, y - toward.y);
+          if (!best || score < best.score) best = { x, y, axis, score };
+        }
+      }
+    }
+    if (!best) return { ok: false, reason: `no room for a station in ${town.name}` };
+    const placed = world.placeStation(best.x, best.y, best.axis);
+    if (!placed.ok) return placed;
+    stations.push(placed.value);
+  }
+
+  for (let i = 0; i + 1 < stations.length; i++) {
+    const options = stationEnds(world, stations[i]!).flatMap((a) =>
+      stationEnds(world, stations[i + 1]!).map((b) => ({ a, b, gap: distance(world, a.beyond, b.beyond) })),
+    );
+    options.sort((p, q) => p.gap - q.gap);
+    let joined = false;
+    for (const { a, b } of options) {
+      const middle = walk(world, a.beyond, b.beyond);
+      if (!middle) continue;
+      const xy = (t: number): [number, number] => [t % world.width, Math.floor(t / world.width)];
+      const laid = world.layTrack([xy(a.end), ...middle, xy(b.end)]);
+      if (!laid.ok) return laid;
+      joined = true;
+      break;
+    }
+    if (!joined) return { ok: false, reason: `cannot reach ${stations[i + 1]!.name}` };
+  }
+
+  const train = world.addTrain(stations[0]!.id, 1);
+  if (!train.ok) return train;
+  const timetable = world.setTimetable(
+    train.value.id,
+    stations.map((s) => ({ stationId: s.id, dwell: 0, departures: [] })),
+  );
+  if (!timetable.ok) return timetable;
+  return { ok: true, value: { trainId: train.value.id } };
+}
+
+function startGoal(world: World, config: ScenarioConfig, funds: number): void {
+  world.money = funds;
+  world.goal = { deadlineDay: config.deadlineDay, startingFunds: funds, status: "playing", connected: [], endedAt: null };
+}
+
+/**
+ * A new game: towns on one landmass, funds set from the cost of a reference network, and a goal of
+ * connecting every town by the deadline. Each map is checked by building and running the reference
+ * network on a scratch copy, so the player never gets an unwinnable one.
+ */
+export function createScenario(seed: number, config: ScenarioConfig = DEFAULT_SCENARIO): World {
+  const probeFunds = 1_000_000_000_000;
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    const mapSeed = seed + attempt * 7919;
+    const probe = layOut(mapSeed, config);
+    if (!probe) continue;
+    startGoal(probe, config, probeFunds);
+    if (!buildReferenceNetwork(probe).ok) continue;
+    const cost = probeFunds - probe.money!;
+    const end = config.deadlineDay * MINUTES_PER_DAY;
+    while (probe.goal!.status === "playing" && probe.time < end) probe.step(0.25);
+    if (probe.goal!.status !== "won") continue;
+
+    const world = layOut(mapSeed, config)!;
+    startGoal(world, config, Math.ceil((cost * config.budgetMargin) / FUNDS_ROUNDING) * FUNDS_ROUNDING);
+    return world;
+  }
+  throw new Error(`could not generate a winnable map from seed ${seed}`);
+}

@@ -1,13 +1,15 @@
 import { Container, Graphics, Text } from "pixi.js";
 import { type Dir, edgesOf, opposite } from "../sim/dir";
 import { CAR_LENGTH, type Train, pointBehindHead, segPoint } from "../sim/train";
-import type { World } from "../sim/world";
+import { CATCHMENT, type World } from "../sim/world";
 import { toScreen } from "./iso";
 
 export interface Overlay {
   hover: number | null;
   preview: number[];
   previewValid: boolean;
+  /** Outline each town's catchment, so the player can see where a station will count. */
+  showCatchments: boolean;
   selectedTrainId: number | null;
   selectedStationId: number | null;
 }
@@ -24,6 +26,10 @@ const SLEEPER = 0x5a4636;
 const RAIL = 0xd4d7dc;
 const PLATFORM = 0xbdb9ad;
 const PLATFORM_EDGE = 0x8f8b80;
+const WALL_LIGHT = 0xeee3cf;
+const WALL_DARK = 0xc9b99f;
+const ROOFS = [0xb5523b, 0x8c5a3c, 0x4f6d8f, 0x7a7a7a, 0xa0663a];
+const LABEL_FONT = "system-ui, sans-serif";
 /** Pixel height of a car body above the rails. */
 const CAR_HEIGHT = 7;
 const CAR_HALF_WIDTH = 0.2;
@@ -54,6 +60,8 @@ export class Renderer {
   private readonly terrainLayer = new Graphics();
   private readonly stationLayer = new Graphics();
   private readonly trackLayer = new Graphics();
+  /** Trees and houses. Tall things only hide what is behind them, so they sit above all flat layers. */
+  private readonly objectLayer = new Graphics();
   private readonly overlayLayer = new Graphics();
   private readonly trainLayer = new Graphics();
   private readonly labelLayer = new Container();
@@ -64,6 +72,7 @@ export class Renderer {
       this.terrainLayer,
       this.stationLayer,
       this.trackLayer,
+      this.objectLayer,
       this.overlayLayer,
       this.trainLayer,
       this.labelLayer,
@@ -101,11 +110,16 @@ export class Renderer {
       const color = kind === "water" ? WATER[n % 3]! : kind === "forest" ? FOREST_FLOOR : GRASS[n % 3]!;
       g.poly(this.tileCorners(tile)).fill(color);
     }
-    // Trees go on top in back-to-front diagonal order so nearer trees overlap farther ones.
+    // Trees and houses go back-to-front in diagonal order so nearer ones overlap farther ones.
+    const objects = this.objectLayer.clear();
     for (let diag = 0; diag < width + height - 1; diag++) {
       for (let x = Math.max(0, diag - height + 1); x <= Math.min(width - 1, diag); x++) {
         const y = diag - x;
         const tile = y * width + x;
+        if (this.world.buildingOf[tile]! >= 0) {
+          this.drawHouse(objects, x, y, tileNoise(tile));
+          continue;
+        }
         if (terrain[tile] !== "forest") continue;
         const n = tileNoise(tile);
         for (const [ox, oy] of [
@@ -115,16 +129,48 @@ export class Renderer {
         ] as const) {
           const base = toScreen(x + ox + ((n % 7) - 3) * 0.02, y + oy);
           const h = 14 + (n % 5);
-          g.poly([base.x - 6, base.y, base.x + 6, base.y, base.x, base.y - h]).fill(TREE);
-          g.poly([base.x, base.y, base.x + 6, base.y, base.x, base.y - h]).fill(TREE_LIGHT);
+          objects.poly([base.x - 6, base.y, base.x + 6, base.y, base.x, base.y - h]).fill(TREE);
+          objects.poly([base.x, base.y, base.x + 6, base.y, base.x, base.y - h]).fill(TREE_LIGHT);
         }
       }
     }
   }
 
+  /** A small box house with a coloured roof, inset within its tile. */
+  private drawHouse(g: Graphics, x: number, y: number, n: number): void {
+    const inset = 0.16 + (n % 3) * 0.03;
+    const h = 9 + (n % 9);
+    const north = toScreen(x + inset, y + inset);
+    const east = toScreen(x + 1 - inset, y + inset);
+    const south = toScreen(x + 1 - inset, y + 1 - inset);
+    const west = toScreen(x + inset, y + 1 - inset);
+    // Only the two walls facing the viewer (south-west and south-east) are visible.
+    g.poly([west.x, west.y, south.x, south.y, south.x, south.y - h, west.x, west.y - h]).fill(WALL_LIGHT);
+    g.poly([south.x, south.y, east.x, east.y, east.x, east.y - h, south.x, south.y - h]).fill(WALL_DARK);
+    g.poly([north.x, north.y - h, east.x, east.y - h, south.x, south.y - h, west.x, west.y - h]).fill(ROOFS[n % ROOFS.length]!);
+  }
+
   private drawStations(selectedId: number | null): void {
     const g = this.stationLayer.clear();
     for (const label of this.labelLayer.removeChildren()) label.destroy();
+    const connected = new Set(this.world.goal?.connected ?? []);
+    for (const town of this.world.towns) {
+      const done = connected.has(town.id);
+      const anchor = toScreen(town.x + 0.5, town.y + 0.5);
+      const label = new Text({
+        text: done ? `✓ ${town.name}` : town.name,
+        style: {
+          fontFamily: LABEL_FONT,
+          fontSize: 16,
+          fontWeight: "700",
+          fill: done ? 0x9dff9d : 0xfff2c4,
+          stroke: { color: 0x1b1f24, width: 5 },
+        },
+      });
+      label.anchor.set(0.5, 1);
+      label.position.set(anchor.x, anchor.y - 34);
+      this.labelLayer.addChild(label);
+    }
     for (const station of this.world.stations.values()) {
       const selected = station.id === selectedId;
       for (const tile of station.tiles) {
@@ -136,7 +182,7 @@ export class Renderer {
       const anchor = toScreen((mid % this.world.width) + 0.5, Math.floor(mid / this.world.width) + 0.5);
       const label = new Text({
         text: station.name,
-        style: { fontFamily: "system-ui, sans-serif", fontSize: 13, fontWeight: "600", fill: 0xffffff, stroke: { color: 0x1b1f24, width: 4 } },
+        style: { fontFamily: LABEL_FONT, fontSize: 13, fontWeight: "600", fill: 0xffffff, stroke: { color: 0x1b1f24, width: 4 } },
       });
       label.anchor.set(0.5, 1);
       label.position.set(anchor.x, anchor.y - 18);
@@ -225,6 +271,19 @@ export class Renderer {
     const g = this.overlayLayer.clear();
     const color = overlay.previewValid ? 0x4caf50 : 0xe53935;
     for (const tile of overlay.preview) g.poly(this.tileCorners(tile)).fill({ color, alpha: 0.4 });
+    if (overlay.showCatchments) {
+      for (const town of this.world.towns) {
+        const x0 = town.x - CATCHMENT;
+        const y0 = town.y - CATCHMENT;
+        const x1 = town.x + CATCHMENT + 1;
+        const y1 = town.y + CATCHMENT + 1;
+        g.poly([toScreen(x0, y0), toScreen(x1, y0), toScreen(x1, y1), toScreen(x0, y1)]).stroke({
+          width: 2,
+          color: 0xfff2c4,
+          alpha: 0.7,
+        });
+      }
+    }
     if (overlay.hover !== null) {
       g.poly(this.tileCorners(overlay.hover)).stroke({ width: 1.5, color: 0xffffff, alpha: 0.8 });
     }
