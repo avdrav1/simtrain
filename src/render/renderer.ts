@@ -125,6 +125,8 @@ export class Renderer {
 
   render(overlay: Overlay): void {
     if (this.drawnVersion !== this.world.version) {
+      // Yards first: the terrain pass leaves their trees out.
+      this.yards = [...this.world.stations.values()].filter((s) => s.exit === null).map((s) => ({ station: s, tiles: this.yardTiles(s) }));
       this.drawTerrain();
       this.drawStations(overlay.selectedStationId);
       this.drawTrack();
@@ -156,6 +158,7 @@ export class Renderer {
     }
     // Trees and houses go back-to-front in diagonal order so nearer ones overlap farther ones.
     const objects = this.objectLayer.clear();
+    const yardTiles = new Set(this.yards.flatMap((y) => y.tiles));
     for (let diag = 0; diag < width + height - 1; diag++) {
       for (let x = Math.max(0, diag - height + 1); x <= Math.min(width - 1, diag); x++) {
         const y = diag - x;
@@ -170,7 +173,7 @@ export class Renderer {
           if (x === factory.x + FACTORY_SIZE - 1 && y === factory.y + FACTORY_SIZE - 1) this.drawFactory(objects, factory);
           continue;
         }
-        if (terrain[tile] !== "forest") continue;
+        if (terrain[tile] !== "forest" || yardTiles.has(tile)) continue;
         const n = tileNoise(tile);
         for (const [ox, oy] of [
           [0.3, 0.35],
@@ -231,7 +234,6 @@ export class Renderer {
     const g = this.stationLayer.clear();
     for (const label of this.labelLayer.removeChildren()) label.destroy();
     this.stockLabels = [];
-    this.yards = [...this.world.stations.values()].filter((s) => s.exit === null).map((s) => ({ station: s, tiles: this.yardTiles(s) }));
     for (const factory of this.world.factories) {
       const anchor = toScreen(factory.x + FACTORY_SIZE / 2, factory.y + FACTORY_SIZE / 2);
       const label = new Text({
@@ -485,22 +487,25 @@ export class Renderer {
   }
 
   /**
-   * Open grass along one side of a platform: the far side if it has as much room as the near one,
-   * so trains and labels stay in front of the pile. Empty when neither side has any.
+   * Unbuilt land along one side of a platform: the side with more of it, then more open grass, then
+   * the far side, so trains and labels stay in front of the pile. Wooded tiles count, and their
+   * trees are not drawn, so a station in the woods still shows its stockpile. Empty only when both
+   * sides are water, track, houses or other buildings.
    */
   private yardTiles(station: Station): number[] {
     const { world } = this;
-    const open = (tile: number) =>
+    const usable = (tile: number) =>
       tile >= 0 &&
-      world.terrain[tile] === "grass" &&
+      world.terrain[tile] !== "water" &&
       world.track[tile] === 0 &&
       world.stationOf[tile] === -1 &&
       world.buildingOf[tile] === -1 &&
       world.factoryOf[tile] === -1;
     const [far, near] = station.axis === "x" ? [N, S] : [W, E];
-    const side = (d: Dir) => station.tiles.map((t) => world.neighbor(t, d)).filter(open);
-    const back = side(far);
-    const front = side(near);
-    return back.length >= front.length ? back : front;
+    const sides = [far, near].map((d) => station.tiles.map((t) => world.neighbor(t, d)).filter(usable));
+    const grass = (tiles: number[]) => tiles.filter((t) => world.terrain[t] === "grass").length;
+    // Stable sort keeps the far side first on a tie.
+    sides.sort((a, b) => b.length - a.length || grass(b) - grass(a));
+    return sides[0]!;
   }
 }
