@@ -53,8 +53,9 @@ export class World implements TrainWorld {
   time = 6 * 60;
   /** Bumped on every change to terrain, track, stations or trains, so views know to redraw. */
   version = 0;
-  private nextStationId = 1;
-  private nextTrainId = 1;
+  /** Next ids to hand out. Public only so save.ts can restore them; ids are never reused. */
+  nextStationId = 1;
+  nextTrainId = 1;
 
   constructor(width: number, height: number, terrain?: Terrain[]) {
     this.width = width;

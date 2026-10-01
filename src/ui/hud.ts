@@ -45,6 +45,14 @@ export function describeTrain(world: World, train: Train): string {
   }
 }
 
+/** Whole-game commands the HUD offers; main.ts owns how they are carried out. */
+export interface GameActions {
+  save(): void;
+  exportFile(): void;
+  importFile(file: File): void;
+  newGame(): void;
+}
+
 /** HTML toolbar, clock and the side panel for the selected train or station. */
 export class Hud {
   private readonly toolButtons = new Map<Tool, HTMLButtonElement>();
@@ -63,6 +71,7 @@ export class Hud {
     private readonly world: World,
     private readonly ui: UiState,
     private readonly controller: Controller,
+    actions: GameActions,
     root: HTMLElement,
   ) {
     const toolbar = el("div", { className: "toolbar" });
@@ -101,7 +110,25 @@ export class Hud {
       toolbar.append(button);
     }
     this.clock = el("span", { className: "clock" });
-    toolbar.append(this.clock);
+    toolbar.append(this.clock, el("span", { className: "sep" }));
+
+    const fileInput = el("input", {
+      type: "file",
+      accept: "application/json,.json",
+      hidden: true,
+      onchange: () => {
+        const file = fileInput.files?.[0];
+        fileInput.value = "";
+        if (file) actions.importFile(file);
+      },
+    });
+    toolbar.append(
+      el("button", { title: "Save now (the game also saves itself every 30 seconds)", onclick: () => actions.save() }, ["Save"]),
+      el("button", { title: "Download this game as a file", onclick: () => actions.exportFile() }, ["Export"]),
+      el("button", { title: "Load a game from a file", onclick: () => fileInput.click() }, ["Import"]),
+      el("button", { title: "Start again on a new map", onclick: () => actions.newGame() }, ["New game"]),
+      fileInput,
+    );
 
     this.message = el("div", { className: "message" });
     this.panel = el("div", { className: "panel", hidden: true });

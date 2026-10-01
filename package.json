@@ -20,7 +20,8 @@
   },
   "packageManager": "pnpm@11.24.0",
   "dependencies": {
-    "pixi.js": "^8.21.0"
+    "pixi.js": "^8.21.0",
+    "zod": "^4.6.5"
   },
   "devDependencies": {
     "typescript": "^7.0.2",

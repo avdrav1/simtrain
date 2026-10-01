@@ -1,0 +1,100 @@
+import { describe, expect, it } from "vitest";
+import { SAVE_VERSION, deserializeWorld, serializeWorld } from "../src/sim/save";
+import { generateTerrain } from "../src/sim/terrain";
+import { World } from "../src/sim/world";
+
+function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
+  if (!result.ok) throw new Error(result.reason);
+  return result.value;
+}
+
+function run(world: World, minutes: number): void {
+  for (let t = 0; t < minutes; t += 0.25) world.step(0.25);
+}
+
+/** A busy little network: a main line with a spur, three stations and two trains mid-journey. */
+function busyWorld(): World {
+  const world = new World(30, 20);
+  unwrap(world.layTrack(World.trackPath(1, 10, 28, 10)));
+  unwrap(world.layTrack(World.trackPath(14, 10, 14, 4)));
+  const west = unwrap(world.placeStation(2, 10, "x"));
+  const east = unwrap(world.placeStation(27, 10, "x"));
+  const north = unwrap(world.placeStation(14, 3, "y"));
+  const a = unwrap(world.addTrain(west.id, 2));
+  const b = unwrap(world.addTrain(north.id, 3));
+  unwrap(
+    world.setTimetable(a.id, [
+      { stationId: east.id, dwell: 2, departures: [] },
+      { stationId: west.id, dwell: 1, departures: [7 * 60, 9 * 60] },
+    ]),
+  );
+  unwrap(
+    world.setTimetable(b.id, [
+      { stationId: east.id, dwell: 3, departures: [] },
+      { stationId: north.id, dwell: 3, departures: [] },
+    ]),
+  );
+  world.renameStation(north.id, "Hilltop");
+  return world;
+}
+
+function reload(world: World): World {
+  return unwrap(deserializeWorld(JSON.parse(JSON.stringify(serializeWorld(world)))));
+}
+
+describe("save and load", () => {
+  it("a loaded game carries on exactly as the original would have", () => {
+    const original = busyWorld();
+    run(original, 37.25);
+    const restored = reload(original);
+    run(original, 600);
+    run(restored, 600);
+    expect(serializeWorld(restored)).toEqual(serializeWorld(original));
+  });
+
+  it("keeps handing out fresh ids after loading", () => {
+    const original = busyWorld();
+    const removed = original.trains[0]!.id;
+    unwrap(original.removeTrain(removed));
+    const restored = reload(original);
+    const station = [...restored.stations.values()][0]!;
+    const train = unwrap(restored.addTrain(station.id, 1));
+    expect(train.id).not.toBe(removed);
+    expect(new Set(restored.trains.map((t) => t.id)).size).toBe(restored.trains.length);
+  });
+
+  it("round-trips generated terrain", () => {
+    const world = new World(40, 40, generateTerrain(40, 40, 7));
+    expect(reload(world).terrain).toEqual(world.terrain);
+  });
+});
+
+describe("refusing bad saves", () => {
+  const good = () => serializeWorld(busyWorld());
+
+  it("rejects files that are not saves", () => {
+    expect(deserializeWorld({ hello: "world" })).toEqual({ ok: false, reason: "This is not a SimTrain save file" });
+    expect(deserializeWorld(undefined).ok).toBe(false);
+  });
+
+  it("names the version when it cannot read it", () => {
+    const result = deserializeWorld({ ...good(), version: SAVE_VERSION + 1 });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toContain(`version ${SAVE_VERSION + 1}`);
+  });
+
+  it("rejects track that does not join up with its neighbour", () => {
+    const data = good();
+    const i = data.track.split("").findIndex((c) => c !== "0");
+    const track = data.track.slice(0, i) + "0" + data.track.slice(i + 1);
+    const result = deserializeWorld({ ...data, track });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toContain("track does not join up");
+  });
+
+  it("rejects a timetable naming a station that is not in the save", () => {
+    const data = good();
+    data.stations = data.stations.filter((s) => s.name !== "Hilltop");
+    expect(deserializeWorld(data).ok).toBe(false);
+  });
+});
