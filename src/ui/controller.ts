@@ -1,0 +1,265 @@
+import { toGrid, toScreen } from "../render/iso";
+import type { Overlay, Renderer } from "../render/renderer";
+import { CAR_LENGTH, pointBehindHead } from "../sim/train";
+import { type Axis, World } from "../sim/world";
+
+export type Tool = "select" | "track" | "station" | "bulldoze" | "train";
+export type Selection = { kind: "train"; id: number } | { kind: "station"; id: number } | null;
+
+/** UI state shared between the canvas controller and the HTML HUD. */
+export interface UiState {
+  tool: Tool;
+  stationAxis: Axis;
+  cars: number;
+  speed: number;
+  paused: boolean;
+  selection: Selection;
+  message: { text: string; at: number } | null;
+}
+
+const MIN_ZOOM = 0.35;
+const MAX_ZOOM = 2.5;
+const PAN_SPEED = 700;
+/** Grid distance within which a click picks a train car. */
+const PICK_RADIUS = 0.7;
+
+export const TOOL_KEYS: Record<string, Tool> = { q: "select", t: "track", s: "station", b: "bulldoze", n: "train" };
+
+/** Turns pointer and keyboard input into camera moves and World commands. */
+export class Controller {
+  private hover: { x: number; y: number } | null = null;
+  private trackStart: { x: number; y: number } | null = null;
+  private bulldozing = false;
+  private lastBulldozed = -1;
+  private pan: { x: number; y: number } | null = null;
+  private readonly keys = new Set<string>();
+
+  constructor(
+    private readonly world: World,
+    private readonly renderer: Renderer,
+    private readonly ui: UiState,
+    private readonly canvas: HTMLCanvasElement,
+  ) {
+    canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+    canvas.addEventListener("pointerdown", (e) => this.onDown(e));
+    canvas.addEventListener("pointermove", (e) => this.onMove(e));
+    canvas.addEventListener("pointerup", (e) => this.onUp(e));
+    canvas.addEventListener("pointerleave", () => {
+      this.hover = null;
+    });
+    canvas.addEventListener("wheel", (e) => this.onWheel(e), { passive: false });
+    window.addEventListener("keydown", (e) => this.onKey(e, true));
+    window.addEventListener("keyup", (e) => this.onKey(e, false));
+  }
+
+  centerOn(gx: number, gy: number): void {
+    const p = toScreen(gx, gy);
+    const s = this.renderer.camera.scale.x;
+    this.renderer.camera.position.set(this.canvas.clientWidth / 2 - p.x * s, this.canvas.clientHeight / 2 - p.y * s);
+  }
+
+  setTool(tool: Tool): void {
+    this.ui.tool = tool;
+    this.trackStart = null;
+  }
+
+  select(selection: Selection): void {
+    this.ui.selection = selection;
+    this.renderer.invalidate();
+  }
+
+  say(text: string): void {
+    this.ui.message = { text, at: performance.now() };
+  }
+
+  /** Per-frame work: keyboard panning. */
+  update(dtSeconds: number): void {
+    const cam = this.renderer.camera.position;
+    const d = PAN_SPEED * dtSeconds;
+    if (this.keys.has("ArrowLeft")) cam.x += d;
+    if (this.keys.has("ArrowRight")) cam.x -= d;
+    if (this.keys.has("ArrowUp")) cam.y += d;
+    if (this.keys.has("ArrowDown")) cam.y -= d;
+  }
+
+  overlay(): Overlay {
+    let preview: number[] = [];
+    let previewValid = true;
+    const hover = this.hover;
+    if (this.ui.tool === "track" && hover) {
+      const start = this.trackStart ?? hover;
+      const path = World.trackPath(start.x, start.y, hover.x, hover.y);
+      preview = path.map(([x, y]) => this.world.index(x, y)).filter((t) => t >= 0);
+      // A single tile before dragging is just a cursor, not an error.
+      previewValid = path.length < 2 || this.world.checkTrack(path) === null;
+    } else if (this.ui.tool === "station" && hover) {
+      preview = this.world.stationTiles(hover.x, hover.y, this.ui.stationAxis) ?? [];
+      previewValid = this.world.checkStation(hover.x, hover.y, this.ui.stationAxis) === null;
+    }
+    const sel = this.ui.selection;
+    return {
+      hover: hover && preview.length === 0 ? this.world.index(hover.x, hover.y) : null,
+      preview,
+      previewValid,
+      selectedTrainId: sel?.kind === "train" ? sel.id : null,
+      selectedStationId: sel?.kind === "station" ? sel.id : null,
+    };
+  }
+
+  private gridAt(e: PointerEvent | WheelEvent): { x: number; y: number } {
+    const rect = this.canvas.getBoundingClientRect();
+    const local = this.renderer.camera.toLocal({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+    return toGrid(local.x, local.y);
+  }
+
+  private tileAt(e: PointerEvent): { x: number; y: number } | null {
+    const g = this.gridAt(e);
+    const x = Math.floor(g.x);
+    const y = Math.floor(g.y);
+    return this.world.index(x, y) >= 0 ? { x, y } : null;
+  }
+
+  private onDown(e: PointerEvent): void {
+    this.canvas.setPointerCapture(e.pointerId);
+    if (e.button === 1 || e.button === 2) {
+      this.pan = { x: e.clientX, y: e.clientY };
+      return;
+    }
+    if (e.button !== 0) return;
+    const tile = this.tileAt(e);
+    switch (this.ui.tool) {
+      case "select":
+        this.pick(e);
+        return;
+      case "track":
+        this.trackStart = tile;
+        return;
+      case "station": {
+        if (!tile) return;
+        const result = this.world.placeStation(tile.x, tile.y, this.ui.stationAxis);
+        if (result.ok) this.say(`Built ${result.value.name}`);
+        else this.say(result.reason);
+        return;
+      }
+      case "bulldoze":
+        this.bulldozing = true;
+        this.lastBulldozed = -1;
+        this.bulldozeAt(tile);
+        return;
+      case "train": {
+        const stationId = tile ? this.world.stationOf[this.world.index(tile.x, tile.y)]! : -1;
+        if (stationId < 0) {
+          this.say("Click a station to place a train");
+          return;
+        }
+        const result = this.world.addTrain(stationId, this.ui.cars);
+        if (!result.ok) {
+          this.say(result.reason);
+          return;
+        }
+        this.setTool("select");
+        this.select({ kind: "train", id: result.value.id });
+        this.say(`${result.value.name} placed — add stops to its timetable`);
+        return;
+      }
+    }
+  }
+
+  private onMove(e: PointerEvent): void {
+    if (this.pan) {
+      const cam = this.renderer.camera.position;
+      cam.x += e.clientX - this.pan.x;
+      cam.y += e.clientY - this.pan.y;
+      this.pan = { x: e.clientX, y: e.clientY };
+      return;
+    }
+    this.hover = this.tileAt(e);
+    if (this.bulldozing) this.bulldozeAt(this.hover);
+  }
+
+  private onUp(e: PointerEvent): void {
+    this.pan = null;
+    this.bulldozing = false;
+    if (e.button !== 0 || this.ui.tool !== "track" || !this.trackStart) return;
+    const end = this.tileAt(e) ?? this.hover;
+    const start = this.trackStart;
+    this.trackStart = null;
+    if (!end) return;
+    const path = World.trackPath(start.x, start.y, end.x, end.y);
+    if (path.length < 2) return;
+    const result = this.world.layTrack(path);
+    if (!result.ok) this.say(result.reason);
+  }
+
+  private bulldozeAt(tile: { x: number; y: number } | null): void {
+    if (!tile) return;
+    const index = this.world.index(tile.x, tile.y);
+    if (index === this.lastBulldozed) return;
+    this.lastBulldozed = index;
+    const result = this.world.bulldoze(tile.x, tile.y);
+    if (!result.ok) this.say(result.reason);
+    else if (result.value === "station" && this.ui.selection?.kind === "station") this.select(null);
+  }
+
+  private pick(e: PointerEvent): void {
+    const g = this.gridAt(e);
+    let best: { id: number; dist: number } | null = null;
+    for (const train of this.world.trains) {
+      for (let i = 0; i < train.cars; i++) {
+        const c = pointBehindHead(this.world.width, train, (i + 0.5) * CAR_LENGTH);
+        const dist = Math.hypot(c.x - g.x, c.y - g.y);
+        if (dist < PICK_RADIUS && (!best || dist < best.dist)) best = { id: train.id, dist };
+      }
+    }
+    if (best) {
+      this.select({ kind: "train", id: best.id });
+      return;
+    }
+    const tile = this.world.index(Math.floor(g.x), Math.floor(g.y));
+    const stationId = tile >= 0 ? this.world.stationOf[tile]! : -1;
+    this.select(stationId >= 0 ? { kind: "station", id: stationId } : null);
+  }
+
+  private onWheel(e: WheelEvent): void {
+    e.preventDefault();
+    this.zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.0015));
+  }
+
+  private zoomAt(clientX: number, clientY: number, factor: number): void {
+    const cam = this.renderer.camera;
+    const rect = this.canvas.getBoundingClientRect();
+    const screen = { x: clientX - rect.left, y: clientY - rect.top };
+    const before = cam.toLocal(screen);
+    const scale = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, cam.scale.x * factor));
+    cam.scale.set(scale);
+    cam.position.set(screen.x - before.x * scale, screen.y - before.y * scale);
+  }
+
+  private onKey(e: KeyboardEvent, down: boolean): void {
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === "INPUT" || target.tagName === "SELECT" || target.tagName === "TEXTAREA")) return;
+    if (e.key.startsWith("Arrow")) {
+      if (down) this.keys.add(e.key);
+      else this.keys.delete(e.key);
+      e.preventDefault();
+      return;
+    }
+    if (!down) return;
+    const key = e.key.toLowerCase();
+    const tool = TOOL_KEYS[key];
+    if (tool) {
+      this.setTool(tool);
+    } else if (key === "r") {
+      this.ui.stationAxis = this.ui.stationAxis === "x" ? "y" : "x";
+    } else if (key === " ") {
+      this.ui.paused = !this.ui.paused;
+      e.preventDefault();
+    } else if (key === "escape") {
+      this.setTool("select");
+      this.select(null);
+    } else if (key === "+" || key === "=" || key === "-") {
+      const rect = this.canvas.getBoundingClientRect();
+      this.zoomAt(rect.left + rect.width / 2, rect.top + rect.height / 2, key === "-" ? 1 / 1.2 : 1.2);
+    }
+  }
+}

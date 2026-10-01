@@ -1,0 +1,251 @@
+import { type Dir, opposite } from "./dir";
+import { type RouteStep, type Seg, type TrackView, findRoute, flip, isBerth, segIsValid } from "./route";
+import { nextDeparture } from "./time";
+
+/** Length of one car, in tiles. Stations are 3 tiles, so a 3-car train exactly fills a platform. */
+export const CAR_LENGTH = 1;
+export const MAX_CARS = 3;
+/** Cruising speed in tiles per game minute. */
+export const TRAIN_SPEED = 1;
+/** How long a train that found no route waits before searching again. */
+const ROUTE_RETRY_MINUTES = 1;
+
+export interface Stop {
+  stationId: number;
+  /** Minimum minutes at the platform. */
+  dwell: number;
+  /** Minutes-of-day the train may leave, sorted. Empty: leave once the dwell is over. */
+  departures: number[];
+}
+
+export type TrainStatus = "idle" | "running" | "dwelling" | "blocked" | "noRoute";
+
+export interface Train {
+  id: number;
+  name: string;
+  color: number;
+  cars: number;
+  /** Segments under the train, head first. Covers exactly the train's length. */
+  path: Seg[];
+  /** Head position along path[0], 0 = entry edge, 1 = exit edge. */
+  progress: number;
+  stops: Stop[];
+  /** Stop being travelled to, or dwelt at. */
+  stopIndex: number;
+  status: TrainStatus;
+  /** Steps still to take before berthing at the current stop. */
+  route: RouteStep[];
+  departAt: number;
+  retryAt: number;
+  /** Train occupying the tile this one is waiting to enter, while status is "blocked". */
+  blockedBy: number | null;
+}
+
+/** What train stepping needs from the world beyond track topology. */
+export interface TrainWorld extends TrackView {
+  readonly time: number;
+  /** Another train on `tile`, if any. */
+  occupant(train: Train, tile: number): Train | undefined;
+}
+
+const EPS = 1e-9;
+
+function trainLength(train: Train): number {
+  return train.cars * CAR_LENGTH;
+}
+
+/** Drops segments the train has fully passed. */
+function trimPath(train: Train): void {
+  const needed = Math.max(0, Math.ceil(trainLength(train) - train.progress - EPS)) + 1;
+  if (train.path.length > needed) train.path.length = needed;
+}
+
+/**
+ * Turns the train around in place: the tail becomes the head. Tail sits in path[k] at
+ * `progress + k - length` from that segment's entry, so the new head is at one minus that.
+ */
+export function reversed(train: Train): { path: Seg[]; progress: number } {
+  const length = trainLength(train);
+  const k = train.path.length - 1;
+  const tailProgress = Math.min(1, Math.max(0, train.progress + k - length));
+  return { path: train.path.map(flip).reverse(), progress: 1 - tailProgress };
+}
+
+/** Grid-space point along a segment: a quadratic curve from entry edge through tile centre to exit edge. */
+export function segPoint(width: number, seg: Seg, t: number): { x: number; y: number } {
+  const cx = (seg.tile % width) + 0.5;
+  const cy = Math.floor(seg.tile / width) + 0.5;
+  const edge = (d: Dir) => ({ x: cx + [0, 0.5, 0, -0.5][d]!, y: cy + [-0.5, 0, 0.5, 0][d]! });
+  const a = edge(seg.entry);
+  const b = edge(seg.exit);
+  const u = 1 - t;
+  return {
+    x: u * u * a.x + 2 * u * t * cx + t * t * b.x,
+    y: u * u * a.y + 2 * u * t * cy + t * t * b.y,
+  };
+}
+
+/** Grid-space point `distance` tiles behind the head, along the track. */
+export function pointBehindHead(width: number, train: Train, distance: number): { x: number; y: number } {
+  if (distance <= train.progress) return segPoint(width, train.path[0]!, train.progress - distance);
+  const last = train.path.length - 1;
+  const i = Math.min(last, Math.ceil(distance - train.progress - EPS));
+  const t = Math.max(0, train.progress + i - distance);
+  return segPoint(width, train.path[i]!, t);
+}
+
+function currentStop(train: Train): Stop | undefined {
+  return train.stops[train.stopIndex];
+}
+
+function arrive(world: TrainWorld, train: Train, stop: Stop): void {
+  train.status = "dwelling";
+  train.route = [];
+  train.departAt = nextDeparture(world.time + stop.dwell, stop.departures);
+}
+
+function failRoute(world: TrainWorld, train: Train): void {
+  train.status = "noRoute";
+  train.route = [];
+  train.retryAt = world.time + ROUTE_RETRY_MINUTES;
+}
+
+/**
+ * Chooses a route to the current stop. A train at rest may change ends straight away; one in motion
+ * must first reach the end of its tile. En-route reversals happen only at platforms and buffer stops.
+ */
+export function planRoute(world: TrainWorld, train: Train): void {
+  const stop = currentStop(train);
+  if (!stop) {
+    train.status = "idle";
+    train.route = [];
+    return;
+  }
+  const moving = train.progress < 1 - EPS;
+  const body = train.path.slice(0, Math.ceil(trainLength(train) - EPS));
+  const route = findRoute(world, body, stop.stationId, !moving);
+  if (route === null) {
+    if (moving) {
+      // Nothing ahead leads there: run to the end of this tile and plan again from rest, where
+      // turning back is allowed. Failing here would strand the train mid-tile.
+      train.route = [];
+      train.status = "running";
+      return;
+    }
+    failRoute(world, train);
+    return;
+  }
+  train.route = route;
+  if (route.length === 0 && !moving) {
+    arrive(world, train, stop);
+  } else {
+    train.status = "running";
+  }
+}
+
+function move(world: TrainWorld, train: Train, dt: number): void {
+  let remaining = TRAIN_SPEED * dt;
+  while (remaining > EPS) {
+    const room = 1 - train.progress;
+    if (remaining < room) {
+      train.progress += remaining;
+      return;
+    }
+    train.progress = 1;
+    remaining -= room;
+
+    const stop = currentStop(train);
+    if (!stop) {
+      train.status = "idle";
+      return;
+    }
+    if (train.route.length === 0) {
+      if (isBerth(world, train.path[0]!, stop.stationId)) {
+        arrive(world, train, stop);
+      } else {
+        planRoute(world, train);
+      }
+      return;
+    }
+    const step = train.route[0]!;
+    if (step === "reverse") {
+      const turned = reversed(train);
+      train.path = turned.path;
+      train.progress = turned.progress;
+      trimPath(train);
+      train.route.shift();
+      continue;
+    }
+    // Track ahead may have been bulldozed since the route was planned.
+    if (!segIsValid(world, step)) {
+      planRoute(world, train);
+      if (train.status !== "running") return;
+      continue;
+    }
+    const next = step;
+    const occupant = world.occupant(train, next.tile);
+    if (occupant) {
+      train.status = "blocked";
+      train.blockedBy = occupant.id;
+      return;
+    }
+    train.status = "running";
+    train.blockedBy = null;
+    train.route.shift();
+    train.path.unshift(next);
+    train.progress = 0;
+    trimPath(train);
+  }
+}
+
+export function stepTrain(world: TrainWorld, train: Train, dt: number): void {
+  switch (train.status) {
+    case "idle":
+      return;
+    case "dwelling":
+      if (world.time >= train.departAt) {
+        train.stopIndex = (train.stopIndex + 1) % train.stops.length;
+        planRoute(world, train);
+      }
+      return;
+    case "noRoute":
+      if (world.time >= train.retryAt) planRoute(world, train);
+      return;
+    case "running":
+    case "blocked":
+      move(world, train, dt);
+      return;
+  }
+}
+
+/** A freshly placed train at rest, head at the end of `tiles` travelling in direction `dir`. */
+export function createTrainAt(
+  id: number,
+  color: number,
+  cars: number,
+  tilesTailToHead: readonly number[],
+  dir: Dir,
+): Train {
+  const path = tilesTailToHead.map((tile) => ({ tile, entry: opposite(dir), exit: dir })).reverse();
+  const train: Train = {
+    id,
+    name: `Train ${id}`,
+    color,
+    cars,
+    path,
+    progress: 1,
+    stops: [],
+    stopIndex: 0,
+    status: "idle",
+    route: [],
+    departAt: 0,
+    retryAt: 0,
+    blockedBy: null,
+  };
+  trimPath(train);
+  return train;
+}
+
+export function occupiedTiles(train: Train): number[] {
+  return train.path.map((s) => s.tile);
+}
