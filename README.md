@@ -9,6 +9,15 @@ pnpm test
 pnpm typecheck
 ```
 
+Live at **https://simtrain.pages.dev** (Cloudflare Pages, direct upload). To release:
+
+```bash
+pnpm exec wrangler login --scopes account:read user:read pages:write --use-keyring   # once per machine
+pnpm deploy:pages   # tests, builds, uploads dist/ as the production deployment
+```
+
+Pushing to GitHub does not deploy; run `pnpm deploy:pages` after merging.
+
 ## The goal: connect the towns
 
 Every new game places five towns on the map. Link them all by rail before the end of Day 5.
