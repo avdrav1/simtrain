@@ -1,5 +1,5 @@
 import { Container, Graphics, Text } from "pixi.js";
-import { type Dir, edgesOf, opposite } from "../sim/dir";
+import { type Dir, E, N, S, W, edgesOf, opposite } from "../sim/dir";
 import { FACTORY_CATCHMENT, FACTORY_SIZE, type Factory } from "../sim/industry";
 import { CAR_LENGTH, type Train, WAGON_CAPACITY, pointBehindHead, segPoint } from "../sim/train";
 import { CATCHMENT, type Station, type World } from "../sim/world";
@@ -38,6 +38,22 @@ const CHIMNEY_LIGHT = 0x9a9ea5;
 const CHIMNEY_DARK = 0x767b82;
 const CHIMNEY_TOP = 0x3d4247;
 const MATERIALS = 0xc9a46b;
+/** Materials are drawn as plain white cubes, as in A-Train: one per this many tonnes, rounded up. */
+const TONNES_PER_CUBE = 10;
+/** Cube edge, in tiles, and height, in pixels. */
+const CUBE_SIZE = 0.3;
+const CUBE_HEIGHT = 10;
+const CUBE_COLORS: [number, number, number] = [0xe6e9ec, 0xc3c8cd, 0xfafbfc];
+const CUBE_EDGE = 0x8f979f;
+/** Where cubes sit in a yard tile: a 2×2 grid, stacked in layers. */
+const CUBE_SLOTS: ReadonlyArray<readonly [number, number]> = [
+  [0.28, 0.28],
+  [0.72, 0.28],
+  [0.28, 0.72],
+  [0.72, 0.72],
+];
+/** Pixels above a platform's centre that its name sits, clear of a full stockpile behind it. */
+const STATION_LABEL_RISE = 50;
 const TOWN_OUTLINE = 0xfff2c4;
 const FACTORY_OUTLINE = 0xffb562;
 const LABEL_FONT = "system-ui, sans-serif";
@@ -77,12 +93,16 @@ export class Renderer {
   private readonly trackLayer = new Graphics();
   /** Trees and houses. Tall things only hide what is behind them, so they sit above all flat layers. */
   private readonly objectLayer = new Graphics();
+  /** Stockpiled materials; redrawn every frame because stock changes without World.version moving. */
+  private readonly materialLayer = new Graphics();
   private readonly overlayLayer = new Graphics();
   private readonly trainLayer = new Graphics();
   private readonly labelLayer = new Container();
   private drawnVersion = -1;
   /** Stockpile labels under each station; their text follows the stock every frame. */
   private stockLabels: Array<{ station: Station; label: Text }> = [];
+  /** Open ground beside each platform where its stockpile is drawn. */
+  private yards: Array<{ station: Station; tiles: number[] }> = [];
 
   constructor(private readonly world: World) {
     this.camera.addChild(
@@ -90,6 +110,7 @@ export class Renderer {
       this.stationLayer,
       this.trackLayer,
       this.objectLayer,
+      this.materialLayer,
       this.overlayLayer,
       this.trainLayer,
       this.labelLayer,
@@ -109,6 +130,7 @@ export class Renderer {
       this.drawTrack();
       this.drawnVersion = this.world.version;
     }
+    this.drawMaterials();
     this.drawOverlay(overlay);
     this.drawTrains(overlay.selectedTrainId);
     for (const { station, label } of this.stockLabels) {
@@ -209,6 +231,7 @@ export class Renderer {
     const g = this.stationLayer.clear();
     for (const label of this.labelLayer.removeChildren()) label.destroy();
     this.stockLabels = [];
+    this.yards = [...this.world.stations.values()].filter((s) => s.exit === null).map((s) => ({ station: s, tiles: this.yardTiles(s) }));
     for (const factory of this.world.factories) {
       const anchor = toScreen(factory.x + FACTORY_SIZE / 2, factory.y + FACTORY_SIZE / 2);
       const label = new Text({
@@ -256,7 +279,8 @@ export class Renderer {
         style: { fontFamily: LABEL_FONT, fontSize: 13, fontWeight: "600", fill: 0xffffff, stroke: { color: 0x1b1f24, width: 4 } },
       });
       label.anchor.set(0.5, 1);
-      label.position.set(anchor.x, anchor.y - 18);
+      // High enough to clear a full stockpile stacked behind the platform.
+      label.position.set(anchor.x, anchor.y - STATION_LABEL_RISE);
       this.labelLayer.addChild(label);
       const stock = new Text({
         text: "",
@@ -264,7 +288,7 @@ export class Renderer {
       });
       // Above the name: below the platform it would run into factory labels.
       stock.anchor.set(0.5, 1);
-      stock.position.set(anchor.x, anchor.y - 34);
+      stock.position.set(anchor.x, anchor.y - STATION_LABEL_RISE - 16);
       this.labelLayer.addChild(stock);
       this.stockLabels.push({ station, label: stock });
     }
@@ -378,7 +402,7 @@ export class Renderer {
   private drawTrains(selectedId: number | null): void {
     const g = this.trainLayer.clear();
     const { width } = this.world;
-    const cars: Array<{ depth: number; train: Train; corners: Pt[]; load: number }> = [];
+    const cars: Array<{ depth: number; train: Train; corners: Pt[]; load: number; front: Pt; back: Pt }> = [];
     for (const train of this.world.trains) {
       if (train.status === "away") continue;
       for (let i = 0; i < train.cars; i++) {
@@ -394,11 +418,11 @@ export class Renderer {
           toScreen(back.x + nx, back.y + ny),
         ];
         const load = Math.min(WAGON_CAPACITY, Math.max(0, train.cargo - i * WAGON_CAPACITY));
-        cars.push({ depth: front.x + front.y + back.x + back.y, train, corners, load });
+        cars.push({ depth: front.x + front.y + back.x + back.y, train, corners, load, front, back });
       }
     }
     cars.sort((a, b) => a.depth - b.depth);
-    for (const { train, corners, load } of cars) {
+    for (const { train, corners, load, front, back } of cars) {
       const freight = train.kind === "freight";
       const height = freight ? WAGON_HEIGHT : CAR_HEIGHT;
       g.poly(corners).fill(shade(train.color, 0.55));
@@ -408,10 +432,75 @@ export class Renderer {
         const b = corners[(k + 1) % 4]!;
         g.poly([a.x, a.y, b.x, b.y, b.x, b.y - height, a.x, a.y - height]).fill(shade(train.color, 0.7));
       }
-      // Passenger cars have a roof; open wagons show their load, heaped above the sides, or an empty floor.
-      const top = corners.map((c) => ({ x: c.x, y: c.y - height - (load > 0 ? 1 + (2 * load) / WAGON_CAPACITY : 0) }));
-      g.poly(top).fill(!freight ? train.color : load > 0 ? MATERIALS : shade(train.color, 0.35));
+      // Passenger cars have a roof; open wagons a floor, with their load on it as white cubes in a row.
+      const top = corners.map((c) => ({ x: c.x, y: c.y - height }));
+      g.poly(top).fill(freight ? shade(train.color, 0.35) : train.color);
       if (train.id === selectedId) g.poly(top).stroke({ width: 2, color: 0xffffff });
+      const cubes = Math.ceil(load / TONNES_PER_CUBE);
+      for (let j = 0; j < cubes; j++) {
+        const f = (j + 0.5) / cubes;
+        this.drawCube(g, front.x + (back.x - front.x) * f, front.y + (back.y - front.y) * f, height - 2);
+      }
     }
+  }
+
+  /** One white cube of materials centred on grid point (x, y), its base `base` pixels up. */
+  private drawCube(g: Graphics, x: number, y: number, base: number): void {
+    const half = CUBE_SIZE / 2;
+    this.drawBox(g, x - half, y - half, x + half, y + half, base, CUBE_HEIGHT, CUBE_COLORS);
+    // Outline the visible edges so stacked and neighbouring cubes read as separate blocks.
+    const top = base + CUBE_HEIGHT;
+    const north = toScreen(x - half, y - half);
+    const east = toScreen(x + half, y - half);
+    const south = toScreen(x + half, y + half);
+    const west = toScreen(x - half, y + half);
+    g.poly([north.x, north.y - top, east.x, east.y - top, south.x, south.y - top, west.x, west.y - top])
+      .moveTo(west.x, west.y - top)
+      .lineTo(west.x, west.y - base)
+      .lineTo(south.x, south.y - base)
+      .lineTo(east.x, east.y - base)
+      .lineTo(east.x, east.y - top)
+      .moveTo(south.x, south.y - top)
+      .lineTo(south.x, south.y - base)
+      .stroke({ width: 0.75, color: CUBE_EDGE });
+  }
+
+  /** Each station's stockpile as cubes on open ground beside the platform, filling a layer before stacking the next. */
+  private drawMaterials(): void {
+    const g = this.materialLayer.clear();
+    const { width } = this.world;
+    const cubes: Array<{ x: number; y: number; layer: number }> = [];
+    for (const { station, tiles } of this.yards) {
+      const slots = tiles.length * CUBE_SLOTS.length;
+      const count = Math.ceil(station.stock / TONNES_PER_CUBE);
+      for (let i = 0; i < count && slots > 0; i++) {
+        const tile = tiles[Math.floor((i % slots) / CUBE_SLOTS.length)]!;
+        const [ox, oy] = CUBE_SLOTS[i % CUBE_SLOTS.length]!;
+        cubes.push({ x: (tile % width) + ox, y: Math.floor(tile / width) + oy, layer: Math.floor(i / slots) });
+      }
+    }
+    // Back to front, then bottom to top, so nearer and higher cubes overlap the rest.
+    cubes.sort((a, b) => a.x + a.y - (b.x + b.y) || a.layer - b.layer);
+    for (const { x, y, layer } of cubes) this.drawCube(g, x, y, layer * CUBE_HEIGHT);
+  }
+
+  /**
+   * Open grass along one side of a platform: the far side if it has as much room as the near one,
+   * so trains and labels stay in front of the pile. Empty when neither side has any.
+   */
+  private yardTiles(station: Station): number[] {
+    const { world } = this;
+    const open = (tile: number) =>
+      tile >= 0 &&
+      world.terrain[tile] === "grass" &&
+      world.track[tile] === 0 &&
+      world.stationOf[tile] === -1 &&
+      world.buildingOf[tile] === -1 &&
+      world.factoryOf[tile] === -1;
+    const [far, near] = station.axis === "x" ? [N, S] : [W, E];
+    const side = (d: Dir) => station.tiles.map((t) => world.neighbor(t, d)).filter(open);
+    const back = side(far);
+    const front = side(near);
+    return back.length >= front.length ? back : front;
   }
 }

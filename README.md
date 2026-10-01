@@ -42,6 +42,7 @@ Freight is optional for now: nothing uses the stockpiles yet, and the goal doesn
 - The railway's **Main Line** train (grey, 3 cars) comes in from each end in turn, full of materials, and unloads them at the **depot**, a station on the main line near the towns. It stands there 10 minutes each time. Carry the materials on from the depot with your own freight trains. The Main Line train is free and runs itself; you can't sell it or change its timetable, and the depot can't be removed. It shares the line with your trains, so either can block the other, and head-on meetings on single track deadlock as usual.
 - Your own trains can use the exits too. A train that stops at an exit leaves the map and comes back 60 minutes later onto the same track. A freight train comes back full of materials, free. If another train is standing there, it waits off the map until the track is clear. Exits take no Load or Unload, can't be bulldozed, and don't count as town stations for the goal. Click an exit to see which trains use it.
 - Bulldozing a station loses its stockpile. Selling a train loses its load.
+- **On the map**, materials are plain white cubes, as in A-Train: one per 10 t. A station's stockpile is stacked on open grass beside the platform, behind it when there's room, with the exact tonnage above the station's name. Freight wagons carry their load as cubes too. The cubes are only drawn; they don't block building.
 
 ## Saving
 
