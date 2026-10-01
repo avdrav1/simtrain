@@ -1,17 +1,22 @@
 import { toGrid, toScreen } from "../render/iso";
 import type { Overlay, Renderer } from "../render/renderer";
-import { CAR_LENGTH, pointBehindHead } from "../sim/train";
+import { CAR_LENGTH, type TrainKind, pointBehindHead } from "../sim/train";
 import { type Axis, COSTS, World, trainCost } from "../sim/world";
 import { formatMoney } from "./format";
 
 export type Tool = "select" | "track" | "station" | "bulldoze" | "train";
-export type Selection = { kind: "train"; id: number } | { kind: "station"; id: number } | null;
+export type Selection =
+  | { kind: "train"; id: number }
+  | { kind: "station"; id: number }
+  | { kind: "factory"; id: number }
+  | null;
 
 /** UI state shared between the canvas controller and the HTML HUD. */
 export interface UiState {
   tool: Tool;
   stationAxis: Axis;
   cars: number;
+  trainKind: TrainKind;
   speed: number;
   paused: boolean;
   selection: Selection;
@@ -114,11 +119,13 @@ export class Controller {
         const reason = world.checkStation(hover.x, hover.y, this.ui.stationAxis);
         previewValid = reason === null;
         const town = world.townNear(tiles);
-        hint = reason ?? `${hint}: ${town ? `serves ${town.name}` : "not near any town"}`;
+        const factory = world.factoryNear(tiles);
+        const serves = [town && `serves ${town.name}`, factory && `collects from ${factory.name}`].filter(Boolean).join(", ");
+        hint = reason ?? `${hint}: ${serves || "not near any town or factory"}`;
         break;
       }
       case "train": {
-        const price = `${this.ui.cars}-car train ${formatMoney(trainCost(this.ui.cars))}`;
+        const price = `${this.ui.cars}-car ${this.ui.trainKind} train ${formatMoney(trainCost(this.ui.cars))}`;
         const stationId = hover ? world.stationOf[world.index(hover.x, hover.y)]! : -1;
         hint = stationId < 0 ? `${price}: click a station` : (world.checkTrain(stationId, this.ui.cars) ?? price);
         break;
@@ -138,6 +145,7 @@ export class Controller {
       showCatchments: this.ui.tool === "station",
       selectedTrainId: sel?.kind === "train" ? sel.id : null,
       selectedStationId: sel?.kind === "station" ? sel.id : null,
+      selectedFactoryId: sel?.kind === "factory" ? sel.id : null,
     };
   }
 
@@ -187,7 +195,7 @@ export class Controller {
           this.say("Click a station to place a train");
           return;
         }
-        const result = this.world.addTrain(stationId, this.ui.cars);
+        const result = this.world.addTrain(stationId, this.ui.cars, this.ui.trainKind);
         if (!result.ok) {
           this.say(result.reason);
           return;
@@ -252,7 +260,10 @@ export class Controller {
     }
     const tile = this.world.index(Math.floor(g.x), Math.floor(g.y));
     const stationId = tile >= 0 ? this.world.stationOf[tile]! : -1;
-    this.select(stationId >= 0 ? { kind: "station", id: stationId } : null);
+    const factoryId = tile >= 0 ? this.world.factoryOf[tile]! : -1;
+    this.select(
+      stationId >= 0 ? { kind: "station", id: stationId } : factoryId >= 0 ? { kind: "factory", id: factoryId } : null,
+    );
   }
 
   private onWheel(e: WheelEvent): void {

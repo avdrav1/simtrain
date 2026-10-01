@@ -1,6 +1,7 @@
+import { FACTORY_OUTPUT, STOCKPILE_CAPACITY } from "../sim/industry";
 import { MINUTES_PER_DAY, formatClock, formatDateTime, parseDepartures } from "../sim/time";
-import { MAX_CARS, type Stop, type Train } from "../sim/train";
-import { COSTS, type GoalStatus, type World, trainCost, trainRefund } from "../sim/world";
+import { type FreightAction, MAX_CARS, type Train, type TrainKind, cargoCapacity } from "../sim/train";
+import { COSTS, type GoalStatus, type StopInput, type World, trainCost, trainRefund } from "../sim/world";
 import type { Controller, Tool, UiState } from "./controller";
 import { formatMoney } from "./format";
 
@@ -13,6 +14,7 @@ const TOOLS: Array<{ tool: Tool; label: string; key: string }> = [
 ];
 const SPEEDS = [1, 2, 4, 8];
 const MESSAGE_MS = 4000;
+const FREIGHT_LABELS: Record<FreightAction, string> = { none: "—", load: "Load", unload: "Unload" };
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -61,6 +63,7 @@ export class Hud {
   private readonly pauseButton: HTMLButtonElement;
   private readonly axisButton: HTMLButtonElement;
   private readonly carsSelect: HTMLSelectElement;
+  private readonly kindSelect: HTMLSelectElement;
   private readonly clock: HTMLSpanElement;
   private readonly funds: HTMLSpanElement;
   private readonly goalChip: HTMLButtonElement;
@@ -68,7 +71,8 @@ export class Hud {
   private readonly message: HTMLDivElement;
   private readonly panel: HTMLDivElement;
   private readonly modal: HTMLDivElement;
-  private statusLine: HTMLElement | null = null;
+  /** Refreshes the parts of the open panel that change without World.version moving (status, cargo, stock). */
+  private live: (() => void) | null = null;
   /** What the panel was last built for; rebuilt when this changes. */
   private panelKey = "";
   /** Goal status last seen, so the end screen shows once, when it changes. */
@@ -102,7 +106,19 @@ export class Hud {
       Array.from({ length: MAX_CARS }, (_, i) => el("option", { value: String(i + 1) }, [`${i + 1} car${i ? "s" : ""}`])),
     );
     this.carsSelect.value = String(ui.cars);
-    toolbar.append(el("span", { className: "sep" }), this.axisButton, this.carsSelect, el("span", { className: "sep" }));
+    this.kindSelect = el(
+      "select",
+      { title: "Kind of train", onchange: () => (ui.trainKind = this.kindSelect.value as TrainKind) },
+      [el("option", { value: "passenger" }, ["Passenger"]), el("option", { value: "freight" }, ["Freight"])],
+    );
+    this.kindSelect.value = ui.trainKind;
+    toolbar.append(
+      el("span", { className: "sep" }),
+      this.axisButton,
+      this.kindSelect,
+      this.carsSelect,
+      el("span", { className: "sep" }),
+    );
 
     this.pauseButton = el("button", { title: "Pause (Space)", onclick: () => (ui.paused = !ui.paused) });
     toolbar.append(this.pauseButton);
@@ -175,6 +191,7 @@ export class Hud {
       [
         `Link ${list} by rail before the end of Day ${goal.deadlineDay}.`,
         "A town counts as connected once one of your trains runs between it and another town. A station serves a town when it is within the outlined area around it (shown while the Station tool is selected).",
+        `Factories make ${FACTORY_OUTPUT} t of materials an hour into the yard of any station within their orange outline. Freight trains set to Load there carry the materials to stations set to Unload, where they stockpile. Nothing uses the stockpiles yet; freight is optional for this goal.`,
         `You have ${formatMoney(goal.startingFunds)} and no income yet. Track costs ${formatMoney(COSTS.track)} a tile (+${formatMoney(COSTS.clearing)} to clear woods), stations ${formatMoney(COSTS.station)}, a 1-car train ${formatMoney(trainCost(1))}. Removing a train refunds half its price; demolition refunds nothing.`,
         "The clock is stopped while this is open. You can build while paused.",
       ],
@@ -218,6 +235,7 @@ export class Hud {
     this.axisButton.textContent = this.ui.stationAxis === "x" ? "Station ↘ (R)" : "Station ↙ (R)";
     this.axisButton.hidden = this.ui.tool !== "station";
     this.carsSelect.hidden = this.ui.tool !== "train";
+    this.kindSelect.hidden = this.ui.tool !== "train";
     this.clock.textContent = formatDateTime(this.world.time);
     this.funds.textContent = this.world.money === null ? "" : formatMoney(this.world.money);
     this.funds.hidden = this.world.money === null;
@@ -244,35 +262,41 @@ export class Hud {
     const sel = this.ui.selection;
     if (sel?.kind === "train" && !this.world.trains.some((t) => t.id === sel.id)) this.controller.select(null);
     if (sel?.kind === "station" && !this.world.stations.has(sel.id)) this.controller.select(null);
+    if (sel?.kind === "factory" && !this.world.factories.some((f) => f.id === sel.id)) this.controller.select(null);
     const current = this.ui.selection;
     const key = current ? `${current.kind}:${current.id}:${this.world.version}` : "";
     if (key !== this.panelKey) {
       this.panelKey = key;
       this.panel.replaceChildren();
-      this.statusLine = null;
+      this.live = null;
       this.panel.hidden = current === null;
       if (current?.kind === "train") this.buildTrainPanel(current.id);
       if (current?.kind === "station") this.buildStationPanel(current.id);
+      if (current?.kind === "factory") this.buildFactoryPanel(current.id);
     }
-    if (current?.kind === "train" && this.statusLine) {
-      const train = this.world.trains.find((t) => t.id === current.id);
-      if (train) this.statusLine.textContent = describeTrain(this.world, train);
-    }
+    this.live?.();
   }
 
   private buildTrainPanel(id: number): void {
     const train = this.world.trains.find((t) => t.id === id);
     if (!train) return;
+    const freight = train.kind === "freight";
     const stations = [...this.world.stations.values()];
-    this.statusLine = el("div", { className: "status" });
-    const draft: Array<{ stationId: number; dwell: string; departures: string }> = train.stops.map((s) => ({
+    const status = el("div", { className: "status" });
+    const cargo = el("div", { className: "meta" });
+    this.live = () => {
+      status.textContent = describeTrain(this.world, train);
+      cargo.textContent = `Carrying ${train.cargo} of ${cargoCapacity(train)} t of materials`;
+    };
+    const draft: Array<{ stationId: number; dwell: string; departures: string; freight: FreightAction }> = train.stops.map((s) => ({
       stationId: s.stationId,
       dwell: String(s.dwell),
       departures: s.departures.map(formatClock).join(", "),
+      freight: s.freight,
     }));
 
     const apply = (): void => {
-      const stops: Stop[] = [];
+      const stops: StopInput[] = [];
       for (const [i, row] of draft.entries()) {
         const departures = parseDepartures(row.departures);
         const dwell = Number(row.dwell);
@@ -284,7 +308,7 @@ export class Hud {
           this.controller.say(`Stop ${i + 1}: dwell must be zero or more minutes`);
           return;
         }
-        stops.push({ stationId: row.stationId, dwell, departures });
+        stops.push({ stationId: row.stationId, dwell, departures, freight: row.freight });
       }
       const result = this.world.setTimetable(train.id, stops);
       if (!result.ok) this.controller.say(result.reason);
@@ -331,12 +355,26 @@ export class Hud {
         apply();
       };
       const current = i === train.stopIndex ? "current" : "";
+      const action = el(
+        "select",
+        {
+          className: "freight",
+          title: "Load takes materials from this station's yard; Unload puts them into it",
+          onchange: () => {
+            row.freight = action.value as FreightAction;
+            apply();
+          },
+        },
+        (Object.keys(FREIGHT_LABELS) as FreightAction[]).map((a) => el("option", { value: a }, [FREIGHT_LABELS[a]])),
+      );
+      action.value = row.freight;
       rows.append(
         el("div", { className: `stop ${current}` }, [
           el("span", { className: "idx" }, [String(i + 1)]),
           select,
           el("label", {}, ["dwell ", dwell, " min"]),
           el("label", { className: "deps" }, ["depart ", deps]),
+          ...(freight ? [action] : []),
           el("button", { title: "Move up", onclick: move(-1) }, ["↑"]),
           el("button", { title: "Move down", onclick: move(1) }, ["↓"]),
           el("button", {
@@ -356,7 +394,9 @@ export class Hud {
         const last = draft.at(-1)?.stationId;
         const next = stations.find((s) => s.id !== last) ?? stations[0];
         if (!next) return;
-        draft.push({ stationId: next.id, dwell: "1", departures: "" });
+        // A guess the player can change: pick up where a factory delivers, drop off everywhere else.
+        const action: FreightAction = !freight ? "none" : next.factoryId !== null ? "load" : "unload";
+        draft.push({ stationId: next.id, dwell: "1", departures: "", freight: action });
         apply();
       },
     }, ["+ Add stop"]);
@@ -365,10 +405,18 @@ export class Hud {
     swatch.style.background = `#${train.color.toString(16).padStart(6, "0")}`;
     this.panel.append(
       el("h2", {}, [swatch, train.name]),
-      el("div", { className: "meta" }, [`${train.cars} car${train.cars > 1 ? "s" : ""}`]),
-      this.statusLine,
+      el("div", { className: "meta" }, [`${freight ? "Freight" : "Passenger"} train, ${train.cars} car${train.cars > 1 ? "s" : ""}`]),
+      status,
+      ...(freight ? [cargo] : []),
       el("h3", {}, ["Timetable"]),
       el("p", { className: "hint" }, ["Stops run in order and repeat. The train leaves at the first listed time after its dwell, or straight away if none are listed."]),
+      ...(freight
+        ? [
+            el("p", { className: "hint" }, [
+              "Load and Unload work while the train stands at the platform, so a longer dwell at a Load stop waits for more materials.",
+            ]),
+          ]
+        : []),
       rows,
       addStop,
       el("div", { className: "actions" }, [
@@ -399,6 +447,11 @@ export class Hud {
       },
     });
     const serving = this.world.trains.filter((t) => t.stops.some((s) => s.stationId === id));
+    const factory = this.world.factories.find((f) => f.id === station.factoryId);
+    const stock = el("div", { className: "status" });
+    this.live = () => {
+      stock.textContent = `Materials in the yard: ${station.stock} of ${STOCKPILE_CAPACITY} t`;
+    };
     this.panel.append(
       el("h2", {}, [station.name]),
       el("label", { className: "field" }, ["Name ", name]),
@@ -407,6 +460,16 @@ export class Hud {
           ? "Not near any town, so trains calling here do not count towards the goal."
           : `Serves ${this.world.towns.find((t) => t.id === station.townId)?.name ?? "?"}.`,
       ]),
+      factory
+        ? el("p", { className: "hint" }, [
+            "Collects materials from ",
+            el("button", { className: "link", onclick: () => this.controller.select({ kind: "factory", id: factory.id }) }, [
+              factory.name,
+            ]),
+            ".",
+          ])
+        : "",
+      stock,
       el("h3", {}, ["Trains calling here"]),
       serving.length
         ? el(
@@ -421,6 +484,39 @@ export class Hud {
             ),
           )
         : el("p", { className: "hint" }, ["None yet. Use the Train tool (N) on this station, then add stops."]),
+    );
+  }
+
+  private buildFactoryPanel(id: number): void {
+    const factory = this.world.factories.find((f) => f.id === id);
+    if (!factory) return;
+    const yards = [...this.world.stations.values()].filter((s) => s.factoryId === id);
+    const status = el("div", { className: "status" });
+    this.live = () => {
+      status.textContent =
+        yards.length === 0
+          ? "Idle: no station collects from it"
+          : yards.every((s) => s.stock >= STOCKPILE_CAPACITY)
+            ? "Yard full: output is lost until a freight train loads"
+            : `Producing ${FACTORY_OUTPUT} t of materials an hour`;
+    };
+    this.panel.append(
+      el("h2", {}, [factory.name]),
+      status,
+      el("h3", {}, ["Delivers to"]),
+      yards.length
+        ? el(
+            "ul",
+            {},
+            yards.map((s) =>
+              el("li", {}, [
+                el("button", { className: "link", onclick: () => this.controller.select({ kind: "station", id: s.id }) }, [s.name]),
+              ]),
+            ),
+          )
+        : el("p", { className: "hint" }, [
+            "No station yet. Build one with any platform tile inside the orange outline (shown while the Station tool is selected); until then its output is lost.",
+          ]),
     );
   }
 }

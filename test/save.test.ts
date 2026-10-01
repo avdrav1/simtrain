@@ -13,8 +13,9 @@ function run(world: World, minutes: number): void {
 }
 
 /**
- * A busy little network on a goal map: two towns, a main line with a spur, three stations and two
- * trains mid-journey, so a save carries money, goal progress and each train's last town.
+ * A busy little network on a goal map: two towns, a quarry, a main line with a spur, four stations
+ * and three trains mid-journey, so a save carries money, goal progress, each train's last town, and
+ * materials in a yard and aboard a freight train.
  */
 function busyWorld(): World {
   const world = new World(30, 20);
@@ -22,11 +23,14 @@ function busyWorld(): World {
   world.addTown("Eastby", 27, 6, [world.index(27, 6)]);
   world.money = 5_000_000;
   world.goal = { deadlineDay: 3, startingFunds: 5_000_000, status: "playing", connected: [], endedAt: null };
+  world.addFactory("Southby Quarry", 20, 13);
   unwrap(world.layTrack(World.trackPath(1, 10, 28, 10)));
   unwrap(world.layTrack(World.trackPath(14, 10, 14, 4)));
   const west = unwrap(world.placeStation(2, 10, "x"));
   const east = unwrap(world.placeStation(27, 10, "x"));
   const north = unwrap(world.placeStation(14, 3, "y"));
+  const yard = unwrap(world.placeStation(21, 10, "x"));
+  yard.stock = 35;
   const a = unwrap(world.addTrain(west.id, 2));
   const b = unwrap(world.addTrain(north.id, 3));
   unwrap(
@@ -39,6 +43,13 @@ function busyWorld(): World {
     world.setTimetable(b.id, [
       { stationId: east.id, dwell: 3, departures: [] },
       { stationId: north.id, dwell: 3, departures: [] },
+    ]),
+  );
+  const freight = unwrap(world.addTrain(yard.id, 2, "freight"));
+  unwrap(
+    world.setTimetable(freight.id, [
+      { stationId: yard.id, dwell: 30, departures: [], freight: "load" },
+      { stationId: west.id, dwell: 2, departures: [], freight: "unload" },
     ]),
   );
   world.renameStation(north.id, "Hilltop");

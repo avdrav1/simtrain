@@ -1,17 +1,19 @@
 import { Container, Graphics, Text } from "pixi.js";
 import { type Dir, edgesOf, opposite } from "../sim/dir";
-import { CAR_LENGTH, type Train, pointBehindHead, segPoint } from "../sim/train";
-import { CATCHMENT, type World } from "../sim/world";
+import { FACTORY_CATCHMENT, FACTORY_SIZE, type Factory } from "../sim/industry";
+import { CAR_LENGTH, type Train, WAGON_CAPACITY, pointBehindHead, segPoint } from "../sim/train";
+import { CATCHMENT, type Station, type World } from "../sim/world";
 import { toScreen } from "./iso";
 
 export interface Overlay {
   hover: number | null;
   preview: number[];
   previewValid: boolean;
-  /** Outline each town's catchment, so the player can see where a station will count. */
+  /** Outline each town's and factory's catchment, so the player can see where a station will count. */
   showCatchments: boolean;
   selectedTrainId: number | null;
   selectedStationId: number | null;
+  selectedFactoryId: number | null;
 }
 
 type Pt = { x: number; y: number };
@@ -29,9 +31,20 @@ const PLATFORM_EDGE = 0x8f8b80;
 const WALL_LIGHT = 0xeee3cf;
 const WALL_DARK = 0xc9b99f;
 const ROOFS = [0xb5523b, 0x8c5a3c, 0x4f6d8f, 0x7a7a7a, 0xa0663a];
+const FACTORY_WALL_LIGHT = 0xb0704f;
+const FACTORY_WALL_DARK = 0x8a5238;
+const FACTORY_ROOF = 0x5d636b;
+const CHIMNEY_LIGHT = 0x9a9ea5;
+const CHIMNEY_DARK = 0x767b82;
+const CHIMNEY_TOP = 0x3d4247;
+const MATERIALS = 0xc9a46b;
+const TOWN_OUTLINE = 0xfff2c4;
+const FACTORY_OUTLINE = 0xffb562;
 const LABEL_FONT = "system-ui, sans-serif";
 /** Pixel height of a car body above the rails. */
 const CAR_HEIGHT = 7;
+/** Freight wagons are open and lower than passenger cars. */
+const WAGON_HEIGHT = 4;
 const CAR_HALF_WIDTH = 0.2;
 const CAR_GAP = 0.08;
 /** How far each rail sits from the track centreline, in tiles. */
@@ -66,6 +79,8 @@ export class Renderer {
   private readonly trainLayer = new Graphics();
   private readonly labelLayer = new Container();
   private drawnVersion = -1;
+  /** Stockpile labels under each station; their text follows the stock every frame. */
+  private stockLabels: Array<{ station: Station; label: Text }> = [];
 
   constructor(private readonly world: World) {
     this.camera.addChild(
@@ -94,6 +109,11 @@ export class Renderer {
     }
     this.drawOverlay(overlay);
     this.drawTrains(overlay.selectedTrainId);
+    for (const { station, label } of this.stockLabels) {
+      const text = `${station.stock} t`;
+      if (label.text !== text) label.text = text;
+      label.visible = station.stock > 0;
+    }
   }
 
   /** Forces static layers to redraw next frame (e.g. selection highlight changed). */
@@ -120,6 +140,12 @@ export class Renderer {
           this.drawHouse(objects, x, y, tileNoise(tile));
           continue;
         }
+        const factory = this.world.factories[this.world.factoryOf[tile]! - 1];
+        if (factory) {
+          // Drawn once, at its nearest tile, so it overlaps everything behind its whole footprint.
+          if (x === factory.x + FACTORY_SIZE - 1 && y === factory.y + FACTORY_SIZE - 1) this.drawFactory(objects, factory);
+          continue;
+        }
         if (terrain[tile] !== "forest") continue;
         const n = tileNoise(tile);
         for (const [ox, oy] of [
@@ -136,23 +162,61 @@ export class Renderer {
     }
   }
 
+  /**
+   * An axis-aligned box from grid corner (x0, y0) to (x1, y1), standing `base` pixels up and `h` tall.
+   * Only the two walls facing the viewer (south-west and south-east) are visible.
+   */
+  private drawBox(g: Graphics, x0: number, y0: number, x1: number, y1: number, base: number, h: number, colors: [number, number, number]): void {
+    const [light, dark, roof] = colors;
+    const north = toScreen(x0, y0);
+    const east = toScreen(x1, y0);
+    const south = toScreen(x1, y1);
+    const west = toScreen(x0, y1);
+    const lo = base;
+    const hi = base + h;
+    g.poly([west.x, west.y - lo, south.x, south.y - lo, south.x, south.y - hi, west.x, west.y - hi]).fill(light);
+    g.poly([south.x, south.y - lo, east.x, east.y - lo, east.x, east.y - hi, south.x, south.y - hi]).fill(dark);
+    g.poly([north.x, north.y - hi, east.x, east.y - hi, south.x, south.y - hi, west.x, west.y - hi]).fill(roof);
+  }
+
   /** A small box house with a coloured roof, inset within its tile. */
   private drawHouse(g: Graphics, x: number, y: number, n: number): void {
     const inset = 0.16 + (n % 3) * 0.03;
-    const h = 9 + (n % 9);
-    const north = toScreen(x + inset, y + inset);
-    const east = toScreen(x + 1 - inset, y + inset);
-    const south = toScreen(x + 1 - inset, y + 1 - inset);
-    const west = toScreen(x + inset, y + 1 - inset);
-    // Only the two walls facing the viewer (south-west and south-east) are visible.
-    g.poly([west.x, west.y, south.x, south.y, south.x, south.y - h, west.x, west.y - h]).fill(WALL_LIGHT);
-    g.poly([south.x, south.y, east.x, east.y, east.x, east.y - h, south.x, south.y - h]).fill(WALL_DARK);
-    g.poly([north.x, north.y - h, east.x, east.y - h, south.x, south.y - h, west.x, west.y - h]).fill(ROOFS[n % ROOFS.length]!);
+    this.drawBox(g, x + inset, y + inset, x + 1 - inset, y + 1 - inset, 0, 9 + (n % 9), [
+      WALL_LIGHT,
+      WALL_DARK,
+      ROOFS[n % ROOFS.length]!,
+    ]);
+  }
+
+  /** A brick shed over the whole footprint with a chimney rising from its back corner. */
+  private drawFactory(g: Graphics, factory: Factory): void {
+    const inset = 0.12;
+    const height = 16;
+    const x0 = factory.x + inset;
+    const y0 = factory.y + inset;
+    this.drawBox(g, x0, y0, factory.x + FACTORY_SIZE - inset, factory.y + FACTORY_SIZE - inset, 0, height, [
+      FACTORY_WALL_LIGHT,
+      FACTORY_WALL_DARK,
+      FACTORY_ROOF,
+    ]);
+    this.drawBox(g, x0 + 0.15, y0 + 0.15, x0 + 0.45, y0 + 0.45, height, 22, [CHIMNEY_LIGHT, CHIMNEY_DARK, CHIMNEY_TOP]);
   }
 
   private drawStations(selectedId: number | null): void {
     const g = this.stationLayer.clear();
     for (const label of this.labelLayer.removeChildren()) label.destroy();
+    this.stockLabels = [];
+    for (const factory of this.world.factories) {
+      const anchor = toScreen(factory.x + FACTORY_SIZE / 2, factory.y + FACTORY_SIZE / 2);
+      const label = new Text({
+        text: factory.name,
+        style: { fontFamily: LABEL_FONT, fontSize: 14, fontWeight: "700", fill: FACTORY_OUTLINE, stroke: { color: 0x1b1f24, width: 5 } },
+      });
+      label.anchor.set(0.5, 1);
+      label.position.set(anchor.x, anchor.y - 50);
+      this.labelLayer.addChild(label);
+    }
     const connected = new Set(this.world.goal?.connected ?? []);
     for (const town of this.world.towns) {
       const done = connected.has(town.id);
@@ -187,6 +251,14 @@ export class Renderer {
       label.anchor.set(0.5, 1);
       label.position.set(anchor.x, anchor.y - 18);
       this.labelLayer.addChild(label);
+      const stock = new Text({
+        text: "",
+        style: { fontFamily: LABEL_FONT, fontSize: 12, fontWeight: "700", fill: MATERIALS, stroke: { color: 0x1b1f24, width: 4 } },
+      });
+      stock.anchor.set(0.5, 0);
+      stock.position.set(anchor.x, anchor.y + 10);
+      this.labelLayer.addChild(stock);
+      this.stockLabels.push({ station, label: stock });
     }
   }
 
@@ -271,19 +343,22 @@ export class Renderer {
     const g = this.overlayLayer.clear();
     const color = overlay.previewValid ? 0x4caf50 : 0xe53935;
     for (const tile of overlay.preview) g.poly(this.tileCorners(tile)).fill({ color, alpha: 0.4 });
+    const outline = (x0: number, y0: number, x1: number, y1: number, color: number) => {
+      g.poly([toScreen(x0, y0), toScreen(x1, y0), toScreen(x1, y1), toScreen(x0, y1)]).stroke({ width: 2, color, alpha: 0.7 });
+    };
+    const factoryCatchment = (f: Factory) => {
+      const reach = FACTORY_CATCHMENT;
+      outline(f.x - reach, f.y - reach, f.x + FACTORY_SIZE + reach, f.y + FACTORY_SIZE + reach, FACTORY_OUTLINE);
+    };
     if (overlay.showCatchments) {
       for (const town of this.world.towns) {
-        const x0 = town.x - CATCHMENT;
-        const y0 = town.y - CATCHMENT;
-        const x1 = town.x + CATCHMENT + 1;
-        const y1 = town.y + CATCHMENT + 1;
-        g.poly([toScreen(x0, y0), toScreen(x1, y0), toScreen(x1, y1), toScreen(x0, y1)]).stroke({
-          width: 2,
-          color: 0xfff2c4,
-          alpha: 0.7,
-        });
+        outline(town.x - CATCHMENT, town.y - CATCHMENT, town.x + CATCHMENT + 1, town.y + CATCHMENT + 1, TOWN_OUTLINE);
       }
+      for (const factory of this.world.factories) factoryCatchment(factory);
     }
+    // A selected factory shows its catchment even when the Station tool is not drawing them all.
+    const selected = this.world.factories.find((f) => f.id === overlay.selectedFactoryId);
+    if (selected && !overlay.showCatchments) factoryCatchment(selected);
     if (overlay.hover !== null) {
       g.poly(this.tileCorners(overlay.hover)).stroke({ width: 1.5, color: 0xffffff, alpha: 0.8 });
     }
@@ -292,7 +367,7 @@ export class Renderer {
   private drawTrains(selectedId: number | null): void {
     const g = this.trainLayer.clear();
     const { width } = this.world;
-    const cars: Array<{ depth: number; train: Train; corners: Pt[] }> = [];
+    const cars: Array<{ depth: number; train: Train; corners: Pt[]; load: number }> = [];
     for (const train of this.world.trains) {
       for (let i = 0; i < train.cars; i++) {
         const front = pointBehindHead(width, train, i * CAR_LENGTH + CAR_GAP / 2);
@@ -306,21 +381,25 @@ export class Renderer {
           toScreen(back.x - nx, back.y - ny),
           toScreen(back.x + nx, back.y + ny),
         ];
-        cars.push({ depth: front.x + front.y + back.x + back.y, train, corners });
+        const load = Math.min(WAGON_CAPACITY, Math.max(0, train.cargo - i * WAGON_CAPACITY));
+        cars.push({ depth: front.x + front.y + back.x + back.y, train, corners, load });
       }
     }
     cars.sort((a, b) => a.depth - b.depth);
-    for (const { train, corners } of cars) {
+    for (const { train, corners, load } of cars) {
+      const freight = train.kind === "freight";
+      const height = freight ? WAGON_HEIGHT : CAR_HEIGHT;
       g.poly(corners).fill(shade(train.color, 0.55));
-      // Side walls: join each base edge to the raised roof edge.
+      // Side walls: join each base edge to the raised top edge.
       for (let k = 0; k < 4; k++) {
         const a = corners[k]!;
         const b = corners[(k + 1) % 4]!;
-        g.poly([a.x, a.y, b.x, b.y, b.x, b.y - CAR_HEIGHT, a.x, a.y - CAR_HEIGHT]).fill(shade(train.color, 0.7));
+        g.poly([a.x, a.y, b.x, b.y, b.x, b.y - height, a.x, a.y - height]).fill(shade(train.color, 0.7));
       }
-      const roof = corners.map((c) => ({ x: c.x, y: c.y - CAR_HEIGHT }));
-      g.poly(roof).fill(train.color);
-      if (train.id === selectedId) g.poly(roof).stroke({ width: 2, color: 0xffffff });
+      // Passenger cars have a roof; open wagons show their load, heaped above the sides, or an empty floor.
+      const top = corners.map((c) => ({ x: c.x, y: c.y - height - (load > 0 ? 1 + (2 * load) / WAGON_CAPACITY : 0) }));
+      g.poly(top).fill(!freight ? train.color : load > 0 ? MATERIALS : shade(train.color, 0.35));
+      if (train.id === selectedId) g.poly(top).stroke({ width: 2, color: 0xffffff });
     }
   }
 }

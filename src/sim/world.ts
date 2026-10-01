@@ -1,11 +1,22 @@
 import { type Dir, DIRS, E, S, bit, dirBetween, dx, dy, edgesOf, opposite } from "./dir";
+import {
+  FACTORY_CATCHMENT,
+  FACTORY_OUTPUT,
+  FACTORY_SIZE,
+  type Factory,
+  STOCKPILE_CAPACITY,
+  distanceToFactory,
+} from "./industry";
 import type { Terrain } from "./terrain";
 import { MINUTES_PER_DAY } from "./time";
 import {
+  type FreightAction,
   MAX_CARS,
   type Stop,
   type Train,
+  type TrainKind,
   type TrainWorld,
+  cargoCapacity,
   createTrainAt,
   planRoute,
   stepTrain,
@@ -49,7 +60,14 @@ export interface Station {
   tiles: number[];
   /** Town this station serves, fixed when it is built. */
   townId: number | null;
+  /** Factory whose output this station collects, fixed when it is built. */
+  factoryId: number | null;
+  /** Tonnes of materials in the station's yard, at most STOCKPILE_CAPACITY. */
+  stock: number;
 }
+
+/** A timetable stop as given to setTimetable; freight defaults to "none". */
+export type StopInput = Omit<Stop, "freight"> & { freight?: FreightAction };
 
 export interface Town {
   id: number;
@@ -98,14 +116,20 @@ export class World implements TrainWorld {
   readonly stationOf: Int32Array;
   /** Town id per tile covered by a house, -1 when none. */
   readonly buildingOf: Int32Array;
+  /** Factory id per tile it covers, -1 when none. */
+  readonly factoryOf: Int32Array;
   readonly stations = new Map<number, Station>();
   readonly towns: Town[] = [];
+  readonly factories: Factory[] = [];
   readonly trains: Train[] = [];
   time = 6 * 60;
   /** Cash in hand. null: building is free (sandbox and tests). */
   money: number | null = null;
   goal: Goal | null = null;
-  /** Bumped on every change views draw (terrain, track, stations, towns, trains, goal). */
+  /**
+   * Bumped on every change views draw from cached layers (terrain, track, stations, towns, factories,
+   * trains, goal). Stockpiles and cargo change without bumping it; views read those every frame.
+   */
   version = 0;
   /** Next ids to hand out. Public only so save.ts can restore them; ids are never reused. */
   nextStationId = 1;
@@ -119,6 +143,7 @@ export class World implements TrainWorld {
     this.track = new Uint8Array(width * height);
     this.stationOf = new Int32Array(width * height).fill(-1);
     this.buildingOf = new Int32Array(width * height).fill(-1);
+    this.factoryOf = new Int32Array(width * height).fill(-1);
   }
 
   index(x: number, y: number): number {
@@ -170,10 +195,49 @@ export class World implements TrainWorld {
     return best?.town;
   }
 
+  // ---- factories ----
+
+  /** Adds a factory whose footprint has its north corner at (x, y). Throws if the ground is not clear. */
+  addFactory(name: string, x: number, y: number): Factory {
+    const tiles: number[] = [];
+    for (let oy = 0; oy < FACTORY_SIZE; oy++) {
+      for (let ox = 0; ox < FACTORY_SIZE; ox++) {
+        const tile = this.index(x + ox, y + oy);
+        if (tile < 0) throw new Error(`factory ${name} is off the map`);
+        if (this.terrain[tile] === "water" || this.buildingOf[tile] !== -1 || this.factoryOf[tile] !== -1) {
+          throw new Error(`factory ${name} is not on clear ground`);
+        }
+        tiles.push(tile);
+      }
+    }
+    const factory: Factory = { id: this.factories.length + 1, name, x, y, tiles };
+    for (const tile of tiles) {
+      this.factoryOf[tile] = factory.id;
+      if (this.terrain[tile] === "forest") this.terrain[tile] = "grass";
+    }
+    this.factories.push(factory);
+    this.version++;
+    return factory;
+  }
+
+  /** The factory nearest any of `tiles`, if one is within its catchment. */
+  factoryNear(tiles: readonly number[]): Factory | undefined {
+    let best: { factory: Factory; dist: number } | undefined;
+    for (const factory of this.factories) {
+      for (const tile of tiles) {
+        const dist = distanceToFactory(factory.x, factory.y, tile % this.width, Math.floor(tile / this.width));
+        if (dist <= FACTORY_CATCHMENT && (!best || dist < best.dist)) best = { factory, dist };
+      }
+    }
+    return best?.factory;
+  }
+
   private buildingReason(tile: number): string | null {
     const townId = this.buildingOf[tile]!;
-    if (townId < 0) return null;
-    return `Cannot build over houses in ${this.towns.find((t) => t.id === townId)?.name ?? "town"}`;
+    if (townId >= 0) return `Cannot build over houses in ${this.towns.find((t) => t.id === townId)?.name ?? "town"}`;
+    const factoryId = this.factoryOf[tile]!;
+    if (factoryId >= 0) return `Cannot build over ${this.factories.find((f) => f.id === factoryId)?.name ?? "a factory"}`;
+    return null;
   }
 
   // ---- track ----
@@ -292,10 +356,15 @@ export class World implements TrainWorld {
     const along = axis === "x" ? E : S;
     for (let i = 0; i + 1 < tiles.length; i++) this.connect(tiles[i]!, tiles[i + 1]!, along);
     const town = this.townNear(tiles);
+    const factory = this.factoryNear(tiles);
     const id = this.nextStationId++;
-    const inTown = town ? [...this.stations.values()].filter((s) => s.townId === town.id).length : 0;
-    const name = town ? (inTown === 0 ? town.name : `${town.name} ${inTown + 1}`) : `Station ${id}`;
-    const station: Station = { id, name, axis, tiles, townId: town?.id ?? null };
+    // Named after the town it serves, else the factory it collects from; later ones get a number.
+    const namesake = town?.name ?? factory?.name;
+    const earlier = [...this.stations.values()].filter((s) =>
+      town ? s.townId === town.id : factory !== undefined && s.townId === null && s.factoryId === factory.id,
+    ).length;
+    const name = namesake === undefined ? `Station ${id}` : earlier === 0 ? namesake : `${namesake} ${earlier + 1}`;
+    const station: Station = { id, name, axis, tiles, townId: town?.id ?? null, factoryId: factory?.id ?? null, stock: 0 };
     for (const tile of tiles) this.stationOf[tile] = station.id;
     this.stations.set(station.id, station);
     this.spend(COSTS.station);
@@ -367,13 +436,13 @@ export class World implements TrainWorld {
     return this.unaffordable(trainCost(cars));
   }
 
-  addTrain(stationId: number, cars: number): Result<Train> {
+  addTrain(stationId: number, cars: number, kind: TrainKind = "passenger"): Result<Train> {
     const reason = this.checkTrain(stationId, cars);
     if (reason) return fail(reason);
     const station = this.stations.get(stationId)!;
     const id = this.nextTrainId++;
     const color = TRAIN_COLORS[(id - 1) % TRAIN_COLORS.length]!;
-    const train = createTrainAt(id, color, cars, station.tiles, station.axis === "x" ? E : S);
+    const train = createTrainAt(id, color, cars, kind, station.tiles, station.axis === "x" ? E : S);
     // A train starts out as having last called where it was placed.
     train.lastTownId = station.townId;
     this.trains.push(train);
@@ -394,7 +463,7 @@ export class World implements TrainWorld {
   }
 
   /** Replaces a train's timetable and sends it towards the first stop. */
-  setTimetable(trainId: number, stops: Stop[]): Result {
+  setTimetable(trainId: number, stops: readonly StopInput[]): Result {
     const train = this.trains.find((t) => t.id === trainId);
     if (!train) return fail("No such train");
     for (const stop of stops) {
@@ -403,8 +472,14 @@ export class World implements TrainWorld {
       if (stop.departures.some((d) => !Number.isInteger(d) || d < 0 || d >= MINUTES_PER_DAY)) {
         return fail("Departure times must be within the day");
       }
+      if (train.kind !== "freight" && (stop.freight ?? "none") !== "none") return fail("Only freight trains carry materials");
     }
-    train.stops = stops.map((s) => ({ ...s, departures: [...new Set(s.departures)].sort((a, b) => a - b) }));
+    train.stops = stops.map((s) => ({
+      stationId: s.stationId,
+      dwell: s.dwell,
+      departures: [...new Set(s.departures)].sort((a, b) => a - b),
+      freight: s.freight ?? "none",
+    }));
     train.stopIndex = 0;
     planRoute(this, train);
     this.version++;
@@ -445,13 +520,55 @@ export class World implements TrainWorld {
 
   /** Advances the simulation by `dt` game minutes. */
   step(dt: number): void {
+    const before = this.time;
     this.time += dt;
+    for (let hour = Math.floor(before / 60) + 1; hour <= Math.floor(this.time / 60); hour++) this.produce();
+    // Before trains move, so a train that arrived last step works its stop even if it leaves this step.
+    this.handleFreight();
     for (const train of this.trains) stepTrain(this, train, dt);
     const goal = this.goal;
     if (goal?.status === "playing" && this.time >= this.deadline!) {
       goal.status = "lost";
       goal.endedAt = this.time;
       this.version++;
+    }
+  }
+
+  // ---- freight ----
+
+  /**
+   * One hour of factory output. It goes into the yards of the stations collecting from the factory,
+   * lowest id first; whatever does not fit is lost.
+   */
+  private produce(): void {
+    for (const factory of this.factories) {
+      let output = FACTORY_OUTPUT;
+      for (const station of this.stations.values()) {
+        if (output === 0) break;
+        if (station.factoryId !== factory.id) continue;
+        const added = Math.min(output, STOCKPILE_CAPACITY - station.stock);
+        station.stock += added;
+        output -= added;
+      }
+    }
+  }
+
+  /** Freight trains standing at a stop load from, or unload into, its yard as far as room allows. */
+  private handleFreight(): void {
+    for (const train of this.trains) {
+      if (train.kind !== "freight" || train.status !== "dwelling") continue;
+      const stop = train.stops[train.stopIndex];
+      const station = stop ? this.stations.get(stop.stationId) : undefined;
+      if (!stop || !station) continue;
+      if (stop.freight === "load") {
+        const moved = Math.min(station.stock, cargoCapacity(train) - train.cargo);
+        station.stock -= moved;
+        train.cargo += moved;
+      } else if (stop.freight === "unload") {
+        const moved = Math.min(train.cargo, STOCKPILE_CAPACITY - station.stock);
+        train.cargo -= moved;
+        station.stock += moved;
+      }
     }
   }
 }

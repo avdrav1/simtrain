@@ -20,22 +20,32 @@ Pushing to GitHub does not deploy; run `pnpm deploy:pages` after merging.
 
 ## The goal: connect the towns
 
-Every new game places five towns on the map. Link them all by rail before the end of Day 5.
+Every new game places five towns and two factories on the map. Link the towns by rail before the end of Day 5.
 
 - A town counts as **connected** once one of your trains runs between it and another town: it arrives at that town's station having last called at a different town.
 - A station **serves** a town when any platform tile is within 4 tiles of the town centre. The Station tool outlines that area, and the station takes the town's name.
-- Houses block track and stations.
-- **Money:** there is no income yet, so the starting funds are all you get. Track costs $5,000 per new tile-to-tile connection, plus $2,000 for each wooded tile cleared. A station is $50,000. A train is $60,000 + $40,000 per car. Selling a train refunds half its price; demolition is free and refunds nothing. Anything you can't afford is refused.
+- Houses and factories block track and stations.
+- **Money:** there is no income yet, so the starting funds are all you get. Track costs $5,000 per new tile-to-tile connection, plus $2,000 for each wooded tile cleared. A station is $50,000. A train, passenger or freight, is $60,000 + $40,000 per car. Selling a train refunds half its price; demolition is free and refunds nothing. Anything you can't afford is refused.
 - **Losing:** the only way to lose is the deadline. Running out of money means you can't finish, so the game ends at the deadline.
 - **Every map can be won.** The generator builds a simple reference network (one station per town, one line, one train) on a scratch copy, checks that it wins in time, and sets the funds to 1.5× its cost.
 - After you win or lose you can keep playing the same map without a goal.
+
+## Factories and freight
+
+Freight is optional for now: nothing uses the stockpiles yet, and the goal doesn't count them.
+
+- A **factory** makes 10 t of materials at the top of every game hour. The output goes into the yard of each station that **collects** from it: any platform tile within 3 tiles of the factory. The Station tool outlines that area in orange. A station that only collects from a factory takes the factory's name.
+- A station's **yard** holds 200 t. When every collecting yard is full, the factory's output is lost. Clicking a factory shows where its output goes.
+- Pick **Freight** next to the car count with the Train tool to place a freight train. Each car holds 20 t.
+- Each stop on a freight train's timetable says **Load**, **Unload** or neither. While the train stands at a Load stop it takes materials from the yard until it is full. At an Unload stop it puts its load into the yard until the yard is full, and keeps whatever doesn't fit. Both carry on for the whole dwell, so a long dwell at a Load stop picks up new output.
+- Bulldozing a station loses its stockpile. Selling a train loses its load.
 
 ## Saving
 
 The game saves to the browser every 30 seconds, when the tab is hidden or closed, and when you press **Save**. Reloading the page resumes it.
 
 - **Export** downloads the game as a JSON file and **Import** loads one back.
-- Files are validated before anything is replaced. A damaged file, or one from an incompatible version, is refused with a reason.
+- Files are validated before anything is replaced. A damaged file, or one from an incompatible version, is refused with a reason. Saves from before factories (version 1) can't be loaded.
 - If the browser save can't be read, it is kept under `simtrain.save.unreadable` and a new game starts.
 - **New game** starts on a fresh random map.
 
@@ -43,11 +53,11 @@ The game saves to the browser every 30 seconds, when the tab is hidden or closed
 
 | Input | Action |
 |---|---|
-| `Q` Select | Click a train or station to open its panel |
+| `Q` Select | Click a train, station or factory to open its panel |
 | `T` Track | Drag to lay track (goes along x first, then y). The cost shows while dragging |
 | `S` Station | Click to build a 3-tile platform; `R` turns it |
 | `B` Bulldoze | Click or drag. Removes a station first (its track stays), then track |
-| `N` Train | Click a station to place a train (1–3 cars) |
+| `N` Train | Click a station to place a passenger or freight train (1–3 cars) |
 | Right/middle drag, arrow keys | Pan |
 | Wheel, `+`/`-` | Zoom |
 | `Space` | Pause; speed buttons run at 1×–8× (1× = 2 game minutes per second, so a game day is 12 real minutes) |
@@ -63,7 +73,7 @@ You can build while the game is paused.
 ## Layout
 
 ```
-src/sim/     pure simulation, no rendering: world, track, routing, trains, time, scenario, save format
+src/sim/     pure simulation, no rendering: world, track, routing, trains, industry, time, scenario, save format
 src/render/  PixiJS isometric renderer
 src/ui/      input controller, HTML HUD, browser save storage
 test/        vitest, simulation only
@@ -74,7 +84,7 @@ test/        vitest, simulation only
 1. Map, track, stations, trains on timetables ← done
 2. Goal: connect the towns on a budget ← done
 3. Save/load ← done
-4. Materials: factories produce, freight trains carry, stations stockpile
+4. Materials: factories produce, freight trains carry, stations stockpile ← done
 5. City growth that uses up stockpiles; passengers from population
 6. Income: fares, running costs, loans, yearly close, bankruptcy
 7. Subsidiaries, day/night timetables

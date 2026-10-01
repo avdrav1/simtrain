@@ -5,10 +5,18 @@ import { nextDeparture } from "./time";
 /** Length of one car, in tiles. Stations are 3 tiles, so a 3-car train exactly fills a platform. */
 export const CAR_LENGTH = 1;
 export const MAX_CARS = 3;
+/** Tonnes of materials one freight car holds. */
+export const WAGON_CAPACITY = 20;
 /** Cruising speed in tiles per game minute. */
 export const TRAIN_SPEED = 1;
 /** How long a train that found no route waits before searching again. */
 const ROUTE_RETRY_MINUTES = 1;
+
+/** Passenger trains carry nothing yet; freight trains carry materials between station stockpiles. */
+export type TrainKind = "passenger" | "freight";
+
+/** What a freight train does with materials while it stands at a stop. */
+export type FreightAction = "none" | "load" | "unload";
 
 export interface Stop {
   stationId: number;
@@ -16,6 +24,8 @@ export interface Stop {
   dwell: number;
   /** Minutes-of-day the train may leave, sorted. Empty: leave once the dwell is over. */
   departures: number[];
+  /** Always "none" for passenger trains. */
+  freight: FreightAction;
 }
 
 export type TrainStatus = "idle" | "running" | "dwelling" | "blocked" | "noRoute";
@@ -25,6 +35,9 @@ export interface Train {
   name: string;
   color: number;
   cars: number;
+  kind: TrainKind;
+  /** Tonnes of materials aboard; always 0 for passenger trains. */
+  cargo: number;
   /** Segments under the train, head first. Covers exactly the train's length. */
   path: Seg[];
   /** Head position along path[0], 0 = entry edge, 1 = exit edge. */
@@ -56,6 +69,11 @@ const EPS = 1e-9;
 
 function trainLength(train: Train): number {
   return train.cars * CAR_LENGTH;
+}
+
+/** Tonnes of materials the train can hold. */
+export function cargoCapacity(train: Pick<Train, "kind" | "cars">): number {
+  return train.kind === "freight" ? train.cars * WAGON_CAPACITY : 0;
 }
 
 /** Drops segments the train has fully passed. */
@@ -228,6 +246,7 @@ export function createTrainAt(
   id: number,
   color: number,
   cars: number,
+  kind: TrainKind,
   tilesTailToHead: readonly number[],
   dir: Dir,
 ): Train {
@@ -237,6 +256,8 @@ export function createTrainAt(
     name: `Train ${id}`,
     color,
     cars,
+    kind,
+    cargo: 0,
     path,
     progress: 1,
     stops: [],

@@ -183,7 +183,7 @@ button.primary {
   position: absolute;
   top: 64px;
   right: 8px;
-  width: 560px;
+  width: 600px;
   max-height: calc(100% - 80px);
   overflow-y: auto;
   padding: 10px 12px;
@@ -253,6 +253,10 @@ button.primary {
 
 .panel .stop select {
   width: 110px;
+}
+
+.panel .stop select.freight {
+  width: 76px;
 }
 
 .panel .stop input[type="number"] {

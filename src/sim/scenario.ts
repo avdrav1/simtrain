@@ -1,4 +1,5 @@
 import { DIRS, E, N, S, W } from "./dir";
+import { FACTORY_CATCHMENT, FACTORY_SIZE, distanceToFactory } from "./industry";
 import { createRng } from "./rng";
 import { generateTerrain } from "./terrain";
 import { MINUTES_PER_DAY } from "./time";
@@ -7,6 +8,7 @@ import { type Axis, CATCHMENT, type Result, type Station, World } from "./world"
 export interface ScenarioConfig {
   size: number;
   towns: number;
+  factories: number;
   /** The goal must be met before the end of this day. */
   deadlineDay: number;
   /** Starting funds as a multiple of what the reference network costs on this map. */
@@ -14,17 +16,21 @@ export interface ScenarioConfig {
 }
 
 /** At 1× a game day is 12 real minutes, so Day 5 is an hour of unpaused play. */
-export const DEFAULT_SCENARIO: ScenarioConfig = { size: 80, towns: 5, deadlineDay: 5, budgetMargin: 1.5 };
+export const DEFAULT_SCENARIO: ScenarioConfig = { size: 80, towns: 5, factories: 2, deadlineDay: 5, budgetMargin: 1.5 };
 
 const TOWN_NAMES = [
   "Ashford", "Brookvale", "Cedar Hill", "Dunmore", "Elmstead", "Fairhaven", "Glenrock", "Harrowgate",
   "Ivybridge", "Juniper Falls", "Kingsbury", "Larkspur", "Millbrook", "Northcliff", "Oakridge",
   "Pinehurst", "Queensferry", "Riverton", "Stonebridge", "Thornbury",
 ];
+const FACTORY_KINDS = ["Quarry", "Brickworks", "Cement Works", "Sawmill", "Timber Yard"];
 /** Houses fill a square of this Chebyshev radius around a town centre. */
 const HOUSE_RADIUS = 2;
 const HOUSE_DENSITY = 0.55;
 const EDGE_MARGIN = 5;
+/** Factories keep this far (Chebyshev) from town centres, so no station both serves a town and collects from a factory. */
+const FACTORY_TOWN_GAP = CATCHMENT + FACTORY_CATCHMENT + 3;
+const FACTORY_SPACING = 12;
 const FUNDS_ROUNDING = 50_000;
 const MAX_ATTEMPTS = 20;
 
@@ -103,11 +109,57 @@ function layOut(seed: number, config: ScenarioConfig): World | null {
     }
     world.addTown(names[i]!, x, y, buildings);
   });
-  return world;
+  return placeFactories(world, land, rng, config.factories) ? world : null;
+}
+
+/** Whether a platform could go somewhere within the catchment of a factory at (x, y), clear of its footprint. */
+function hasStationSite(world: World, x: number, y: number): boolean {
+  const reach = FACTORY_CATCHMENT + 1;
+  for (let gy = y - reach; gy < y + FACTORY_SIZE + reach; gy++) {
+    for (let gx = x - reach; gx < x + FACTORY_SIZE + reach; gx++) {
+      for (const axis of ["x", "y"] as const) {
+        const tiles = world.stationTiles(gx, gy, axis);
+        if (!tiles || world.checkStation(gx, gy, axis) !== null) continue;
+        const dists = tiles.map((t) => distanceToFactory(x, y, t % world.width, Math.floor(t / world.width)));
+        if (Math.min(...dists) > 0 && dists.some((d) => d <= FACTORY_CATCHMENT)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Factories on the towns' landmass, away from the towns and from each other, each with room for a
+ * station to collect from it. Each is named after the nearest town. False if they do not all fit.
+ */
+function placeFactories(world: World, land: Uint8Array, rng: () => number, count: number): boolean {
+  const candidates: Array<[number, number]> = [];
+  for (let y = EDGE_MARGIN; y <= world.height - EDGE_MARGIN - FACTORY_SIZE; y++) {
+    for (let x = EDGE_MARGIN; x <= world.width - EDGE_MARGIN - FACTORY_SIZE; x++) {
+      let clear = world.towns.every((town) => distanceToFactory(x, y, town.x, town.y) >= FACTORY_TOWN_GAP);
+      for (let oy = 0; oy < FACTORY_SIZE && clear; oy++) {
+        for (let ox = 0; ox < FACTORY_SIZE && clear; ox++) {
+          const t = world.index(x + ox, y + oy);
+          clear = land[t] === 1 && world.buildingOf[t] === -1;
+        }
+      }
+      if (clear) candidates.push([x, y]);
+    }
+  }
+  shuffle(candidates, rng);
+  const kinds = shuffle([...FACTORY_KINDS], rng);
+  for (const [x, y] of candidates) {
+    if (world.factories.length === count) break;
+    if (world.factories.some((f) => Math.hypot(f.x - x, f.y - y) < FACTORY_SPACING)) continue;
+    if (!hasStationSite(world, x, y)) continue;
+    const town = [...world.towns].sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0]!;
+    world.addFactory(`${town.name} ${kinds[world.factories.length % kinds.length]}`, x, y);
+  }
+  return world.factories.length === count;
 }
 
 function passable(world: World, tile: number): boolean {
-  return world.terrain[tile] !== "water" && world.buildingOf[tile] === -1 && world.stationOf[tile] === -1;
+  return world.terrain[tile] !== "water" && world.buildingOf[tile] === -1 && world.factoryOf[tile] === -1 && world.stationOf[tile] === -1;
 }
 
 /** Shortest 4-connected walk between two tiles over buildable ground, as [x, y] pairs. */

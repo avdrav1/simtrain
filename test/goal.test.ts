@@ -139,8 +139,22 @@ describe("generated scenarios", () => {
     const world = createScenario(seed);
     expect(world.towns).toHaveLength(DEFAULT_SCENARIO.towns);
     expect(new Set(world.towns.map((t) => t.name)).size).toBe(world.towns.length);
+    expect(world.factories).toHaveLength(DEFAULT_SCENARIO.factories);
     const funds = world.money!;
     unwrap(buildReferenceNetwork(world));
+    // Even with the reference network built, a station can still go where it collects from each factory.
+    for (const factory of world.factories) {
+      const sites = [];
+      for (let y = factory.y - 4; y <= factory.y + 5; y++) {
+        for (let x = factory.x - 4; x <= factory.x + 5; x++) {
+          for (const axis of ["x", "y"] as const) {
+            const tiles = world.stationTiles(x, y, axis);
+            if (tiles && world.checkStation(x, y, axis) === null && world.factoryNear(tiles)?.id === factory.id) sites.push(tiles);
+          }
+        }
+      }
+      expect(sites.length).toBeGreaterThan(0);
+    }
     // The reference network must leave a real margin, not scrape by.
     expect(world.money!).toBeGreaterThan(funds * 0.25);
     while (world.goal!.status === "playing") world.step(0.25);
@@ -153,6 +167,7 @@ describe("generated scenarios", () => {
     const b = createScenario(77);
     expect(b.terrain).toEqual(a.terrain);
     expect(b.towns).toEqual(a.towns);
+    expect(b.factories).toEqual(a.factories);
     expect(b.money).toBe(a.money);
   });
 });

@@ -46,6 +46,7 @@ const ui: UiState = {
   tool: "track",
   stationAxis: "x",
   cars: 1,
+  trainKind: "passenger",
   speed: 1,
   paused: false,
   selection: null,
