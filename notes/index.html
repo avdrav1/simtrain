@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>What's new in SimTrain</title>
+    <meta name="description" content="Release notes for SimTrain, an isometric railway and city-growth game." />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        background: #1a2229;
+        color: #e8ecef;
+        font: 16px/1.6 system-ui, sans-serif;
+      }
+
+      main {
+        max-width: 720px;
+        margin: 0 auto;
+        padding: 32px 20px 64px;
+      }
+
+      header {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+        margin-bottom: 24px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 28px;
+      }
+
+      a {
+        color: #8cc4ff;
+      }
+
+      .play {
+        padding: 6px 14px;
+        border-radius: 6px;
+        background: #3d6ea8;
+        color: #fff;
+        font-weight: 600;
+        text-decoration: none;
+      }
+
+      .play:hover {
+        background: #4a80c0;
+      }
+
+      .intro {
+        margin: 0 0 32px;
+        opacity: 0.8;
+      }
+
+      article {
+        margin-bottom: 20px;
+        padding: 18px 22px;
+        border-radius: 8px;
+        background: #232d35;
+      }
+
+      article h2 {
+        margin: 0;
+        font-size: 20px;
+      }
+
+      time {
+        display: block;
+        margin-bottom: 8px;
+        font-size: 14px;
+        opacity: 0.65;
+      }
+
+      article p {
+        margin: 8px 0;
+      }
+
+      ul {
+        margin: 8px 0;
+        padding-left: 22px;
+      }
+
+      li + li {
+        margin-top: 4px;
+      }
+
+      .saves {
+        display: inline-block;
+        margin-top: 8px;
+        padding: 2px 10px;
+        border-radius: 999px;
+        font-size: 14px;
+        font-weight: 600;
+      }
+
+      .saves.kept {
+        background: rgba(76, 175, 80, 0.18);
+        color: #9de0a0;
+      }
+
+      .saves.reset {
+        background: rgba(255, 181, 98, 0.18);
+        color: #ffcf96;
+      }
+
+      footer {
+        margin-top: 32px;
+        opacity: 0.7;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>What's new in SimTrain</h1>
+        <a class="play" href="/">Play SimTrain</a>
+      </header>
+      <p class="intro">
+        Every update to the game, newest first. Each one says whether your saved game carries over or whether
+        you'll start a fresh map.
+      </p>
+
+      <article>
+        <h2>Stockpiles show up in the woods</h2>
+        <time datetime="2026-10-01">1 October 2026</time>
+        <ul>
+          <li>
+            Stations with trees all around them now show their stockpile too. Before, the white cubes only
+            appeared on open grass, so a station in the woods showed just its tonnage.
+          </li>
+          <li>
+            The trees beside the platform make way for the pile. Laying track there still costs the usual $2,000 to
+            clear the woods.
+          </li>
+        </ul>
+        <span class="saves kept">Your saved game carries over</span>
+      </article>
+
+      <article>
+        <h2>Materials you can see</h2>
+        <time datetime="2026-10-01">1 October 2026</time>
+        <ul>
+          <li>Materials are now plain white cubes, as in the original A-Train: one cube for every 10 tonnes.</li>
+          <li>
+            A station's stockpile is stacked beside its platform, behind it when there's room. The exact tonnage
+            is shown above the station's name.
+          </li>
+          <li>Loaded freight wagons carry their load as cubes too, so you can see which trains are full.</li>
+          <li>Station names sit a little higher, so a full pile doesn't hide them.</li>
+        </ul>
+        <span class="saves kept">Your saved game carries over</span>
+      </article>
+
+      <article>
+        <h2>The Main Line train</h2>
+        <time datetime="2026-10-01">1 October 2026</time>
+        <p>The main line now has a train of its own, just like in A-Train.</p>
+        <ul>
+          <li>
+            The railway's grey <strong>Main Line</strong> train comes in from each end of the main line full of
+            materials and unloads them at the <strong>depot</strong>, a station on the main line near the towns.
+            Pick them up there with your own freight trains.
+          </li>
+          <li>
+            It's free and runs itself. It isn't yours, so you can't sell it or change its timetable, and the depot
+            can't be removed.
+          </li>
+          <li>
+            The main line belongs to the railway too: you can't bulldoze its track, but you can join onto it,
+            branch off it and build your own stations on it.
+          </li>
+          <li>
+            It shares the line with your trains. Either can hold up the other, and two trains meeting head-on on
+            a single track will get stuck, so plan passing loops.
+          </li>
+          <li>Its trips don't count towards connecting the towns.</li>
+        </ul>
+        <span class="saves reset">Saved games from before this update can't be continued; you'll start a new map</span>
+      </article>
+
+      <article>
+        <h2>The main line</h2>
+        <time datetime="2026-10-01">1 October 2026</time>
+        <ul>
+          <li>Every new map starts with a main line running from one edge of the map to the other.</li>
+          <li>
+            Each end is an exit. A train that stops at an exit leaves the map and comes back an hour later on the
+            same track. A freight train comes back full of materials, free of charge.
+          </li>
+          <li>If another train is standing at the exit, a returning train waits off the map until it's clear.</li>
+          <li>Exits can't be bulldozed, and you don't set Load or Unload there: trains fill up on their own.</li>
+        </ul>
+        <span class="saves reset">Saved games from before this update can't be continued; you'll start a new map</span>
+      </article>
+
+      <article>
+        <h2>Factories and freight</h2>
+        <time datetime="2026-10-01">1 October 2026</time>
+        <ul>
+          <li>
+            Every new map has two <strong>factories</strong>. Each makes 10 tonnes of materials every hour into the
+            yard of any station inside its orange outline (shown while the Station tool is selected). Click a
+            factory to see where its output goes.
+          </li>
+          <li>
+            Every station now has a <strong>yard</strong> that holds 200 tonnes. When a factory's yards are full,
+            its output is lost.
+          </li>
+          <li>
+            <strong>Freight trains:</strong> with the Train tool, choose Freight next to the number of cars. Each
+            car holds 20 tonnes.
+          </li>
+          <li>
+            Each stop on a freight train's timetable can be set to <strong>Load</strong>,
+            <strong>Unload</strong> or neither. Trains keep loading for as long as they wait, so a longer wait at
+            a Load stop picks up more.
+          </li>
+          <li>
+            Materials don't do anything yet. Growing towns will use them in a future update, and freight doesn't
+            count towards connecting the towns.
+          </li>
+        </ul>
+        <span class="saves reset">Saved games from before this update can't be continued; you'll start a new map</span>
+      </article>
+
+      <article>
+        <h2>First release</h2>
+        <time datetime="2026-09-30">30 September 2026</time>
+        <ul>
+          <li>Lay track, build stations and run trains on an isometric map.</li>
+          <li>Give each train a timetable: its stops in order, how long to wait at each, and set departure times.</li>
+          <li>
+            The goal: connect five towns by rail before the end of Day 5, on a fixed budget. Every map can be won.
+          </li>
+          <li>
+            The game saves itself in your browser. Export and Import let you keep a copy as a file, and New game
+            starts a fresh map.
+          </li>
+          <li>Run time at 1× to 8×, or pause; you can build while paused.</li>
+        </ul>
+      </article>
+
+      <footer>
+        <p>Next up: towns that grow by using up your stockpiled materials, and passengers.</p>
+        <p><a href="/">Back to the game</a></p>
+      </footer>
+    </main>
+  </body>
+</html>
