@@ -1,6 +1,6 @@
 import { Application } from "pixi.js";
 import { Renderer } from "./render/renderer";
-import { createScenario } from "./sim/scenario";
+import { createScenario, createShowcase } from "./sim/scenario";
 import type { World } from "./sim/world";
 import { Controller, type UiState } from "./ui/controller";
 import { Hud } from "./ui/hud";
@@ -20,15 +20,28 @@ function randomSeed(): number {
 }
 
 /**
- * `?seed=N` starts a fresh game on that map; otherwise the browser save is resumed. The seed is then
- * dropped from the address so a refresh resumes the game rather than starting it over.
+ * `?seed=N` starts a fresh game on that map; `?showcase` (optionally with a seed) starts one with the
+ * towns already joined by rail and fed materials, to watch them grow. Otherwise the browser save is
+ * resumed. The parameters are then dropped from the address so a refresh resumes the game rather
+ * than starting it over.
  */
 function startingWorld(): { world: World; fresh: boolean; notice: string | null } {
-  const seedParam = new URLSearchParams(location.search).get("seed");
+  const params = new URLSearchParams(location.search);
+  const seedParam = params.get("seed");
+  const seed = seedParam !== null && Number.isFinite(Number(seedParam)) ? Number(seedParam) : randomSeed();
+  if (params.has("showcase")) {
+    history.replaceState(null, "", location.pathname);
+    const { world, unserved } = createShowcase(seed);
+    const missed = unserved.length > 0 ? ` (no room for a freight line to ${unserved.join(", ")})` : "";
+    return {
+      world,
+      fresh: false,
+      notice: `Showcase: the towns are joined by rail and freight trains bring materials in from off the map${missed}. Building is free; press 8× to watch the towns grow.`,
+    };
+  }
   if (seedParam !== null) {
     history.replaceState(null, "", location.pathname);
-    const seed = Number(seedParam);
-    return { world: createScenario(Number.isFinite(seed) ? seed : randomSeed()), fresh: true, notice: null };
+    return { world: createScenario(seed), fresh: true, notice: null };
   }
   const saved = loadFromBrowser();
   if (saved?.ok) return { world: saved.value, fresh: false, notice: "Resumed your saved game" };
