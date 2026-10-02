@@ -1,5 +1,6 @@
 import { toGrid, toScreen } from "../render/iso";
 import type { Overlay, Renderer } from "../render/renderer";
+import { type Dir, E, N, S, W } from "../sim/dir";
 import { CAR_LENGTH, type TrainKind, pointBehindHead } from "../sim/train";
 import { type Axis, COSTS, World, trainCost } from "../sim/world";
 import { formatMoney } from "./format";
@@ -14,7 +15,9 @@ export type Selection =
 /** UI state shared between the canvas controller and the HTML HUD. */
 export interface UiState {
   tool: Tool;
-  stationAxis: Axis;
+  stationKind: "passenger" | "freight";
+  /** Index into STATION_TURNS. */
+  stationTurn: number;
   cars: number;
   trainKind: TrainKind;
   speed: number;
@@ -32,6 +35,14 @@ const PAN_SPEED = 700;
 const PICK_RADIUS = 0.7;
 
 export const TOOL_KEYS: Record<string, Tool> = { q: "select", t: "track", s: "station", b: "bulldoze", n: "train" };
+
+/** Orientations R cycles through: platform axis and, for a freight station, the side its yard is on. */
+export const STATION_TURNS: ReadonlyArray<{ axis: Axis; yard: Dir }> = [
+  { axis: "x", yard: N },
+  { axis: "y", yard: E },
+  { axis: "x", yard: S },
+  { axis: "y", yard: W },
+];
 
 /** Turns pointer and keyboard input into camera moves and World commands. */
 export class Controller {
@@ -112,22 +123,25 @@ export class Controller {
         break;
       }
       case "station": {
-        hint = `Station ${formatMoney(COSTS.station)}`;
+        const freight = this.ui.stationKind === "freight";
+        hint = freight ? `Freight station ${formatMoney(COSTS.freightStation)}` : `Passenger station ${formatMoney(COSTS.station)}`;
         if (!hover) break;
-        const tiles = world.stationTiles(hover.x, hover.y, this.ui.stationAxis) ?? [];
-        preview = tiles;
-        const reason = world.checkStation(hover.x, hover.y, this.ui.stationAxis);
+        const { axis, yard } = STATION_TURNS[this.ui.stationTurn]!;
+        const tiles = world.stationTiles(hover.x, hover.y, axis) ?? [];
+        preview = freight ? [...tiles, ...tiles.map((t) => world.neighbor(t, yard)).filter((t) => t >= 0)] : tiles;
+        const reason = world.checkStation(hover.x, hover.y, axis, freight ? yard : null);
         previewValid = reason === null;
         const town = world.townNear(tiles);
-        const factory = world.factoryNear(tiles);
+        const factory = freight ? world.factoryNear(tiles) : undefined;
         const serves = [town && `serves ${town.name}`, factory && `collects from ${factory.name}`].filter(Boolean).join(", ");
-        hint = reason ?? `${hint}: ${serves || "not near any town or factory"}`;
+        hint = reason ?? `${hint}: ${serves || (freight ? "not near any town or factory" : "not near any town")}`;
         break;
       }
       case "train": {
         const price = `${this.ui.cars}-car ${this.ui.trainKind} train ${formatMoney(trainCost(this.ui.cars))}`;
         const stationId = hover ? world.stationOf[world.index(hover.x, hover.y)]! : -1;
-        hint = stationId < 0 ? `${price}: click a station` : (world.checkTrain(stationId, this.ui.cars) ?? price);
+        hint =
+          stationId < 0 ? `${price}: click a station` : (world.checkTrain(stationId, this.ui.cars, this.ui.trainKind) ?? price);
         break;
       }
       case "bulldoze":
@@ -179,7 +193,8 @@ export class Controller {
         return;
       case "station": {
         if (!tile) return;
-        const result = this.world.placeStation(tile.x, tile.y, this.ui.stationAxis);
+        const { axis, yard } = STATION_TURNS[this.ui.stationTurn]!;
+        const result = this.world.placeStation(tile.x, tile.y, axis, this.ui.stationKind === "freight" ? yard : null);
         if (result.ok) this.say(`Built ${result.value.name}`);
         else this.say(result.reason);
         return;
@@ -260,7 +275,8 @@ export class Controller {
       return;
     }
     const tile = this.world.index(Math.floor(g.x), Math.floor(g.y));
-    const stationId = tile >= 0 ? this.world.stationOf[tile]! : -1;
+    // A tile is never both platform and yard, so the larger is the station on it, if any.
+    const stationId = tile >= 0 ? Math.max(this.world.stationOf[tile]!, this.world.yardOf[tile]!) : -1;
     const factoryId = tile >= 0 ? this.world.factoryOf[tile]! : -1;
     this.select(
       stationId >= 0 ? { kind: "station", id: stationId } : factoryId >= 0 ? { kind: "factory", id: factoryId } : null,
@@ -297,7 +313,7 @@ export class Controller {
     if (tool) {
       this.setTool(tool);
     } else if (key === "r") {
-      this.ui.stationAxis = this.ui.stationAxis === "x" ? "y" : "x";
+      this.ui.stationTurn = (this.ui.stationTurn + 1) % STATION_TURNS.length;
     } else if (key === " ") {
       this.ui.paused = !this.ui.paused;
       e.preventDefault();

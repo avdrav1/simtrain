@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { W } from "../src/sim/dir";
+import { N, W } from "../src/sim/dir";
 import { FACTORY_OUTPUT, OFF_MAP_MINUTES, STOCKPILE_CAPACITY } from "../src/sim/industry";
 import { type Train, WAGON_CAPACITY } from "../src/sim/train";
 import { World } from "../src/sim/world";
@@ -22,16 +22,18 @@ function runUntil(world: World, done: () => boolean, limit = 240): void {
 }
 
 /**
- * A quarry just north of an east–west line on row 6, a station beside it (tiles x 10–12) and one at
- * the far end (x 25–27), 15 tiles apart. The clock starts at 06:00, an hour before the first output.
+ * A quarry just north of an east–west line on row 6, a freight station beside it (tiles x 10–12,
+ * yard to the north) and one at the far end (x 25–27), 15 tiles apart, plus a passenger halt at
+ * x 4–6. The clock starts at 06:00, an hour before the first output.
  */
 function freightLine() {
   const world = new World(30, 12);
   const quarry = world.addFactory("Hill Quarry", 10, 2);
   unwrap(world.layTrack(World.trackPath(1, 6, 28, 6)));
-  const pit = unwrap(world.placeStation(11, 6, "x"));
-  const depot = unwrap(world.placeStation(26, 6, "x"));
-  return { world, quarry, pit, depot };
+  const pit = unwrap(world.placeStation(11, 6, "x", N));
+  const depot = unwrap(world.placeStation(26, 6, "x", N));
+  const halt = unwrap(world.placeStation(5, 6, "x"));
+  return { world, quarry, pit, depot, halt };
 }
 
 describe("factories", () => {
@@ -107,21 +109,21 @@ describe("freight trains", () => {
   });
 
   it("are the only trains that can be told to load or unload", () => {
-    const { world, pit, depot } = freightLine();
-    const train = unwrap(world.addTrain(pit.id, 1));
-    const result = world.setTimetable(train.id, [{ stationId: depot.id, dwell: 1, departures: [], freight: "unload" }]);
+    const { world, halt } = freightLine();
+    const train = unwrap(world.addTrain(halt.id, 1));
+    const result = world.setTimetable(train.id, [{ stationId: halt.id, dwell: 1, departures: [], freight: "unload" }]);
     expect(result).toEqual({ ok: false, reason: "Only freight trains carry materials" });
     expect(train.stops).toEqual([]);
   });
 });
 
 describe("the line off the map", () => {
-  /** An exit off the west edge of row 6, line east from it to a yard at x 17–19. */
+  /** An exit off the west edge of row 6, line east from it to a freight yard at x 17–19. */
   function mainLine() {
     const world = new World(30, 12);
     unwrap(world.layTrack(World.trackPath(2, 6, 20, 6)));
     const exit = unwrap(world.placeExit(1, 6, W, "West line"));
-    const yard = unwrap(world.placeStation(18, 6, "x"));
+    const yard = unwrap(world.placeStation(18, 6, "x", N));
     return { world, exit, yard };
   }
 
@@ -167,6 +169,35 @@ describe("the line off the map", () => {
     expect(world.stations.has(exit.id)).toBe(true);
     const train = unwrap(world.addTrain(exit.id, 1, "freight"));
     expect(world.setTimetable(train.id, [{ stationId: exit.id, dwell: 0, departures: [], freight: "load" }]).ok).toBe(false);
+  });
+
+  it("trains stop only at their own kind of station; exits take both", () => {
+    const { world, exit, yard } = mainLine();
+    const halt = unwrap(world.placeStation(10, 6, "x"));
+    expect(world.checkTrain(halt.id, 1, "freight")).toBe("Freight trains can only be placed at freight stations");
+    expect(world.checkTrain(yard.id, 1, "passenger")).toBe("Passenger trains can only be placed at passenger stations");
+    const passenger = unwrap(world.addTrain(halt.id, 1));
+    const freight = unwrap(world.addTrain(yard.id, 1, "freight"));
+    expect(world.setTimetable(passenger.id, [{ stationId: yard.id, dwell: 1, departures: [] }])).toEqual({
+      ok: false,
+      reason: `Passenger trains stop only at passenger stations; ${yard.name} is a freight station`,
+    });
+    expect(world.setTimetable(freight.id, [{ stationId: halt.id, dwell: 1, departures: [] }])).toEqual({
+      ok: false,
+      reason: `Freight trains stop only at freight stations; ${halt.name} is a passenger station`,
+    });
+    unwrap(
+      world.setTimetable(passenger.id, [
+        { stationId: exit.id, dwell: 0, departures: [] },
+        { stationId: halt.id, dwell: 1, departures: [] },
+      ]),
+    );
+    unwrap(
+      world.setTimetable(freight.id, [
+        { stationId: exit.id, dwell: 0, departures: [] },
+        { stationId: yard.id, dwell: 1, departures: [], freight: "unload" },
+      ]),
+    );
   });
 
   it("runs the railway's own train for free, and keeps it, its depot and the main line out of the player's hands", () => {

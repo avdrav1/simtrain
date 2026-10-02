@@ -83,6 +83,31 @@ describe("stations", () => {
     const station = unwrap(world.placeStation(4, 4, "y"));
     expect(station.tiles.map((t) => world.track[t])).toEqual([bit(S), bit(N) | bit(S), bit(N)]);
   });
+
+  it("a freight station needs room for its yard beside the platform", () => {
+    const terrain: Terrain[] = Array.from({ length: 100 }, () => "grass");
+    terrain[4 * 10 + 4] = "water";
+    const world = new World(10, 10, terrain);
+    world.addTown("Hamlet", 4, 8, [world.index(4, 6)]);
+    expect(world.checkStation(4, 5, "x", N)).toBe("Cannot build a freight yard on water");
+    expect(world.checkStation(4, 5, "x", S)).toBe("Cannot build over houses in Hamlet");
+    expect(world.checkStation(4, 5, "x", E)).toBe("A freight yard goes beside the platform");
+    expect(world.checkStation(4, 0, "x", N)).toBe("The freight yard must fit on the map");
+    const station = unwrap(world.placeStation(4, 2, "x", N));
+    expect(station.kind).toBe("freight");
+    expect(station.yard).toEqual([world.index(3, 1), world.index(4, 1), world.index(5, 1)]);
+  });
+
+  it("a freight yard blocks track, and bulldozing it removes the station", () => {
+    const world = new World(10, 10);
+    lay(world, 1, 5, 8, 5);
+    const station = unwrap(world.placeStation(4, 5, "x", N));
+    expect(world.checkTrack(World.trackPath(4, 2, 4, 4))).toBe(`Cannot build over the yard of ${station.name}`);
+    expect(world.bulldoze(4, 4)).toEqual({ ok: true, value: "station" });
+    expect(world.stations.has(station.id)).toBe(false);
+    expect(world.yardOf[world.index(4, 4)]).toBe(-1);
+    expect(world.checkTrack(World.trackPath(4, 2, 4, 4))).toBeNull();
+  });
 });
 
 describe("trains on a timetable", () => {

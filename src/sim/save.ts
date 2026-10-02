@@ -1,17 +1,18 @@
 import { z } from "zod";
 import { DIRS, E, S, bit, edgesOf, opposite } from "./dir";
+import { MAX_LEVEL } from "./growth";
 import { STOCKPILE_CAPACITY } from "./industry";
 import type { RouteStep, Seg } from "./route";
 import type { Terrain } from "./terrain";
 import { MAX_CARS, type Train, cargoCapacity } from "./train";
-import { type Result, STATION_LENGTH, type Station, World, axisOf } from "./world";
+import { type Result, STATION_LENGTH, type Station, World, axisOf, yardSides } from "./world";
 
 /**
  * Save files are plain JSON. `version` changes whenever the shape does; older versions are refused
  * with a clear message rather than half-loaded, because a misread save silently corrupts a game.
  */
 export const SAVE_FORMAT = "simtrain-save";
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
 
 const TERRAIN_CODE: Record<Terrain, string> = { grass: "g", water: "w", forest: "f" };
 const TERRAIN_BY_CODE: Record<string, Terrain> = { g: "grass", w: "water", f: "forest" };
@@ -41,7 +42,8 @@ const saveSchema = z.object({
       name,
       x: z.number().int().nonnegative(),
       y: z.number().int().nonnegative(),
-      buildings: z.array(tile),
+      /** Building tiles with their storeys, in the order they were built. */
+      buildings: z.array(z.tuple([tile, z.number().int().min(1).max(MAX_LEVEL)])),
     }),
   ),
   factories: z.array(
@@ -65,8 +67,10 @@ const saveSchema = z.object({
     z.object({
       id: z.number().int().positive(),
       name,
+      kind: z.enum(["passenger", "freight", "exit"]),
       axis: z.enum(["x", "y"]),
       tiles: z.array(tile).length(STATION_LENGTH),
+      yard: z.array(tile),
       townId: z.number().int().positive().nullable(),
       factoryId: z.number().int().positive().nullable(),
       stock: tonnes.max(STOCKPILE_CAPACITY),
@@ -128,14 +132,22 @@ export function serializeWorld(world: World): SaveData {
     nextStationId: world.nextStationId,
     nextTrainId: world.nextTrainId,
     money: world.money,
-    towns: world.towns.map((t) => ({ id: t.id, name: t.name, x: t.x, y: t.y, buildings: [...t.buildings] })),
+    towns: world.towns.map((t) => ({
+      id: t.id,
+      name: t.name,
+      x: t.x,
+      y: t.y,
+      buildings: t.buildings.map((b): [number, number] => [b, world.buildingLevel[b]!]),
+    })),
     factories: world.factories.map((f) => ({ id: f.id, name: f.name, x: f.x, y: f.y })),
     goal: world.goal ? { ...world.goal, connected: [...world.goal.connected] } : null,
     stations: [...world.stations.values()].map((s) => ({
       id: s.id,
       name: s.name,
+      kind: s.kind,
       axis: s.axis,
       tiles: [...s.tiles],
+      yard: [...s.yard],
       townId: s.townId,
       factoryId: s.factoryId,
       stock: s.stock,
@@ -206,12 +218,13 @@ export function deserializeWorld(json: unknown): Result<World> {
 
   for (const [i, t] of data.towns.entries()) {
     if (t.id !== i + 1) return damaged(`town ids out of order`);
-    if (world.index(t.x, t.y) < 0 || !t.buildings.every(inMap)) return damaged(`${t.name} is off the map`);
+    if (world.index(t.x, t.y) < 0 || !t.buildings.every(([b]) => inMap(b))) return damaged(`${t.name} is off the map`);
     try {
-      world.addTown(t.name, t.x, t.y, t.buildings);
+      world.addTown(t.name, t.x, t.y, t.buildings.map(([b]) => b));
     } catch {
       return damaged(`${t.name} has overlapping houses`);
     }
+    for (const [b, level] of t.buildings) world.buildingLevel[b] = level;
   }
   const townExists = (id: number | null) => id === null || world.towns.some((t) => t.id === id);
 
@@ -233,16 +246,36 @@ export function deserializeWorld(json: unknown): Result<World> {
     if (!aligned || !sameRow) return damaged(`${s.name} platform is not straight`);
     if (!townExists(s.townId)) return damaged(`${s.name} belongs to a missing town`);
     if (s.factoryId !== null && s.factoryId > world.factories.length) return damaged(`${s.name} collects from a missing factory`);
+    if (
+      (s.kind === "exit") !== (s.exit !== null) ||
+      (s.kind !== "freight" && (s.yard.length > 0 || s.stock !== 0 || s.factoryId !== null))
+    ) {
+      return damaged(`${s.name} is the wrong kind of station`);
+    }
+    if (s.kind === "freight") {
+      const fits =
+        s.yard.length === STATION_LENGTH &&
+        yardSides(s.axis).some((d) => s.yard.every((y, i) => y === world.neighbor(s.tiles[i]!, d)));
+      if (!fits) return damaged(`${s.name} has a bad yard`);
+      const blocked = (y: number) =>
+        world.yardOf[y] !== -1 ||
+        world.stationOf[y] !== -1 ||
+        world.buildingOf[y] !== -1 ||
+        world.factoryOf[y] !== -1 ||
+        world.track[y] !== 0;
+      if (s.yard.some(blocked)) return damaged(`${s.name}'s yard overlaps something`);
+    }
     if (s.exit !== null) {
       const outer = s.exit === E || s.exit === S ? s.tiles[s.tiles.length - 1]! : s.tiles[0]!;
       if (axisOf(s.exit) !== s.axis || world.neighbor(outer, s.exit) >= 0) return damaged(`${s.name} does not reach the map edge`);
     }
-    const station: Station = { ...s, tiles: [...s.tiles] };
+    const station: Station = { ...s, tiles: [...s.tiles], yard: [...s.yard] };
     for (const t of station.tiles) {
-      if (world.stationOf[t] !== -1) return damaged(`${s.name} overlaps another station`);
+      if (world.stationOf[t] !== -1 || world.yardOf[t] !== -1) return damaged(`${s.name} overlaps another station`);
       if (edgesOf(world.track[t]!).some((d) => axisOf(d) !== s.axis)) return damaged(`${s.name} has track branching off it`);
       world.stationOf[t] = s.id;
     }
+    for (const y of station.yard) world.yardOf[y] = s.id;
     world.stations.set(s.id, station);
   }
 
@@ -251,6 +284,14 @@ export function deserializeWorld(json: unknown): Result<World> {
     const segs = [...t.path, ...t.route.filter((r) => r !== "reverse")];
     if (!segs.every(([tl]) => inMap(tl))) return damaged(`${t.name} is off the map`);
     if (!t.stops.every((s) => world.stations.has(s.stationId))) return damaged(`${t.name} calls at a missing station`);
+    if (
+      t.stops.some((s) => {
+        const kind = world.stations.get(s.stationId)!.kind;
+        return kind !== "exit" && kind !== t.kind;
+      })
+    ) {
+      return damaged(`${t.name} stops at the wrong kind of station`);
+    }
     if (t.stops.length > 0 ? t.stopIndex >= t.stops.length : t.stopIndex !== 0) return damaged(`${t.name} timetable`);
     if (!townExists(t.lastTownId)) return damaged(`${t.name} came from a missing town`);
     if (t.cargo > cargoCapacity(t)) return damaged(`${t.name} carries more than it holds`);

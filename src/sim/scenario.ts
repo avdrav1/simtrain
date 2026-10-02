@@ -4,7 +4,7 @@ import { createRng } from "./rng";
 import { generateTerrain } from "./terrain";
 import { MINUTES_PER_DAY } from "./time";
 import { MAX_CARS } from "./train";
-import { type Axis, CATCHMENT, type Result, STATION_LENGTH, type Station, World } from "./world";
+import { type Axis, CATCHMENT, type Result, STATION_LENGTH, type Station, World, yardSides } from "./world";
 
 export interface ScenarioConfig {
   size: number;
@@ -195,19 +195,21 @@ function built<T>(result: Result<T>): T {
 function startMainLineService(world: World, line: MainLine): boolean {
   const cx = world.towns.reduce((sum, t) => sum + t.x, 0) / world.towns.length;
   const cy = world.towns.reduce((sum, t) => sum + t.y, 0) / world.towns.length;
-  let best: { x: number; y: number; axis: Axis; dist: number } | null = null;
+  let best: { x: number; y: number; axis: Axis; yard: Dir; dist: number } | null = null;
   // Keep a gap from the exits, so the depot is a stop of its own.
   for (let i = STATION_LENGTH + 2; i < line.path.length - STATION_LENGTH - 2; i++) {
     const [px, py] = line.path[i - 1]!;
     const [x, y] = line.path[i]!;
     const [nx, ny] = line.path[i + 1]!;
     const axis = py === y && ny === y ? "x" : px === x && nx === x ? "y" : null;
-    if (!axis || world.checkStation(x, y, axis) !== null) continue;
+    if (!axis) continue;
+    const yard = yardSides(axis).find((d) => world.checkStation(x, y, axis, d) === null);
+    if (yard === undefined) continue;
     const dist = Math.hypot(x - cx, y - cy);
-    if (!best || dist < best.dist) best = { x, y, axis, dist };
+    if (!best || dist < best.dist) best = { x, y, axis, yard, dist };
   }
   if (!best) return false;
-  const depot = built(world.placeStation(best.x, best.y, best.axis));
+  const depot = built(world.placeStation(best.x, best.y, best.axis, best.yard));
   if (depot.townId === null) built(world.renameStation(depot.id, "Main Line Depot"));
   const [a, b] = line.exits;
   built(
@@ -221,14 +223,14 @@ function startMainLineService(world: World, line: MainLine): boolean {
   return true;
 }
 
-/** Whether a platform could go somewhere within the catchment of a factory at (x, y), clear of its footprint. */
+/** Whether a freight station could go somewhere within the catchment of a factory at (x, y), clear of its footprint. */
 function hasStationSite(world: World, x: number, y: number): boolean {
   const reach = FACTORY_CATCHMENT + 1;
   for (let gy = y - reach; gy < y + FACTORY_SIZE + reach; gy++) {
     for (let gx = x - reach; gx < x + FACTORY_SIZE + reach; gx++) {
       for (const axis of ["x", "y"] as const) {
         const tiles = world.stationTiles(gx, gy, axis);
-        if (!tiles || world.checkStation(gx, gy, axis) !== null) continue;
+        if (!tiles || !yardSides(axis).some((d) => world.checkStation(gx, gy, axis, d) === null)) continue;
         const dists = tiles.map((t) => distanceToFactory(x, y, t % world.width, Math.floor(t / world.width)));
         if (Math.min(...dists) > 0 && dists.some((d) => d <= FACTORY_CATCHMENT)) return true;
       }
@@ -268,7 +270,13 @@ function placeFactories(world: World, land: Uint8Array, rng: () => number, count
 }
 
 function passable(world: World, tile: number): boolean {
-  return world.terrain[tile] !== "water" && world.buildingOf[tile] === -1 && world.factoryOf[tile] === -1 && world.stationOf[tile] === -1;
+  return (
+    world.terrain[tile] !== "water" &&
+    world.buildingOf[tile] === -1 &&
+    world.factoryOf[tile] === -1 &&
+    world.stationOf[tile] === -1 &&
+    world.yardOf[tile] === -1
+  );
 }
 
 /** Shortest 4-connected walk between two tiles over buildable ground, as [x, y] pairs. */

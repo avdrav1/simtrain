@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { S } from "../src/sim/dir";
+import { N, S } from "../src/sim/dir";
 import { SAVE_VERSION, deserializeWorld, serializeWorld } from "../src/sim/save";
 import { generateTerrain } from "../src/sim/terrain";
 import { World } from "../src/sim/world";
@@ -14,10 +14,11 @@ function run(world: World, minutes: number): void {
 }
 
 /**
- * A busy little network on a goal map: two towns, a quarry, a line with two spurs, four stations, an
- * exit off the south edge on a stretch of railway main line, and four trains mid-journey, so a save
- * carries money, goal progress, each train's last town, materials in a yard and aboard a freight
- * train, and the railway's own train off the map.
+ * A busy little network on a goal map: two towns, a quarry, a line with two spurs, three passenger
+ * stations, two freight stations on the line, a freight station off it serving Westby with materials
+ * waiting, an exit off the south edge on a stretch of railway main line, and four trains
+ * mid-journey, so a save carries money, goal progress, each train's last town, materials in yards
+ * and aboard a freight train, a town growing, and the railway's own train off the map.
  */
 function busyWorld(): World {
   const world = new World(30, 20);
@@ -33,8 +34,11 @@ function busyWorld(): World {
   const west = unwrap(world.placeStation(2, 10, "x"));
   const east = unwrap(world.placeStation(27, 10, "x"));
   const north = unwrap(world.placeStation(14, 3, "y"));
-  const yard = unwrap(world.placeStation(21, 10, "x"));
+  const yard = unwrap(world.placeStation(21, 10, "x", N));
   yard.stock = 35;
+  const mill = unwrap(world.placeStation(9, 10, "x", N));
+  const westYard = unwrap(world.placeStation(4, 3, "x", N));
+  westYard.stock = 40;
   const a = unwrap(world.addTrain(west.id, 2));
   const b = unwrap(world.addTrain(north.id, 3));
   unwrap(
@@ -53,13 +57,13 @@ function busyWorld(): World {
   unwrap(
     world.setTimetable(freight.id, [
       { stationId: yard.id, dwell: 30, departures: [], freight: "load" },
-      { stationId: west.id, dwell: 2, departures: [], freight: "unload" },
+      { stationId: mill.id, dwell: 2, departures: [], freight: "unload" },
     ]),
   );
   const railway = unwrap(
     world.addRailwayTrain(south.id, 1, "Main Line", [
       { stationId: south.id, dwell: 0, departures: [] },
-      { stationId: west.id, dwell: 2, departures: [], freight: "unload" },
+      { stationId: mill.id, dwell: 2, departures: [], freight: "unload" },
     ]),
   );
   for (let y = 10; y < 20; y++) world.mainLine.add(world.index(5, y));

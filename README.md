@@ -24,34 +24,37 @@ Release notes for players live at **https://simtrain.pages.dev/notes**, built fr
 
 Every new game places five towns, two factories and the railway's main line, which runs off the map at both ends. Link the towns by rail before the end of Day 5.
 
-- A town counts as **connected** once one of your trains runs between it and another town: it arrives at that town's station having last called at a different town.
-- A station **serves** a town when any platform tile is within 4 tiles of the town centre. The Station tool outlines that area, and the station takes the town's name.
-- Houses and factories block track and stations.
-- **Money:** there is no income yet, so the starting funds are all you get. Track costs $5,000 per new tile-to-tile connection, plus $2,000 for each wooded tile cleared. A station is $50,000. A train, passenger or freight, is $60,000 + $40,000 per car. Selling a train refunds half its price; demolition is free and refunds nothing. Anything you can't afford is refused.
+- A town counts as **connected** once one of your trains runs between it and another town: it arrives at that town's station having last called at a different town. Passenger and freight trains both count.
+- There are two kinds of station. **Passenger** trains stop only at passenger stations and **freight** trains only at freight stations; both can stop at the exits where the main line leaves the map.
+- A station **serves** a town when any platform tile is within 4 tiles of the town centre. The Station tool outlines that area, and the station takes the town's name ("Kingsbury", or "Kingsbury Freight" for a freight station).
+- Houses, factories and freight yards block track and stations.
+- **Money:** there is no income yet, so the starting funds are all you get. Track costs $5,000 per new tile-to-tile connection, plus $2,000 for each wooded tile cleared. A passenger station is $50,000, a freight station $70,000 with its yard. A train, passenger or freight, is $60,000 + $40,000 per car. Selling a train refunds half its price; demolition is free and refunds nothing. Anything you can't afford is refused.
 - **Losing:** the only way to lose is the deadline. Running out of money means you can't finish, so the game ends at the deadline.
 - **Every map can be won.** The generator builds a simple reference network (one station per town, one line, one train) on a scratch copy, runs it alongside the Main Line train, checks that it wins in time, and sets the funds to 1.5× its cost.
 - After you win or lose you can keep playing the same map without a goal.
 
-## Materials and freight
+## Materials, freight and growing towns
 
-Freight is optional for now: nothing uses the stockpiles yet, and the goal doesn't count them. Materials come from two places: the factories on the map, and off the map by the main line.
+Freight is optional for the goal. Materials come from two places: the factories on the map, and off the map by the main line. Delivered to a town's freight station, they build the town up.
 
-- A **factory** makes 10 t of materials at the top of every game hour. The output goes into the yard of each station that **collects** from it: any platform tile within 3 tiles of the factory. The Station tool outlines that area in orange. A station that only collects from a factory takes the factory's name.
-- A station's **yard** holds 200 t. When every collecting yard is full, the factory's output is lost. Clicking a factory shows where its output goes.
+- A **freight station** has a **yard**: three tiles of open ground beside the platform where its stockpile sits. Choose **Freight station** in the Station tool; `R` cycles the platform direction and which side the yard is on. The yard must fit on dry land clear of houses, factories, track and other stations; any woods there are cleared free. Bulldozing a yard tile removes its station.
+- A **factory** makes 10 t of materials at the top of every game hour. The output goes into the yard of each freight station that **collects** from it: any platform tile within 3 tiles of the factory. The Station tool outlines that area in orange. A freight station that only collects from a factory takes the factory's name.
+- A yard holds 200 t. When every collecting yard is full, the factory's output is lost. Clicking a factory shows where its output goes.
 - Pick **Freight** next to the car count with the Train tool to place a freight train. Each car holds 20 t.
 - Each stop on a freight train's timetable says **Load**, **Unload** or neither. While the train stands at a Load stop it takes materials from the yard until it is full. At an Unload stop it puts its load into the yard until the yard is full, and keeps whatever doesn't fit. Both carry on for the whole dwell, so a long dwell at a Load stop picks up new output.
+- **Towns grow** from the materials in their freight stations' yards. Every 15 game minutes each town takes one building job it can pay for: a new house next to its existing ones costs 10 t, and adding a storey costs 10 t × the new height, up to 4 storeys. Towns build within 6 tiles of their centre, tallest in the middle (4 storeys near the centre, down to 1 at the edge), and fill in close to the centre before building up.
 - The **main line** crosses the map between an exit on each of two opposite edges, as in A-Train. It belongs to the railway: its track can't be bulldozed, though you can build onto it, branch off it, and put stations on it.
-- The railway's **Main Line** train (grey, 3 cars) comes in from each end in turn, full of materials, and unloads them at the **depot**, a station on the main line near the towns. It stands there 10 minutes each time. Carry the materials on from the depot with your own freight trains. The Main Line train is free and runs itself; you can't sell it or change its timetable, and the depot can't be removed. It shares the line with your trains, so either can block the other, and head-on meetings on single track deadlock as usual.
+- The railway's **Main Line** train (grey, 3 cars) comes in from each end in turn, full of materials, and unloads them at the **depot**, a freight station on the main line near the towns. It stands there 10 minutes each time. Carry the materials on from the depot with your own freight trains. The Main Line train is free and runs itself; you can't sell it or change its timetable, and the depot can't be removed. It shares the line with your trains, so either can block the other, and head-on meetings on single track deadlock as usual.
 - Your own trains can use the exits too. A train that stops at an exit leaves the map and comes back 60 minutes later onto the same track. A freight train comes back full of materials, free. If another train is standing there, it waits off the map until the track is clear. Exits take no Load or Unload, can't be bulldozed, and don't count as town stations for the goal. Click an exit to see which trains use it.
 - Bulldozing a station loses its stockpile. Selling a train loses its load.
-- **On the map**, materials are plain white cubes, as in A-Train: one per 10 t. A station's stockpile is stacked on unbuilt land beside the platform (behind it when there's room; trees there aren't drawn, so stations in the woods show theirs too), with the exact tonnage above the station's name. Freight wagons carry their load as cubes too. The cubes are only drawn; they don't block building.
+- **On the map**, materials are plain white cubes, as in A-Train: one per 10 t, stacked on the station's yard, with the exact tonnage above the station's name. Freight wagons carry their load as cubes too. Taller buildings show window bands.
 
 ## Saving
 
 The game saves to the browser every 30 seconds, when the tab is hidden or closed, and when you press **Save**. Reloading the page resumes it.
 
 - **Export** downloads the game as a JSON file and **Import** loads one back.
-- Files are validated before anything is replaced. A damaged file, or one from an incompatible version, is refused with a reason. Saves from before the Main Line train (versions 1–3) can't be loaded.
+- Files are validated before anything is replaced. A damaged file, or one from an incompatible version, is refused with a reason. Saves from before passenger and freight stations (versions 1–4) can't be loaded.
 - If the browser save can't be read, it is kept under `simtrain.save.unreadable` and a new game starts.
 - **New game** starts on a fresh random map.
 
@@ -59,11 +62,11 @@ The game saves to the browser every 30 seconds, when the tab is hidden or closed
 
 | Input | Action |
 |---|---|
-| `Q` Select | Click a train, station or factory to open its panel |
+| `Q` Select | Click a train, station (or its yard) or factory to open its panel |
 | `T` Track | Drag to lay track (goes along x first, then y). The cost shows while dragging |
-| `S` Station | Click to build a 3-tile platform; `R` turns it |
+| `S` Station | Pick passenger or freight, then click to build a 3-tile platform; `R` turns it (and moves a freight yard round) |
 | `B` Bulldoze | Click or drag. Removes a station first (its track stays), then track |
-| `N` Train | Click a station to place a passenger or freight train (1–3 cars) |
+| `N` Train | Click a station to place a passenger or freight train (1–3 cars) there; each kind only goes on its own kind of station or an exit |
 | Right/middle drag, arrow keys | Pan |
 | Wheel, `+`/`-` | Zoom |
 | `Space` | Pause; speed buttons run at 1×–8× (1× = 2 game minutes per second, so a game day is 12 real minutes) |
@@ -79,7 +82,7 @@ You can build while the game is paused.
 ## Layout
 
 ```
-src/sim/     pure simulation, no rendering: world, track, routing, trains, industry, time, scenario, save format
+src/sim/     pure simulation, no rendering: world, track, routing, trains, industry, town growth, time, scenario, save format
 src/render/  PixiJS isometric renderer
 src/ui/      input controller, HTML HUD, browser save storage
 test/        vitest, simulation only
@@ -91,6 +94,6 @@ test/        vitest, simulation only
 2. Goal: connect the towns on a budget ← done
 3. Save/load ← done
 4. Materials: factories produce, freight trains carry, stations stockpile ← done
-5. City growth that uses up stockpiles; passengers from population
+5. City growth that uses up stockpiles ← done (towns build from delivered materials); passengers from population
 6. Income: fares, running costs, loans, yearly close, bankruptcy
 7. Subsidiaries, day/night timetables

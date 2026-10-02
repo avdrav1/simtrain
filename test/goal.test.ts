@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { opposite } from "../src/sim/dir";
+import { N, opposite } from "../src/sim/dir";
 import { buildReferenceNetwork, createScenario, DEFAULT_SCENARIO } from "../src/sim/scenario";
 import type { Terrain } from "../src/sim/terrain";
 import { MINUTES_PER_DAY } from "../src/sim/time";
-import { COSTS, World, trainCost } from "../src/sim/world";
+import { COSTS, World, trainCost, yardSides } from "../src/sim/world";
 
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
   if (!result.ok) throw new Error(result.reason);
@@ -59,6 +59,9 @@ describe("spending", () => {
     expect(world.money).toBe(1_000_000 - COSTS.station - trainCost(2));
     unwrap(world.removeTrain(train.id));
     expect(world.money).toBe(1_000_000 - COSTS.station - trainCost(2) + trainCost(2) / 2);
+    const before = world.money!;
+    unwrap(world.placeStation(5, 8, "x", N));
+    expect(world.money).toBe(before - COSTS.freightStation);
   });
 });
 
@@ -143,14 +146,15 @@ describe("generated scenarios", () => {
     expect(world.factories).toHaveLength(DEFAULT_SCENARIO.factories);
     const funds = world.money!;
     unwrap(buildReferenceNetwork(world));
-    // Even with the reference network built, a station can still go where it collects from each factory.
+    // Even with the reference network built, a freight station can still go where it collects from each factory.
     for (const factory of world.factories) {
       const sites = [];
       for (let y = factory.y - 4; y <= factory.y + 5; y++) {
         for (let x = factory.x - 4; x <= factory.x + 5; x++) {
           for (const axis of ["x", "y"] as const) {
             const tiles = world.stationTiles(x, y, axis);
-            if (tiles && world.checkStation(x, y, axis) === null && world.factoryNear(tiles)?.id === factory.id) sites.push(tiles);
+            if (!tiles || world.factoryNear(tiles)?.id !== factory.id) continue;
+            for (const d of yardSides(axis)) if (world.checkStation(x, y, axis, d) === null) sites.push(tiles);
           }
         }
       }
@@ -172,6 +176,8 @@ describe("generated scenarios", () => {
     const railway = world.trains.find((t) => t.railway)!;
     const depot = world.stations.get(railway.stops.find((s) => s.freight === "unload")!.stationId)!;
     expect(depot.exit).toBeNull();
+    expect(depot.kind).toBe("freight");
+    expect(depot.yard).toHaveLength(3);
     expect(depot.tiles.every((t) => world.mainLine.has(t))).toBe(true);
     for (let t = 0; t < MINUTES_PER_DAY && depot.stock === 0; t += 0.25) world.step(0.25);
     expect(depot.stock).toBeGreaterThan(0);

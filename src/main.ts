@@ -44,7 +44,8 @@ document.getElementById("game")!.append(app.canvas);
 
 const ui: UiState = {
   tool: "track",
-  stationAxis: "x",
+  stationKind: "passenger",
+  stationTurn: 0,
   cars: 1,
   trainKind: "passenger",
   speed: 1,

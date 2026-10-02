@@ -1,8 +1,10 @@
+import type { Dir } from "../sim/dir";
+import { BUILD_INTERVAL } from "../sim/growth";
 import { FACTORY_OUTPUT, OFF_MAP_MINUTES, STOCKPILE_CAPACITY } from "../sim/industry";
 import { MINUTES_PER_DAY, formatClock, formatDateTime, parseDepartures } from "../sim/time";
 import { type FreightAction, MAX_CARS, type Train, type TrainKind, cargoCapacity } from "../sim/train";
 import { COSTS, type GoalStatus, type StopInput, type World, trainCost, trainRefund } from "../sim/world";
-import type { Controller, Tool, UiState } from "./controller";
+import { type Controller, STATION_TURNS, type Tool, type UiState } from "./controller";
 import { formatMoney } from "./format";
 
 const TOOLS: Array<{ tool: Tool; label: string; key: string }> = [
@@ -15,6 +17,8 @@ const TOOLS: Array<{ tool: Tool; label: string; key: string }> = [
 const SPEEDS = [1, 2, 4, 8];
 const MESSAGE_MS = 4000;
 const FREIGHT_LABELS: Record<FreightAction, string> = { none: "—", load: "Load", unload: "Unload" };
+/** Screen direction of each grid direction (N, E, S, W) in the isometric view. */
+const YARD_ARROWS: Readonly<Record<Dir, string>> = ["↗", "↘", "↙", "↖"];
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -65,7 +69,9 @@ export class Hud {
   private readonly toolButtons = new Map<Tool, HTMLButtonElement>();
   private readonly speedButtons = new Map<number, HTMLButtonElement>();
   private readonly pauseButton: HTMLButtonElement;
-  private readonly axisButton: HTMLButtonElement;
+  /** Turns the next station: its platform direction and, for freight, the side of its yard. */
+  private readonly turnButton: HTMLButtonElement;
+  private readonly stationKindSelect: HTMLSelectElement;
   private readonly carsSelect: HTMLSelectElement;
   private readonly kindSelect: HTMLSelectElement;
   private readonly clock: HTMLSpanElement;
@@ -98,12 +104,18 @@ export class Hud {
       this.toolButtons.set(tool, button);
       toolbar.append(button);
     }
-    this.axisButton = el("button", {
+    this.turnButton = el("button", {
       title: "Station direction (R)",
       onclick: () => {
-        ui.stationAxis = ui.stationAxis === "x" ? "y" : "x";
+        ui.stationTurn = (ui.stationTurn + 1) % STATION_TURNS.length;
       },
     });
+    this.stationKindSelect = el(
+      "select",
+      { title: "Kind of station", onchange: () => (ui.stationKind = this.stationKindSelect.value as UiState["stationKind"]) },
+      [el("option", { value: "passenger" }, ["Passenger station"]), el("option", { value: "freight" }, ["Freight station"])],
+    );
+    this.stationKindSelect.value = ui.stationKind;
     this.carsSelect = el(
       "select",
       { title: "Cars per new train", onchange: () => (ui.cars = Number(this.carsSelect.value)) },
@@ -118,7 +130,8 @@ export class Hud {
     this.kindSelect.value = ui.trainKind;
     toolbar.append(
       el("span", { className: "sep" }),
-      this.axisButton,
+      this.stationKindSelect,
+      this.turnButton,
       this.kindSelect,
       this.carsSelect,
       el("span", { className: "sep" }),
@@ -198,9 +211,9 @@ export class Hud {
       [
         `Link ${list} by rail before the end of Day ${goal.deadlineDay}.`,
         "A town counts as connected once one of your trains runs between it and another town. A station serves a town when it is within the outlined area around it (shown while the Station tool is selected).",
-        `Factories make ${FACTORY_OUTPUT} t of materials an hour into the yard of any station within their orange outline. Freight trains set to Load there carry the materials to stations set to Unload, where they stockpile. Nothing uses the stockpiles yet; freight is optional for this goal.`,
+        `Stations are for passengers or freight; choose which with the Station tool. Freight stations have a yard where materials stockpile. Factories make ${FACTORY_OUTPUT} t of materials an hour into any freight station within their orange outline. Freight trains carry them to a town's freight station, and the town uses them straight away to put up new and taller buildings.`,
         `The main line runs off the map at both ends. The railway's ${railway?.name ?? "Main Line"} train brings materials in and unloads them at ${depot?.name ?? "its depot"}; carry them on from there with your own freight trains. Your trains can also stop at either end of the line: they leave the map and come back ${OFF_MAP_MINUTES} minutes later, freight trains full of materials.`,
-        `You have ${formatMoney(goal.startingFunds)} and no income yet. Track costs ${formatMoney(COSTS.track)} a tile (+${formatMoney(COSTS.clearing)} to clear woods), stations ${formatMoney(COSTS.station)}, a 1-car train ${formatMoney(trainCost(1))}. Removing a train refunds half its price; demolition refunds nothing.`,
+        `You have ${formatMoney(goal.startingFunds)} and no income yet. Track costs ${formatMoney(COSTS.track)} a tile (+${formatMoney(COSTS.clearing)} to clear woods), passenger stations ${formatMoney(COSTS.station)}, freight stations ${formatMoney(COSTS.freightStation)}, a 1-car train ${formatMoney(trainCost(1))}. Removing a train refunds half its price; demolition refunds nothing.`,
         "The clock is stopped while this is open. You can build while paused.",
       ],
       [el("button", { className: "primary", onclick: () => this.closeModal(goal.status === "playing") }, ["Start"])],
@@ -240,8 +253,12 @@ export class Hud {
     }
     this.pauseButton.textContent = this.ui.paused ? "▶ Resume" : "⏸ Pause";
     this.pauseButton.classList.toggle("active", this.ui.paused);
-    this.axisButton.textContent = this.ui.stationAxis === "x" ? "Station ↘ (R)" : "Station ↙ (R)";
-    this.axisButton.hidden = this.ui.tool !== "station";
+    const { axis, yard } = STATION_TURNS[this.ui.stationTurn]!;
+    const axisArrow = axis === "x" ? "↘" : "↙";
+    this.turnButton.textContent =
+      this.ui.stationKind === "freight" ? `Station ${axisArrow}, yard ${YARD_ARROWS[yard]} (R)` : `Station ${axisArrow} (R)`;
+    this.turnButton.hidden = this.ui.tool !== "station";
+    this.stationKindSelect.hidden = this.ui.tool !== "station";
     this.carsSelect.hidden = this.ui.tool !== "train";
     this.kindSelect.hidden = this.ui.tool !== "train";
     this.clock.textContent = formatDateTime(this.world.time);
@@ -289,7 +306,8 @@ export class Hud {
     const train = this.world.trains.find((t) => t.id === id);
     if (!train) return;
     const freight = train.kind === "freight";
-    const stations = [...this.world.stations.values()];
+    // Trains only stop at their own kind of station, or where the line leaves the map.
+    const stations = [...this.world.stations.values()].filter((s) => s.kind === "exit" || s.kind === train.kind);
     const status = el("div", { className: "status" });
     const cargo = el("div", { className: "meta" });
     this.live = () => {
@@ -429,13 +447,14 @@ export class Hud {
 
     const addStop = el("button", {
       disabled: stations.length === 0,
+      title: stations.length === 0 ? (freight ? "Build a freight station first" : "Build a passenger station first") : "",
       onclick: () => {
         const last = draft.at(-1)?.stationId;
         const next = stations.find((s) => s.id !== last) ?? stations[0];
         if (!next) return;
         // A guess the player can change: pick up where a factory delivers, drop off everywhere else.
         const action: FreightAction =
-          !freight || next.exit !== null ? "none" : next.factoryId !== null ? "load" : "unload";
+          !freight || next.kind === "exit" ? "none" : next.factoryId !== null ? "load" : "unload";
         draft.push({ stationId: next.id, dwell: "1", departures: "", freight: action });
         apply();
       },
@@ -492,16 +511,24 @@ export class Hud {
     this.live = () => {
       stock.textContent = `Materials in the yard: ${station.stock} of ${STOCKPILE_CAPACITY} t`;
     };
+    const town = this.world.towns.find((t) => t.id === station.townId);
+    const kindText = { passenger: "Passenger station", freight: "Freight station", exit: "Where the line leaves the map" };
     this.panel.append(
       el("h2", {}, [station.name]),
+      el("div", { className: "meta" }, [kindText[station.kind]]),
       el("label", { className: "field" }, ["Name ", name]),
       el("p", { className: "hint" }, [
         station.exit !== null
           ? `The line runs off the map here. Trains that stop here leave the map and come back ${OFF_MAP_MINUTES} minutes later, freight trains full of materials.`
           : station.townId === null
             ? "Not near any town, so trains calling here do not count towards the goal."
-            : `Serves ${this.world.towns.find((t) => t.id === station.townId)?.name ?? "?"}.`,
+            : `Serves ${town?.name ?? "?"}.`,
       ]),
+      station.kind === "freight" && town
+        ? el("p", { className: "hint" }, [
+            `Materials unloaded here build up ${town.name}: one building job every ${BUILD_INTERVAL} minutes while they last.`,
+          ])
+        : "",
       ...this.world.trains
         .filter((t) => t.railway && t.stops.some((s) => s.stationId === id && s.freight === "unload"))
         .map((t) => el("p", { className: "hint" }, [`${t.name} unloads materials from off the map here; it cannot be removed.`])),
@@ -514,7 +541,7 @@ export class Hud {
             ".",
           ])
         : "",
-      station.exit === null ? stock : "",
+      station.kind === "freight" ? stock : "",
       el("h3", {}, ["Trains calling here"]),
       serving.length
         ? el(
@@ -560,7 +587,7 @@ export class Hud {
             ),
           )
         : el("p", { className: "hint" }, [
-            "No station yet. Build one with any platform tile inside the orange outline (shown while the Station tool is selected); until then its output is lost.",
+            "No freight station yet. Build one with any platform tile inside the orange outline (shown while the Station tool is selected); until then its output is lost.",
           ]),
     );
   }

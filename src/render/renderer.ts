@@ -1,5 +1,5 @@
 import { Container, Graphics, Text } from "pixi.js";
-import { type Dir, E, N, S, W, edgesOf, opposite } from "../sim/dir";
+import { type Dir, edgesOf, opposite } from "../sim/dir";
 import { FACTORY_CATCHMENT, FACTORY_SIZE, type Factory } from "../sim/industry";
 import { CAR_LENGTH, type Train, WAGON_CAPACITY, pointBehindHead, segPoint } from "../sim/train";
 import { CATCHMENT, type Station, type World } from "../sim/world";
@@ -28,9 +28,20 @@ const SLEEPER = 0x5a4636;
 const RAIL = 0xd4d7dc;
 const PLATFORM = 0xbdb9ad;
 const PLATFORM_EDGE = 0x8f8b80;
+const FREIGHT_PLATFORM = 0xb8a582;
+const YARD = 0x9a917c;
+const YARD_EDGE = 0x7a7262;
 const WALL_LIGHT = 0xeee3cf;
 const WALL_DARK = 0xc9b99f;
 const ROOFS = [0xb5523b, 0x8c5a3c, 0x4f6d8f, 0x7a7a7a, 0xa0663a];
+/** Buildings of 2–4 storeys: [height px, inset, light wall, dark wall, roof]. One storey is a plain house, see drawHouse. */
+const TALL_BUILDINGS: Record<number, [number, number, number, number, number]> = {
+  2: [22, 0.14, 0xe4d6bd, 0xbfae92, 0x8a8580],
+  3: [36, 0.13, 0xd3dbe2, 0xa7b4bf, 0x6f7a84],
+  4: [54, 0.12, 0xb9c7d6, 0x8c9db0, 0x56616d],
+};
+/** Vertical spacing of window bands on buildings taller than one storey, in pixels. */
+const WINDOW_BAND = 7;
 const FACTORY_WALL_LIGHT = 0xb0704f;
 const FACTORY_WALL_DARK = 0x8a5238;
 const FACTORY_ROOF = 0x5d636b;
@@ -84,7 +95,8 @@ function shade(color: number, factor: number): number {
 
 /**
  * Draws the world in isometric projection. Static layers (terrain, track, stations) are rebuilt only
- * when World.version changes; trains and the tool overlay are redrawn every frame.
+ * when World.version changes, buildings also when World.buildingsVersion does; trains, stockpiles
+ * and the tool overlay are redrawn every frame.
  */
 export class Renderer {
   readonly camera = new Container();
@@ -99,10 +111,9 @@ export class Renderer {
   private readonly trainLayer = new Graphics();
   private readonly labelLayer = new Container();
   private drawnVersion = -1;
-  /** Stockpile labels under each station; their text follows the stock every frame. */
+  private drawnBuildings = -1;
+  /** Stockpile labels under each freight station; their text follows the stock every frame. */
   private stockLabels: Array<{ station: Station; label: Text }> = [];
-  /** Open ground beside each platform where its stockpile is drawn. */
-  private yards: Array<{ station: Station; tiles: number[] }> = [];
 
   constructor(private readonly world: World) {
     this.camera.addChild(
@@ -125,12 +136,15 @@ export class Renderer {
 
   render(overlay: Overlay): void {
     if (this.drawnVersion !== this.world.version) {
-      // Yards first: the terrain pass leaves their trees out.
-      this.yards = [...this.world.stations.values()].filter((s) => s.exit === null).map((s) => ({ station: s, tiles: this.yardTiles(s) }));
-      this.drawTerrain();
+      this.drawGround();
+      this.drawObjects();
       this.drawStations(overlay.selectedStationId);
       this.drawTrack();
       this.drawnVersion = this.world.version;
+      this.drawnBuildings = this.world.buildingsVersion;
+    } else if (this.drawnBuildings !== this.world.buildingsVersion) {
+      this.drawObjects();
+      this.drawnBuildings = this.world.buildingsVersion;
     }
     this.drawMaterials();
     this.drawOverlay(overlay);
@@ -145,9 +159,10 @@ export class Renderer {
   /** Forces static layers to redraw next frame (e.g. selection highlight changed). */
   invalidate(): void {
     this.drawnVersion = -1;
+    this.drawnBuildings = -1;
   }
 
-  private drawTerrain(): void {
+  private drawGround(): void {
     const g = this.terrainLayer.clear();
     const { width, height, terrain } = this.world;
     for (let tile = 0; tile < width * height; tile++) {
@@ -156,15 +171,18 @@ export class Renderer {
       const color = kind === "water" ? WATER[n % 3]! : kind === "forest" ? FOREST_FLOOR : GRASS[n % 3]!;
       g.poly(this.tileCorners(tile)).fill(color);
     }
-    // Trees and houses go back-to-front in diagonal order so nearer ones overlap farther ones.
+  }
+
+  /** Trees, houses and factories, back-to-front in diagonal order so nearer ones overlap farther ones. */
+  drawObjects(): void {
+    const { width, height, terrain } = this.world;
     const objects = this.objectLayer.clear();
-    const yardTiles = new Set(this.yards.flatMap((y) => y.tiles));
     for (let diag = 0; diag < width + height - 1; diag++) {
       for (let x = Math.max(0, diag - height + 1); x <= Math.min(width - 1, diag); x++) {
         const y = diag - x;
         const tile = y * width + x;
         if (this.world.buildingOf[tile]! >= 0) {
-          this.drawHouse(objects, x, y, tileNoise(tile));
+          this.drawHouse(objects, x, y, tileNoise(tile), this.world.buildingLevel[tile]!);
           continue;
         }
         const factory = this.world.factories[this.world.factoryOf[tile]! - 1];
@@ -173,7 +191,7 @@ export class Renderer {
           if (x === factory.x + FACTORY_SIZE - 1 && y === factory.y + FACTORY_SIZE - 1) this.drawFactory(objects, factory);
           continue;
         }
-        if (terrain[tile] !== "forest" || yardTiles.has(tile)) continue;
+        if (terrain[tile] !== "forest") continue;
         const n = tileNoise(tile);
         for (const [ox, oy] of [
           [0.3, 0.35],
@@ -206,14 +224,29 @@ export class Renderer {
     g.poly([north.x, north.y - hi, east.x, east.y - hi, south.x, south.y - hi, west.x, west.y - hi]).fill(roof);
   }
 
-  /** A small box house with a coloured roof, inset within its tile. */
-  private drawHouse(g: Graphics, x: number, y: number, n: number): void {
-    const inset = 0.16 + (n % 3) * 0.03;
-    this.drawBox(g, x + inset, y + inset, x + 1 - inset, y + 1 - inset, 0, 9 + (n % 9), [
+  /** A building of `level` storeys inset within its tile: a small house with a coloured roof, or a taller block with window bands. */
+  private drawHouse(g: Graphics, x: number, y: number, n: number, level: number): void {
+    const tall = TALL_BUILDINGS[level];
+    const [height, inset, light, dark, roof] = tall ?? [
+      9 + (n % 9),
+      0.16 + (n % 3) * 0.03,
       WALL_LIGHT,
       WALL_DARK,
       ROOFS[n % ROOFS.length]!,
-    ]);
+    ];
+    this.drawBox(g, x + inset, y + inset, x + 1 - inset, y + 1 - inset, 0, height, [light, dark, roof]);
+    if (!tall) return;
+    const east = toScreen(x + 1 - inset, y + inset);
+    const south = toScreen(x + 1 - inset, y + 1 - inset);
+    const west = toScreen(x + inset, y + 1 - inset);
+    for (let h = 5; h <= height - 4; h += WINDOW_BAND) {
+      g.moveTo(west.x, west.y - h).lineTo(south.x, south.y - h);
+    }
+    g.stroke({ width: 1.5, color: shade(light, 0.78) });
+    for (let h = 5; h <= height - 4; h += WINDOW_BAND) {
+      g.moveTo(south.x, south.y - h).lineTo(east.x, east.y - h);
+    }
+    g.stroke({ width: 1.5, color: shade(dark, 0.78) });
   }
 
   /** A brick shed over the whole footprint with a chimney rising from its back corner. */
@@ -271,8 +304,13 @@ export class Renderer {
           continue;
         }
         g.poly(this.tileCorners(tile))
-          .fill(PLATFORM)
+          .fill(station.kind === "freight" ? FREIGHT_PLATFORM : PLATFORM)
           .stroke({ width: selected ? 2 : 1, color: selected ? 0xffffff : PLATFORM_EDGE });
+      }
+      for (const tile of station.yard) {
+        g.poly(this.tileCorners(tile))
+          .fill(YARD)
+          .stroke({ width: selected ? 2 : 1, color: selected ? 0xffffff : YARD_EDGE });
       }
       const mid = station.tiles[Math.floor(station.tiles.length / 2)]!;
       const anchor = toScreen((mid % this.world.width) + 0.5, Math.floor(mid / this.world.width) + 0.5);
@@ -284,6 +322,7 @@ export class Renderer {
       // High enough to clear a full stockpile stacked behind the platform.
       label.position.set(anchor.x, anchor.y - STATION_LABEL_RISE);
       this.labelLayer.addChild(label);
+      if (station.kind !== "freight") continue;
       const stock = new Text({
         text: "",
         style: { fontFamily: LABEL_FONT, fontSize: 12, fontWeight: "700", fill: MATERIALS, stroke: { color: 0x1b1f24, width: 4 } },
@@ -467,12 +506,14 @@ export class Renderer {
       .stroke({ width: 0.75, color: CUBE_EDGE });
   }
 
-  /** Each station's stockpile as cubes on open ground beside the platform, filling a layer before stacking the next. */
+  /** Each freight station's stockpile as cubes on its yard, filling a layer before stacking the next. */
   private drawMaterials(): void {
     const g = this.materialLayer.clear();
     const { width } = this.world;
     const cubes: Array<{ x: number; y: number; layer: number }> = [];
-    for (const { station, tiles } of this.yards) {
+    for (const station of this.world.stations.values()) {
+      if (station.kind !== "freight") continue;
+      const tiles = station.yard;
       const slots = tiles.length * CUBE_SLOTS.length;
       const count = Math.ceil(station.stock / TONNES_PER_CUBE);
       for (let i = 0; i < count && slots > 0; i++) {
@@ -484,28 +525,5 @@ export class Renderer {
     // Back to front, then bottom to top, so nearer and higher cubes overlap the rest.
     cubes.sort((a, b) => a.x + a.y - (b.x + b.y) || a.layer - b.layer);
     for (const { x, y, layer } of cubes) this.drawCube(g, x, y, layer * CUBE_HEIGHT);
-  }
-
-  /**
-   * Unbuilt land along one side of a platform: the side with more of it, then more open grass, then
-   * the far side, so trains and labels stay in front of the pile. Wooded tiles count, and their
-   * trees are not drawn, so a station in the woods still shows its stockpile. Empty only when both
-   * sides are water, track, houses or other buildings.
-   */
-  private yardTiles(station: Station): number[] {
-    const { world } = this;
-    const usable = (tile: number) =>
-      tile >= 0 &&
-      world.terrain[tile] !== "water" &&
-      world.track[tile] === 0 &&
-      world.stationOf[tile] === -1 &&
-      world.buildingOf[tile] === -1 &&
-      world.factoryOf[tile] === -1;
-    const [far, near] = station.axis === "x" ? [N, S] : [W, E];
-    const sides = [far, near].map((d) => station.tiles.map((t) => world.neighbor(t, d)).filter(usable));
-    const grass = (tiles: number[]) => tiles.filter((t) => world.terrain[t] === "grass").length;
-    // Stable sort keeps the far side first on a tie.
-    sides.sort((a, b) => b.length - a.length || grass(b) - grass(a));
-    return sides[0]!;
   }
 }

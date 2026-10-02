@@ -1,0 +1,65 @@
+import { describe, expect, it } from "vitest";
+import { S } from "../src/sim/dir";
+import { GROWTH_RADIUS, MAX_LEVEL, maxLevelAt } from "../src/sim/growth";
+import { STOCKPILE_CAPACITY } from "../src/sim/industry";
+import { World } from "../src/sim/world";
+
+function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
+  if (!result.ok) throw new Error(result.reason);
+  return result.value;
+}
+
+function run(world: World, minutes: number): void {
+  for (let t = 0; t < minutes; t += 0.25) world.step(0.25);
+}
+
+/** Hillby, one house on its centre (10, 10), and a freight station 4 tiles south serving it. The clock starts at 06:00. */
+function hillby() {
+  const world = new World(30, 20);
+  const town = world.addTown("Hillby", 10, 10, [world.index(10, 10)]);
+  const goods = unwrap(world.placeStation(10, 14, "x", S));
+  return { world, town, goods };
+}
+
+describe("town growth", () => {
+  it("builds nothing without materials", () => {
+    const { world, town, goods } = hillby();
+    expect(goods.townId).toBe(town.id);
+    run(world, 120);
+    expect(town.buildings).toEqual([world.index(10, 10)]);
+    expect(world.buildingLevel[world.index(10, 10)]).toBe(1);
+    expect(world.buildingsVersion).toBe(0);
+  });
+
+  it("spends delivered materials one job every 15 minutes, filling in next to the centre first", () => {
+    const { world, town, goods } = hillby();
+    goods.stock = 30;
+    run(world, 15);
+    expect(town.buildings).toEqual([world.index(10, 10), world.index(9, 9)]);
+    expect(goods.stock).toBe(20);
+    run(world, 15);
+    expect(town.buildings.at(-1)).toBe(world.index(10, 9));
+    expect(goods.stock).toBe(10);
+    run(world, 15);
+    expect(goods.stock).toBe(0);
+    run(world, 60);
+    expect(town.buildings).toHaveLength(4);
+  });
+
+  it("keeps buildings within the town's radius and height limits, tallest in the middle", () => {
+    const { world, town, goods } = hillby();
+    for (let hour = 0; hour < 48; hour++) {
+      goods.stock = STOCKPILE_CAPACITY;
+      run(world, 60);
+    }
+    for (const tile of town.buildings) {
+      const dist = Math.max(Math.abs((tile % world.width) - town.x), Math.abs(Math.floor(tile / world.width) - town.y));
+      expect(dist).toBeLessThanOrEqual(GROWTH_RADIUS);
+      expect(world.buildingLevel[tile]).toBeLessThanOrEqual(maxLevelAt(dist));
+      expect(world.track[tile]).toBe(0);
+      expect(world.stationOf[tile]).toBe(-1);
+      expect(world.yardOf[tile]).toBe(-1);
+    }
+    expect(world.buildingLevel[world.index(town.x, town.y)]).toBe(MAX_LEVEL);
+  });
+});

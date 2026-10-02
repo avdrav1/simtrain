@@ -1,4 +1,5 @@
-import { type Dir, DIRS, E, S, bit, dirBetween, dx, dy, edgesOf, opposite } from "./dir";
+import { type Dir, DIRS, E, N, S, W, bit, dirBetween, dx, dy, edgesOf, opposite } from "./dir";
+import { BUILD_INTERVAL, GROWTH_RADIUS, STOREY_COST, maxLevelAt } from "./growth";
 import {
   FACTORY_CATCHMENT,
   FACTORY_OUTPUT,
@@ -27,6 +28,13 @@ export type Result<T = void> = { ok: true; value: T } | { ok: false; reason: str
 
 export type Axis = "x" | "y";
 
+export type StationKind = "passenger" | "freight" | "exit";
+
+/** The two sides a freight yard can lie on beside a platform along `axis`; the first is the far side from the viewer. */
+export function yardSides(axis: Axis): [Dir, Dir] {
+  return axis === "x" ? [N, S] : [W, E];
+}
+
 /** Platform length in tiles. */
 export const STATION_LENGTH = 3;
 /** A station serves a town when any platform tile is within this many tiles (Chebyshev) of its centre. */
@@ -39,6 +47,8 @@ export const COSTS = {
   /** Per wooded tile cleared to make way for track. */
   clearing: 2_000,
   station: 50_000,
+  /** A freight station with its yard; woods under the yard are cleared free. */
+  freightStation: 70_000,
   trainBase: 60_000,
   trainPerCar: 40_000,
   /** Share of a train's price returned when it is removed. */
@@ -56,18 +66,25 @@ export function trainRefund(cars: number): number {
 export interface Station {
   id: number;
   name: string;
+  kind: StationKind;
   axis: Axis;
   /** Platform tiles ordered west→east (axis x) or north→south (axis y). */
   tiles: number[];
+  /**
+   * Yard tiles of a freight station, in the same order as `tiles`, each beside the platform tile at
+   * the same index. Empty for other kinds.
+   */
+  yard: number[];
   /** Town this station serves, fixed when it is built. */
   townId: number | null;
-  /** Factory whose output this station collects, fixed when it is built. */
+  /** Factory whose output this station collects, fixed when it is built. Only set on freight stations. */
   factoryId: number | null;
-  /** Tonnes of materials in the station's yard, at most STOCKPILE_CAPACITY. */
+  /** Tonnes of materials in the station's yard, at most STOCKPILE_CAPACITY. Only ever non-zero on freight stations. */
   stock: number;
   /**
-   * Set on the stations where a line runs off the map: the direction it leaves by. Trains that
-   * berth here leave the map and come back OFF_MAP_MINUTES later, freight trains fully loaded.
+   * Set exactly on exits (kind "exit"), the stations where a line runs off the map: the direction it
+   * leaves by. Trains that berth here leave the map and come back OFF_MAP_MINUTES later, freight
+   * trains fully loaded.
    */
   exit: Dir | null;
 }
@@ -81,7 +98,7 @@ export interface Town {
   /** Centre tile. */
   x: number;
   y: number;
-  /** Tiles covered by houses; track cannot be laid over them. */
+  /** Tiles covered by the town's buildings, in the order they were built; their heights are in World.buildingLevel. */
   buildings: number[];
 }
 
@@ -127,6 +144,10 @@ export class World implements TrainWorld {
   readonly buildingOf: Int32Array;
   /** Factory id per tile it covers, -1 when none. */
   readonly factoryOf: Int32Array;
+  /** Freight station id per tile of its yard, -1 when none. */
+  readonly yardOf: Int32Array;
+  /** Storeys of the building on each tile, 0 where there is none. */
+  readonly buildingLevel: Uint8Array;
   readonly stations = new Map<number, Station>();
   readonly towns: Town[] = [];
   readonly factories: Factory[] = [];
@@ -142,6 +163,8 @@ export class World implements TrainWorld {
    * trains, goal). Stockpiles and cargo change without bumping it; views read those every frame.
    */
   version = 0;
+  /** Bumped whenever a town builds; only the map drawing depends on it, so panels are not rebuilt mid-edit. */
+  buildingsVersion = 0;
   /** Next ids to hand out. Public only so save.ts can restore them; ids are never reused. */
   nextStationId = 1;
   nextTrainId = 1;
@@ -155,6 +178,8 @@ export class World implements TrainWorld {
     this.stationOf = new Int32Array(width * height).fill(-1);
     this.buildingOf = new Int32Array(width * height).fill(-1);
     this.factoryOf = new Int32Array(width * height).fill(-1);
+    this.yardOf = new Int32Array(width * height).fill(-1);
+    this.buildingLevel = new Uint8Array(width * height);
   }
 
   index(x: number, y: number): number {
@@ -187,6 +212,7 @@ export class World implements TrainWorld {
         throw new Error(`town ${name} has a bad building tile ${tile}`);
       }
       this.buildingOf[tile] = town.id;
+      this.buildingLevel[tile] = 1;
       if (this.terrain[tile] === "forest") this.terrain[tile] = "grass";
     }
     this.towns.push(town);
@@ -248,6 +274,8 @@ export class World implements TrainWorld {
     if (townId >= 0) return `Cannot build over houses in ${this.towns.find((t) => t.id === townId)?.name ?? "town"}`;
     const factoryId = this.factoryOf[tile]!;
     if (factoryId >= 0) return `Cannot build over ${this.factories.find((f) => f.id === factoryId)?.name ?? "a factory"}`;
+    const yardId = this.yardOf[tile]!;
+    if (yardId >= 0) return `Cannot build over the yard of ${this.stations.get(yardId)?.name ?? "a station"}`;
     return null;
   }
 
@@ -345,7 +373,8 @@ export class World implements TrainWorld {
     return tiles;
   }
 
-  checkStation(x: number, y: number, axis: Axis): string | null {
+  /** Why a station centred on (x,y) cannot be built; `yard` null for a passenger station, else the side of its freight yard. */
+  checkStation(x: number, y: number, axis: Axis, yard: Dir | null = null): string | null {
     const tiles = this.stationTiles(x, y, axis);
     if (!tiles) return "Station must fit on the map";
     for (const tile of tiles) {
@@ -357,23 +386,49 @@ export class World implements TrainWorld {
         return "Platform must run along the existing track";
       }
     }
-    return this.unaffordable(COSTS.station);
+    if (yard !== null) {
+      if (axisOf(yard) === axis) return "A freight yard goes beside the platform";
+      for (const tile of tiles) {
+        const y2 = this.neighbor(tile, yard);
+        if (y2 < 0) return "The freight yard must fit on the map";
+        if (this.terrain[y2] === "water") return "Cannot build a freight yard on water";
+        const houses = this.buildingReason(y2);
+        if (houses) return houses;
+        if (this.stationOf[y2] !== -1) return "The freight yard overlaps another station";
+        if (this.track[y2] !== 0) return "The freight yard would cover track";
+      }
+    }
+    return this.unaffordable(yard === null ? COSTS.station : COSTS.freightStation);
   }
 
-  placeStation(x: number, y: number, axis: Axis): Result<Station> {
-    const reason = this.checkStation(x, y, axis);
+  /** Builds a passenger station (`yard` null) or a freight station with its yard on side `yard`. */
+  placeStation(x: number, y: number, axis: Axis, yard: Dir | null = null): Result<Station> {
+    const reason = this.checkStation(x, y, axis, yard);
     if (reason) return fail(reason);
     const tiles = this.stationTiles(x, y, axis)!;
+    const kind: StationKind = yard === null ? "passenger" : "freight";
     const town = this.townNear(tiles);
-    const factory = this.factoryNear(tiles);
-    // Named after the town it serves, else the factory it collects from; later ones get a number.
-    const namesake = town?.name ?? factory?.name;
+    const factory = kind === "freight" ? this.factoryNear(tiles) : undefined;
+    // Named after the town it serves, else the factory it collects from; later ones of the same kind get a number.
+    const namesake = town ? (kind === "freight" ? `${town.name} Freight` : town.name) : factory?.name;
     const earlier = [...this.stations.values()].filter((s) =>
-      town ? s.townId === town.id : factory !== undefined && s.townId === null && s.factoryId === factory.id,
+      town
+        ? s.townId === town.id && s.kind === kind
+        : factory !== undefined && s.townId === null && s.factoryId === factory.id,
     ).length;
     const name =
       namesake === undefined ? `Station ${this.nextStationId}` : earlier === 0 ? namesake : `${namesake} ${earlier + 1}`;
-    return ok(this.buildStation(tiles, axis, { name, townId: town?.id ?? null, factoryId: factory?.id ?? null, exit: null }));
+    const yardTiles = yard === null ? [] : tiles.map((t) => this.neighbor(t, yard));
+    return ok(
+      this.buildStation(tiles, axis, {
+        name,
+        kind,
+        yard: yardTiles,
+        townId: town?.id ?? null,
+        factoryId: factory?.id ?? null,
+        exit: null,
+      }),
+    );
   }
 
   /** A station whose outer end is at the map edge, where the line runs off the map in direction `exit`. */
@@ -384,16 +439,24 @@ export class World implements TrainWorld {
     const tiles = this.stationTiles(x, y, axis)!;
     const outer = exit === E || exit === S ? tiles[tiles.length - 1]! : tiles[0]!;
     if (this.neighbor(outer, exit) >= 0) return fail("An exit must end at the edge of the map");
-    return ok(this.buildStation(tiles, axis, { name, townId: null, factoryId: null, exit }));
+    return ok(this.buildStation(tiles, axis, { name, kind: "exit", yard: [], townId: null, factoryId: null, exit }));
   }
 
-  private buildStation(tiles: number[], axis: Axis, props: Pick<Station, "name" | "townId" | "factoryId" | "exit">): Station {
+  private buildStation(
+    tiles: number[],
+    axis: Axis,
+    props: Pick<Station, "name" | "townId" | "factoryId" | "exit" | "kind" | "yard">,
+  ): Station {
     const along = axis === "x" ? E : S;
     for (let i = 0; i + 1 < tiles.length; i++) this.connect(tiles[i]!, tiles[i + 1]!, along);
     const station: Station = { id: this.nextStationId++, axis, tiles, stock: 0, ...props };
     for (const tile of tiles) this.stationOf[tile] = station.id;
+    for (const tile of station.yard) {
+      this.yardOf[tile] = station.id;
+      if (this.terrain[tile] === "forest") this.terrain[tile] = "grass";
+    }
     this.stations.set(station.id, station);
-    this.spend(COSTS.station);
+    this.spend(station.kind === "freight" ? COSTS.freightStation : COSTS.station);
     this.version++;
     return station;
   }
@@ -410,17 +473,18 @@ export class World implements TrainWorld {
 
   // ---- demolition ----
 
-  /** Removes the station on a tile (leaving its track), or else the track on it. Demolition is free. */
+  /** Removes the station on a tile or its yard (leaving its track), or else the track on it. Demolition is free. */
   bulldoze(x: number, y: number): Result<"station" | "track" | "nothing"> {
     const tile = this.index(x, y);
     if (tile < 0) return ok("nothing");
-    const station = this.stations.get(this.stationOf[tile]!);
+    const station = this.stations.get(this.stationOf[tile]!) ?? this.stations.get(this.yardOf[tile]!);
     if (station) {
       if (station.exit !== null) return fail(`${station.name} is where the line leaves the map; it cannot be removed`);
       const railway = this.trains.find((t) => t.railway && t.stops.some((s) => s.stationId === station.id));
       if (railway) return fail(`${railway.name} calls at ${station.name}; it cannot be removed`);
       if (station.tiles.some((t) => this.trainOnTile(t))) return fail(`A train is standing in ${station.name}`);
       for (const t of station.tiles) this.stationOf[t] = -1;
+      for (const t of station.yard) this.yardOf[t] = -1;
       this.stations.delete(station.id);
       for (const train of this.trains) {
         const target = train.stops[train.stopIndex];
@@ -460,16 +524,19 @@ export class World implements TrainWorld {
     return this.trains.find((t) => t !== train && t.status !== "away" && t.path.some((s) => s.tile === tile));
   }
 
-  checkTrain(stationId: number, cars: number): string | null {
+  checkTrain(stationId: number, cars: number, kind: TrainKind): string | null {
     const station = this.stations.get(stationId);
     if (!station) return "No such station";
+    if (station.kind !== "exit" && station.kind !== kind) {
+      return `${kind === "freight" ? "Freight" : "Passenger"} trains can only be placed at ${kind} stations`;
+    }
     if (!Number.isInteger(cars) || cars < 1 || cars > MAX_CARS) return `Trains have 1–${MAX_CARS} cars`;
     if (station.tiles.some((t) => this.trainOnTile(t))) return `${station.name} already has a train in it`;
     return this.unaffordable(trainCost(cars));
   }
 
   addTrain(stationId: number, cars: number, kind: TrainKind = "passenger"): Result<Train> {
-    const reason = this.checkTrain(stationId, cars);
+    const reason = this.checkTrain(stationId, cars, kind);
     if (reason) return fail(reason);
     const id = this.nextTrainId;
     const train = this.placeTrain(this.stations.get(stationId)!, cars, kind, TRAIN_COLORS[(id - 1) % TRAIN_COLORS.length]!);
@@ -525,6 +592,13 @@ export class World implements TrainWorld {
     for (const stop of stops) {
       const station = this.stations.get(stop.stationId);
       if (!station) return fail("Timetable names a station that no longer exists");
+      if (station.kind !== "exit" && station.kind !== train.kind) {
+        return fail(
+          train.kind === "freight"
+            ? `Freight trains stop only at freight stations; ${station.name} is a passenger station`
+            : `Passenger trains stop only at passenger stations; ${station.name} is a freight station`,
+        );
+      }
       if (!Number.isFinite(stop.dwell) || stop.dwell < 0) return fail("Dwell time must be zero or more minutes");
       if (stop.departures.some((d) => !Number.isInteger(d) || d < 0 || d >= MINUTES_PER_DAY)) {
         return fail("Departure times must be within the day");
@@ -593,6 +667,9 @@ export class World implements TrainWorld {
     const before = this.time;
     this.time += dt;
     for (let hour = Math.floor(before / 60) + 1; hour <= Math.floor(this.time / 60); hour++) this.produce();
+    for (let q = Math.floor(before / BUILD_INTERVAL) + 1; q <= Math.floor(this.time / BUILD_INTERVAL); q++) {
+      this.growTowns();
+    }
     this.bringBackTrains();
     // Before trains move, so a train that arrived last step works its stop even if it leaves this step.
     this.handleFreight();
@@ -662,6 +739,76 @@ export class World implements TrainWorld {
         station.stock += moved;
       }
     }
+  }
+
+  // ---- town growth ----
+
+  /**
+   * One building job per town, paid for with the materials in the yards of the freight stations
+   * serving it: the cheapest-scoring new house or extra storey the stock covers, nearest the centre first.
+   */
+  private growTowns(): void {
+    for (const town of this.towns) {
+      const suppliers = [...this.stations.values()].filter((s) => s.kind === "freight" && s.townId === town.id);
+      const budget = suppliers.reduce((sum, s) => sum + s.stock, 0);
+      if (budget === 0) continue;
+      let best: { tile: number; cost: number; score: number; raise: boolean } | null = null;
+      for (let y = town.y - GROWTH_RADIUS; y <= town.y + GROWTH_RADIUS; y++) {
+        for (let x = town.x - GROWTH_RADIUS; x <= town.x + GROWTH_RADIUS; x++) {
+          const t = this.index(x, y);
+          if (t < 0) continue;
+          const dist = Math.max(Math.abs(x - town.x), Math.abs(y - town.y));
+          let job: { cost: number; score: number; raise: boolean } | null = null;
+          if (this.buildingOf[t] === town.id) {
+            const level = this.buildingLevel[t]!;
+            if (level < maxLevelAt(dist)) job = { cost: STOREY_COST * (level + 1), score: dist * 2 + level * 3, raise: true };
+          } else if (this.isOpen(t) && this.besideTown(x, y, town.id)) {
+            job = { cost: STOREY_COST, score: dist * 2, raise: false };
+          }
+          if (job && job.cost <= budget && (!best || job.score < best.score)) best = { tile: t, ...job };
+        }
+      }
+      if (!best) continue;
+      let owed = best.cost;
+      for (const s of suppliers) {
+        const taken = Math.min(owed, s.stock);
+        s.stock -= taken;
+        owed -= taken;
+      }
+      if (best.raise) {
+        this.buildingLevel[best.tile]!++;
+      } else {
+        this.buildingOf[best.tile] = town.id;
+        this.buildingLevel[best.tile] = 1;
+        town.buildings.push(best.tile);
+        if (this.terrain[best.tile] === "forest") this.terrain[best.tile] = "grass";
+      }
+      this.buildingsVersion++;
+    }
+  }
+
+  /** Whether a town could put a new house on `tile`: dry land with nothing built on it. */
+  private isOpen(tile: number): boolean {
+    return (
+      this.terrain[tile] !== "water" &&
+      this.track[tile] === 0 &&
+      this.stationOf[tile] === -1 &&
+      this.yardOf[tile] === -1 &&
+      this.buildingOf[tile] === -1 &&
+      this.factoryOf[tile] === -1
+    );
+  }
+
+  /** Whether any of the 8 tiles around (x, y) has one of town `townId`'s buildings. */
+  private besideTown(x: number, y: number, townId: number): boolean {
+    for (let oy = -1; oy <= 1; oy++) {
+      for (let ox = -1; ox <= 1; ox++) {
+        if (ox === 0 && oy === 0) continue;
+        const n = this.index(x + ox, y + oy);
+        if (n >= 0 && this.buildingOf[n] === townId) return true;
+      }
+    }
+    return false;
   }
 }
 
