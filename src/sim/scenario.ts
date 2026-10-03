@@ -55,6 +55,11 @@ const MAIN_LINE_TRIES = 6;
 const SIDE_NAMES = ["North", "East", "South", "West"] as const;
 /** Minutes the Main Line train stands at its depot to unload. */
 const DEPOT_DWELL = 10;
+/**
+ * Money a showcase starts with: enough to carry a plain showcase through its first days, when it
+ * runs at a loss until its towns grow, with room to build more.
+ */
+export const SHOWCASE_FUNDS = 1_000_000;
 /** Cars on a showcase's passenger train: towns there grow big, and one train serves them all. */
 const SHOWCASE_CARS = 3;
 /** Minutes a showcase freight train stands at its town's freight station to unload. */
@@ -849,8 +854,8 @@ function runsCleanly(world: World, passenger: ReadonlySet<number>): boolean {
  * A map to watch rather than play: a generated map with the reference passenger line already
  * joining every town, kept off the main line but for one crossing, and materials brought to the
  * towns by freight trains from the factories (see startFreight), all of it track a player could
- * lay. Each layout is test-run before it is used (see runsCleanly). Building is free and there is
- * no goal.
+ * lay. Each layout is test-run before it is used (see runsCleanly). It is built for free, then
+ * runs on `funds` (null: free building, no money at all) with the full economy, and there is no goal.
  *
  * It is the map for `seed` when everything fits there, else the first of the next maps where it
  * does, or failing that the one that leaves fewest towns without freight; `unserved` names those.
@@ -859,6 +864,7 @@ export function createShowcase(
   seed: number,
   config: ScenarioConfig = DEFAULT_SCENARIO,
   developed = false,
+  funds: number | null = SHOWCASE_FUNDS,
 ): { world: World; unserved: string[] } {
   let best: { world: World; unserved: string[] } | null = null;
   for (let attempt = 0; attempt < MAX_ATTEMPTS && best?.unserved.length !== 0; attempt++) {
@@ -879,6 +885,8 @@ export function createShowcase(
     // A grown town keeps its size however its trains do; it can only stall.
     for (const town of best.world.towns) town.minStoreys = best.world.population(town) / PEOPLE_PER_STOREY;
   }
+  // Laid out for free; from here on it runs on money like any game, unless `funds` is null.
+  best.world.money = funds;
   return best;
 }
 

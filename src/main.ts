@@ -1,8 +1,9 @@
 import { Application } from "pixi.js";
 import { Renderer } from "./render/renderer";
-import { createScenario, createShowcase } from "./sim/scenario";
+import { SHOWCASE_FUNDS, createScenario, createShowcase } from "./sim/scenario";
 import type { World } from "./sim/world";
 import { Controller, type UiState } from "./ui/controller";
+import { formatMoney } from "./ui/format";
 import { Hud } from "./ui/hud";
 import { Sound } from "./ui/sound";
 import { downloadSave, importSaveFile, loadFromBrowser, saveToBrowser } from "./ui/persistence";
@@ -23,7 +24,8 @@ function randomSeed(): number {
 /**
  * `?seed=N` starts a fresh game on that map; `?showcase` (optionally with a seed) starts one with the
  * towns already joined by rail and fed materials, to watch them grow; `?showcase=developed` starts
- * one whose towns have already grown. Otherwise the browser save is
+ * one whose towns have already grown. Showcases run on money like any game: `&money=N` sets how much
+ * they start with, `&money=free` makes building free with no money at all. Otherwise the browser save is
  * resumed. The parameters are then dropped from the address so a refresh resumes the game rather
  * than starting it over.
  */
@@ -34,14 +36,19 @@ function startingWorld(): { world: World; fresh: boolean; notice: string | null 
   if (params.has("showcase")) {
     history.replaceState(null, "", location.pathname);
     const developed = params.get("showcase") === "developed";
-    const { world, unserved } = createShowcase(seed, undefined, developed);
+    // &money=N starts it with N dollars; &money=free makes building free and turns money off.
+    const moneyParam = params.get("money");
+    const funds =
+      moneyParam === "free" ? null : moneyParam !== null && Number.isFinite(Number(moneyParam)) ? Math.round(Number(moneyParam)) : SHOWCASE_FUNDS;
+    const { world, unserved } = createShowcase(seed, undefined, developed, funds);
     const missed = unserved.length > 0 ? ` (no room for a freight line to ${unserved.join(", ")})` : "";
+    const money = funds === null ? "Building is free" : `You have ${formatMoney(funds)} to run it with`;
     return {
       world,
       fresh: false,
       notice: developed
-        ? `Showcase: the towns have grown up round their stations, joined by rail for passengers and freight from the factories${missed}. Building is free; press 8× to watch them keep growing.`
-        : `Showcase: the towns are joined by rail and freight trains bring them materials from the factories${missed}. Building is free; press 8× to watch the towns grow.`,
+        ? `Showcase: the towns have grown up round their stations, joined by rail for passengers and freight from the factories${missed}. ${money}; press 8× to watch them keep growing.`
+        : `Showcase: the towns are joined by rail and freight trains bring them materials from the factories${missed}. ${money}; press 8× to watch the towns grow.`,
     };
   }
   if (seedParam !== null) {

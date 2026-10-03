@@ -135,6 +135,8 @@ export class Hud {
   /** Today's takings when last looked, and whether the money was in the red, for the money sounds. */
   private lastTakings = 0;
   private wasRed = false;
+  /** When the company went bankrupt, as last seen, so that is announced once. */
+  private seenBankruptAt: number | null;
   /** Goal status last seen, so the end screen shows once, when it changes. */
   private seenGoalStatus: GoalStatus | null;
 
@@ -263,6 +265,7 @@ export class Hud {
     root.append(toolbar, el("div", { className: "main" }, [this.guide, this.panel]), this.hint, this.message, this.modal);
     this.coach = new Coach(root);
     this.seenGoalStatus = world.goal?.status ?? null;
+    this.seenBankruptAt = world.bankruptAt;
     this.connectedCount = world.goal?.connected.length ?? 0;
   }
 
@@ -591,6 +594,21 @@ export class Hud {
     return open.sort((a, b) => distance(a) - distance(b))[0];
   }
 
+  private showBankrupt(): void {
+    this.controller.sound.play("lost");
+    this.openModal(
+      "Bankrupt",
+      [
+        `The company spent two midnights in a row in the red and went bankrupt on ${formatDateTime(this.world.bankruptAt!)}.`,
+        "You can keep playing this map to see how it goes, borrow from Finances, or start a new one.",
+      ],
+      [
+        el("button", { onclick: () => this.closeModal(true) }, ["Keep playing"]),
+        el("button", { className: "primary", onclick: () => this.actions.newGame() }, ["New game"]),
+      ],
+    );
+  }
+
   private showEnd(status: GoalStatus): void {
     this.controller.sound.play(status === "won" ? "won" : "lost");
     const goal = this.world.goal!;
@@ -657,6 +675,11 @@ export class Hud {
     if (status !== this.seenGoalStatus) {
       this.seenGoalStatus = status;
       if (status === "won" || status === "lost") this.showEnd(status);
+    }
+    // Bankrupt with no goal in play (a showcase, or after winning): say so, and carry on.
+    if (this.world.bankruptAt !== this.seenBankruptAt) {
+      this.seenBankruptAt = this.world.bankruptAt;
+      if (this.world.bankruptAt !== null && !this.world.goal?.bankrupt) this.showBankrupt();
     }
 
     const msg = this.ui.message;

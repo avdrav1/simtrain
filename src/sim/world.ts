@@ -215,6 +215,8 @@ export class World implements TrainWorld {
   ledger: { today: Ledger; yesterday: Ledger } = { today: emptyLedger(), yesterday: emptyLedger() };
   /** Midnights in a row the company has been in the red. */
   redMidnights = 0;
+  /** When the company went bankrupt, if it has; with no goal in play (a showcase) it carries on regardless. */
+  bankruptAt: number | null = null;
   goal: Goal | null = null;
   /**
    * Bumped on every change views draw from cached layers (terrain, track, stations, towns, factories,
@@ -1037,11 +1039,14 @@ export class World implements TrainWorld {
     this.charge("interest", Math.ceil(this.loan * LOAN_INTEREST_PER_DAY));
     this.ledger = { today: emptyLedger(), yesterday: this.ledger.today };
     this.redMidnights = this.money < 0 ? this.redMidnights + 1 : 0;
-    const goal = this.goal;
-    if (goal?.status === "playing" && this.redMidnights >= RED_MIDNIGHTS_TO_BANKRUPTCY) {
-      goal.status = "lost";
-      goal.bankrupt = true;
-      goal.endedAt = this.time;
+    if (this.redMidnights >= RED_MIDNIGHTS_TO_BANKRUPTCY && this.bankruptAt === null) {
+      this.bankruptAt = this.time;
+      const goal = this.goal;
+      if (goal?.status === "playing") {
+        goal.status = "lost";
+        goal.bankrupt = true;
+        goal.endedAt = this.time;
+      }
     }
     this.version++;
   }

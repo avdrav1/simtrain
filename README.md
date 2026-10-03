@@ -4,7 +4,7 @@ Isometric railway and city-growth sim. TypeScript + PixiJS, runs in the browser.
 
 ```bash
 pnpm install
-pnpm dev        # http://localhost:5173  (?seed=N starts a new game on map N; ?showcase or ?showcase=developed, optionally with &seed=N, starts one to watch)
+pnpm dev        # http://localhost:5173  (?seed=N starts a new game on map N; ?showcase or ?showcase=developed, optionally with &seed=N and &money=N or &money=free, starts one to watch)
 pnpm test
 pnpm typecheck
 ```
@@ -62,7 +62,7 @@ Numbers live in `src/sim/economy.ts`; they are balance choices, and the tests pi
 - **Service rating:** each town with a passenger station has a rating from 0 to 1, starting at 0.5. Each hour with riders served or lost it moves a fifth of the way towards that hour's score: the share served, less up to half for long waits. Good is 0.7 and up, Fair 0.4 and up, Poor below.
 - The rating sets the **pace of building**: Good builds a job every 15 minutes (with materials), Fair or no passenger station every 30, Poor not at all. Below 0.2 for 12 hours, a town loses a storey every 2 hours, tallest and outermost first, never below the storeys it started with.
 - **On the map**, waiting riders stand on the platform, one figure per 5 up to 18, green, amber and then red as they near giving up; a dot above each town's name shows its service. Tap a town's houses for its people, riders and growth.
-- Showcases have no money, but riders, ratings and their effect on growth all run; a developed showcase's towns never shrink below the size they start at.
+- Showcases run the full economy too (see *Showcase*); a developed showcase's towns never shrink below the size they start at. With no goal in play, or after winning, bankruptcy is announced and play carries on.
 
 ## Saving
 
@@ -75,7 +75,7 @@ The game saves to the browser every 30 seconds, when the tab is hidden or closed
 
 ## Showcase
 
-`?showcase` (optionally with `&seed=N`) starts a map that is already running, for watching the towns grow rather than playing the goal. A passenger line joins every town and crosses the main line just once. Materials come from the factories and the depot's interchange, on track any player could lay: each factory, and the depot by way of an interchange beside it, gets a freight station, a branch line out to the towns nearest it, and a 3-car freight train that loads there and unloads at each of those towns' freight stations in turn. The interchange gets about twice what a factory makes, so it takes more of the towns, and its train waits there for as long as the Main Line train can take between deliveries, so every town on its round gets a load. No new line runs off the map; only the main line does. The branches share no running track with any other line and cross the passenger line only square on. Each layout is test-run for three game days before it is handed over, and is rejected if any train gets stuck or strays onto another line. There is no goal, building is free, and the game saves and resumes like any other. The map is the one for that seed when everything fits there; otherwise it is the next map where it does.
+`?showcase` (optionally with `&seed=N`) starts a map that is already running, for watching the towns grow rather than playing the goal. A passenger line joins every town and crosses the main line just once. Materials come from the factories and the depot's interchange, on track any player could lay: each factory, and the depot by way of an interchange beside it, gets a freight station, a branch line out to the towns nearest it, and a 3-car freight train that loads there and unloads at each of those towns' freight stations in turn. The interchange gets about twice what a factory makes, so it takes more of the towns, and its train waits there for as long as the Main Line train can take between deliveries, so every town on its round gets a load. No new line runs off the map; only the main line does. The branches share no running track with any other line and cross the passenger line only square on. Each layout is test-run for three game days before it is handed over, and is rejected if any train gets stuck or strays onto another line. There is no goal. The network is laid out for free, then the showcase runs on money with the full economy: it starts with $1,000,000, or `&money=N` dollars (e.g. `?showcase=developed&money=250000`); `&money=free` makes building free with no money at all. Bankruptcy is announced and play carries on. It saves and resumes like any other game. The map is the one for that seed when everything fits there; otherwise it is the next map where it does.
 
 `?showcase=developed` is the same map and lines with the towns already grown, built round the track and stations by the ordinary growth rules: one town is a city with a core of 3–4 storey blocks, the rest range from good-sized towns down to villages, and which town becomes the city depends on the seed. The trains carry on as usual, so the towns keep growing.
 

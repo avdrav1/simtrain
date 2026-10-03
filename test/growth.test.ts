@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { S } from "../src/sim/dir";
 import { GROWTH_RADIUS, MAX_LEVEL, maxLevelAt } from "../src/sim/growth";
 import { STOCKPILE_CAPACITY } from "../src/sim/industry";
-import { createShowcase } from "../src/sim/scenario";
+import { SHOWCASE_FUNDS, createShowcase } from "../src/sim/scenario";
 import { World } from "../src/sim/world";
 
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
@@ -70,7 +70,7 @@ describe("showcase maps", () => {
   it.each([1, 298_190])("seed %i joins every town, and every train keeps moving while the towns grow", (seed) => {
     const { world, unserved } = createShowcase(seed);
     expect(unserved).toEqual([]);
-    expect(world.money).toBeNull();
+    expect(world.money).toBe(SHOWCASE_FUNDS);
     expect(world.goal).toBeNull();
     const before = world.towns.map((t) => t.buildings.length);
     const blockedSince = new Map<number, number>();
@@ -156,3 +156,23 @@ describe("developed showcase maps", () => {
     }
   });
 });
+
+describe("showcase money", () => {
+  it("starts with the funds asked for, or with free building and no money when asked for none", () => {
+    expect(createShowcase(5, undefined, false, 250_000).world.money).toBe(250_000);
+    const free = createShowcase(5, undefined, false, null).world;
+    expect(free.money).toBeNull();
+    for (let i = 0; i < 24 * 60 * 4; i++) free.step(0.25);
+    expect(free.money).toBeNull();
+    expect(free.towns.some((t) => t.rating !== null)).toBe(true);
+  });
+
+  it("goes bankrupt with no goal in play, and carries on", () => {
+    const { world } = createShowcase(5, undefined, false, 0);
+    for (let i = 0; i < 3 * 24 * 60 * 4; i++) world.step(0.25);
+    expect(world.bankruptAt).not.toBeNull();
+    expect(world.goal).toBeNull();
+    expect(world.trains.every((t) => t.status !== "idle")).toBe(true);
+  });
+});
+

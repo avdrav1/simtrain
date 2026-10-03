@@ -42,6 +42,7 @@ const saveSchema = z.object({
   loan: count,
   ledger: z.object({ today: ledger, yesterday: ledger }),
   redMidnights: count,
+  bankruptAt: minutes.nullable(),
   towns: z.array(
     z.object({
       id: z.number().int().positive(),
@@ -152,6 +153,7 @@ export function serializeWorld(world: World): SaveData {
     loan: world.loan,
     ledger: { today: { ...world.ledger.today }, yesterday: { ...world.ledger.yesterday } },
     redMidnights: world.redMidnights,
+    bankruptAt: world.bankruptAt,
     towns: world.towns.map((t) => ({
       id: t.id,
       name: t.name,
@@ -372,6 +374,7 @@ export function deserializeWorld(json: unknown): Result<World> {
   world.loan = data.loan;
   world.ledger = { today: { ...data.ledger.today }, yesterday: { ...data.ledger.yesterday } };
   world.redMidnights = data.redMidnights;
+  world.bankruptAt = data.bankruptAt;
   world.goal = data.goal ? { ...data.goal, connected: [...data.goal.connected] } : null;
   world.nextStationId = data.nextStationId;
   world.nextTrainId = data.nextTrainId;
