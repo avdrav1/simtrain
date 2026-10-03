@@ -77,6 +77,7 @@ const ui: UiState = {
   stationTurn: 0,
   cars: 1,
   trainKind: "passenger",
+  models: { passenger: "local", freight: "hauler" },
   speed: 1,
   paused: false,
   selection: null,

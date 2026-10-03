@@ -28,7 +28,7 @@ Every new game places five towns, two factories and the railway's main line, whi
 - There are two kinds of station. **Passenger** trains stop only at passenger stations and **freight** trains only at freight stations.
 - A station **serves** a town when any platform tile is within 4 tiles of the town centre. The Station tool outlines that area, and the station takes the town's name ("Kingsbury", or "Kingsbury Freight" for a freight station).
 - Houses, factories and freight yards block track and stations.
-- **Money:** you start with about enough for a first line and a train; fares and freight pay for the rest (see *Passengers and money*). Track costs $5,000 per new tile-to-tile connection, plus $2,000 for each wooded tile cleared. A passenger station is $50,000, a freight station $70,000 with its yard. A train, passenger or freight, is $60,000 + $40,000 per car. Selling a train refunds half its price; demolition is free and refunds nothing. Anything you can't afford is refused.
+- **Money:** you start with about enough for a first line and a train; fares and freight pay for the rest (see *Passengers and money*). Track costs $5,000 per new tile-to-tile connection, plus $2,000 for each wooded tile cleared. A passenger station is $50,000, a freight station $70,000 with its yard. A train's price depends on its model (see *Train models*): a Local or Hauler, the first models, is $60,000 + $40,000 per car. Selling a train refunds half its price; demolition is free and refunds nothing. Anything you can't afford is refused.
 - **Losing:** the deadline passes with towns unconnected, or the company goes bankrupt: in the red at two midnights in a row while the goal is in play. After the goal is won the game carries on as a business.
 - **Every map can be won.** The generator builds a simple reference network (one station per town, one line, one train, kept off the main line but for one crossing, as yours must be) on a scratch copy, runs it alongside the Main Line train, its train out along the line and back, and checks that it wins in time. The funds are the least multiple of its cost (from 1.15×, in steps of 0.1) with which it wins and is still out of the red at the deadline, fares, running costs and upkeep included.
 - After you win or lose you can keep playing the same map without a goal.
@@ -40,7 +40,7 @@ Freight is optional for the goal. Materials come from the factories on the map, 
 - A **freight station** has a **yard**: three tiles of open ground beside the platform where its stockpile sits. Choose **Freight station** in the Station tool; `R` cycles the platform direction and which side the yard is on. The yard must fit on dry land clear of houses, factories, track and other stations; any woods there are cleared free. Bulldozing a yard tile removes its station.
 - A **factory** makes 10 t of materials at the top of every game hour. The output goes into the yard of each freight station that **collects** from it: any platform tile within 3 tiles of the factory. The Station tool outlines that area in orange. A freight station that only collects from a factory takes the factory's name.
 - A yard holds 200 t. When every collecting yard is full, the factory's output is lost. Clicking a factory shows where its output goes.
-- Pick **Freight** next to the car count with the Train tool to place a freight train. Each car holds 20 t.
+- Pick **Freight** next to the car count with the Train tool to place a freight train. Each car holds 20 t on a Hauler, 35 t on a Heavy hauler.
 - Each stop on a freight train's timetable says **Load**, **Unload** or neither. While the train stands at a Load stop it takes materials from the yard until it is full. At an Unload stop it puts its load into the yard until the yard is full, and keeps whatever doesn't fit. Both carry on for the whole dwell, so a long dwell at a Load stop picks up new output.
 - **Towns grow** from the materials in their freight stations' yards. Every 15 game minutes each town takes one building job it can pay for: a new house next to its existing ones costs 10 t, and adding a storey costs 10 t × the new height, up to 4 storeys. Towns build within 6 tiles of their centre, tallest in the middle (4 storeys near the centre, down to 1 at the edge), and fill in close to the centre before building up.
 - The **main line** crosses the map between an exit on each of two opposite edges, as in A-Train. It belongs to the railway alone: its track can't be bulldozed, your track can't join it, branch off it or end on it, and you can't build stations on it. Your track may cross it, square across a straight piece; trains go straight over such a crossing, and the railway's train never leaves the main line.
@@ -56,8 +56,8 @@ Numbers live in `src/sim/economy.ts`; they are balance choices, and the tests pi
 
 - **Riders:** each storey of a town's buildings houses 10 people. Every game hour a town with a passenger station sends 3% of its people (rounded up) to its passenger stations, shared between them. A station holds 300; more go home at once.
 - Riders wait on the platform, oldest first, and **give up after 4 game hours** (2 real minutes at 1×). Those count against the town.
-- A passenger train standing at a stop lets off riders bound for this town, then takes the longest-waiting riders, 40 to a car, if it goes on to another town. Riders get off at the train's next stop in a different town from where they boarded and pay **$100 + $8 a tile**, straight line between the stations.
-- **Costs:** a train that isn't idle costs $2,500 + $1,500 a car each game hour. At midnight, upkeep is $100 a tile of your track and $2,000 a station (the main line and its stations are the railway's). Towns pay $1,000 a tonne for materials your freight trains unload at their freight stations, so a factory line delivering its factory's full output (240 t a day) pays for a 3-car freight train with something to spare.
+- A passenger train standing at a stop lets off riders bound for this town, then takes the longest-waiting riders, as many as its seats allow (40 a car on a Local), if it goes on to another town. Riders get off at the train's next stop in a different town from where they boarded and pay **$100 + $8 a tile**, straight line between the stations.
+- **Costs:** a train that isn't idle costs its model's running cost each game hour: $2,500 + $1,500 a car for a Local or Hauler. At midnight, upkeep is $100 a tile of your track and $2,000 a station (the main line and its stations are the railway's). Towns pay $1,000 a tonne for materials your freight trains unload at their freight stations, so a factory line delivering its factory's full output (240 t a day) pays for a 3-car freight train with something to spare.
 - **Loans** come in $500,000 steps up to $2,000,000, at 1% interest a day, from the Finances panel (tap your money). Finances shows today's and yesterday's fares, freight, running costs, upkeep and interest, and the running profit.
 - **Service rating:** each town with a passenger station has a rating from 0 to 1, starting at 0.5. Each hour with riders served or lost it moves a fifth of the way towards that hour's score: the share served, less up to half for long waits. Good is 0.7 and up, Fair 0.4 and up, Poor below.
 - The rating sets the **pace of building**: Good builds a job every 15 minutes (with materials), Fair or no passenger station every 30, Poor not at all. Below 0.2 for 12 hours, a town loses a storey every 2 hours, tallest and outermost first, never below the storeys it started with.
@@ -108,6 +108,20 @@ The **Game** menu holds Finances, Lines, Save, Export, Import, New game, New sce
 
 You can build while the game is paused.
 
+## Train models
+
+Every train is one of these models (`src/sim/models.ts`). Pick the model next to the kind with the Train tool; the hint gives the price, seats or tonnes, speed and running cost. In a game, models go on sale on the day shown; in a showcase all are on sale from the start.
+
+| Model | Kind | Speed | Per car | Price | Running an hour | On sale |
+|---|---|---|---|---|---|---|
+| Local | passenger | 1 tile a minute | 40 seats | $60,000 + $40,000 a car | $2,500 + $1,500 a car | Day 1 |
+| Commuter | passenger | 0.9 | 70 seats | $80,000 + $55,000 a car | $3,000 + $2,200 a car | Day 2 |
+| Express | passenger | 1.6 | 30 seats | $140,000 + $70,000 a car | $4,500 + $2,500 a car | Day 3 |
+| Hauler | freight | 1 | 20 t | $60,000 + $40,000 a car | $2,500 + $1,500 a car | Day 1 |
+| Heavy hauler | freight | 0.8 | 35 t | $90,000 + $55,000 a car | $3,200 + $2,000 a car | Day 4 |
+
+**Change model**, in a train's panel, turns it into another model of its kind while it stands at a platform, keeping its cars and timetable. It costs the new model's price less the usual half refund on the old one (it can come out as money back), and is refused if more are aboard than the new model holds. Trains from games saved before models existed are Locals and Haulers.
+
 ## How trains behave
 
 - A timetable is a looping list of stops. At each stop the train waits at least its *dwell*, then leaves at the next listed departure time (`HH:MM`, comma separated), or immediately if none are listed.
@@ -134,3 +148,4 @@ test/        vitest, simulation only
 5. City growth that uses up stockpiles ← done (towns build from delivered materials); passengers from population ← done (riders to any other town; not yet to particular towns)
 6. Income: fares, running costs, loans, bankruptcy ← done (daily books; no yearly close yet)
 7. Subsidiaries, day/night timetables
+8. Train models and upgrades ← done

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { DIRS, E, S, bit, edgesOf, opposite } from "./dir";
 import { emptyTrainDay } from "./economy";
 import { MAX_LEVEL } from "./growth";
+import { MODELS, defaultModel, isModelId } from "./models";
 import { STOCKPILE_CAPACITY } from "./industry";
 import type { RouteStep, Seg } from "./route";
 import type { Terrain } from "./terrain";
@@ -119,6 +120,8 @@ const saveSchema = z.object({
       color: z.number().int().min(0).max(0xffffff),
       cars: z.number().int().min(1).max(MAX_CARS),
       kind: z.enum(["passenger", "freight"]),
+      // Missing from games saved before train models: those trains are the first model of their kind.
+      model: z.string().optional(),
       cargo: tonnes,
       passengers: z.array(z.object({ count, from: z.number().int().positive() })),
       // Missing from games saved before the Lines report; they start it from nothing.
@@ -211,6 +214,7 @@ export function serializeWorld(world: World): SaveData {
       color: t.color,
       cars: t.cars,
       kind: t.kind,
+      model: t.model,
       cargo: t.cargo,
       passengers: t.passengers.map((g) => ({ ...g })),
       stats: structuredClone(t.stats),
@@ -358,7 +362,9 @@ export function deserializeWorld(json: unknown): Result<World> {
     }
     if (t.stops.length > 0 ? t.stopIndex >= t.stops.length : t.stopIndex !== 0) return damaged(`${t.name} timetable`);
     if (!townExists(t.lastTownId)) return damaged(`${t.name} came from a missing town`);
-    if (t.cargo > cargoCapacity(t)) return damaged(`${t.name} carries more than it holds`);
+    const model = t.model ?? defaultModel(t.kind);
+    if (!isModelId(model) || MODELS[model].kind !== t.kind) return damaged(`${t.name} is an unknown kind of train`);
+    if (t.cargo > cargoCapacity({ ...t, model })) return damaged(`${t.name} carries more than it holds`);
     if (t.kind !== "passenger" && t.passengers.length > 0) return damaged(`${t.name} has riders but is not a passenger train`);
     if (t.passengers.some((g) => !data.stations.some((s) => s.id === g.from))) return damaged(`${t.name}'s riders came from a missing station`);
     if (t.kind !== "freight" && t.stops.some((s) => s.freight !== "none")) return damaged(`${t.name} is not a freight train`);
@@ -371,6 +377,7 @@ export function deserializeWorld(json: unknown): Result<World> {
       color: t.color,
       cars: t.cars,
       kind: t.kind,
+      model,
       cargo: t.cargo,
       passengers: t.passengers.map((g) => ({ ...g })),
       stats: structuredClone(t.stats),

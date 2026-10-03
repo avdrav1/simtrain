@@ -1,5 +1,6 @@
 import { type Dir, opposite } from "./dir";
 import { type TrainDay, emptyTrainDay } from "./economy";
+import { MODELS, type ModelId, defaultModel } from "./models";
 import { type RouteStep, type Seg, type TrackView, findRoute, flip, isBerth, segIsValid } from "./route";
 import { nextDeparture } from "./time";
 
@@ -7,9 +8,10 @@ import { nextDeparture } from "./time";
 export const CAR_LENGTH = 1;
 export const MAX_CARS = 3;
 /** Tonnes of materials one freight car holds. */
-export const WAGON_CAPACITY = 20;
-/** Cruising speed in tiles per game minute. */
-export const TRAIN_SPEED = 1;
+/** Tonnes in each wagon of a Hauler, the first freight train; other models differ (see models.ts). */
+export const WAGON_CAPACITY = MODELS.hauler.perCar;
+/** Cruising speed of a Local or Hauler in tiles per game minute; other models differ (see models.ts). */
+export const TRAIN_SPEED = MODELS.local.speed;
 /** How long a train that found no route waits before searching again. */
 const ROUTE_RETRY_MINUTES = 1;
 
@@ -40,6 +42,8 @@ export interface Train {
   kind: TrainKind;
   /** Tonnes of materials aboard; always 0 for passenger trains. */
   cargo: number;
+  /** What kind of train it is to run: speed, size of its cars and its costs (see models.ts). */
+  model: ModelId;
   /** Riders aboard, by the station they boarded at; always empty on freight trains. */
   passengers: RiderGroup[];
   /** What it has done today and did yesterday, for the Lines report. */
@@ -99,8 +103,8 @@ function trainLength(train: Train): number {
 }
 
 /** Tonnes of materials the train can hold. */
-export function cargoCapacity(train: Pick<Train, "kind" | "cars">): number {
-  return train.kind === "freight" ? train.cars * WAGON_CAPACITY : 0;
+export function cargoCapacity(train: Pick<Train, "kind" | "cars" | "model">): number {
+  return train.kind === "freight" ? train.cars * MODELS[train.model].perCar : 0;
 }
 
 /** Drops segments the train has fully passed. */
@@ -194,7 +198,7 @@ export function planRoute(world: TrainWorld, train: Train): void {
 }
 
 function move(world: TrainWorld, train: Train, dt: number): void {
-  let remaining = TRAIN_SPEED * dt;
+  let remaining = MODELS[train.model].speed * dt;
   while (remaining > EPS) {
     const room = 1 - train.progress;
     if (remaining < room) {
@@ -291,6 +295,7 @@ export function createTrainAt(
   kind: TrainKind,
   tilesTailToHead: readonly number[],
   dir: Dir,
+  model: ModelId = defaultModel(kind),
 ): Train {
   const path = tilesTailToHead.map((tile) => ({ tile, entry: opposite(dir), exit: dir })).reverse();
   const train: Train = {
@@ -299,6 +304,7 @@ export function createTrainAt(
     color,
     cars,
     kind,
+    model,
     cargo: 0,
     passengers: [],
     stats: { today: emptyTrainDay(), yesterday: emptyTrainDay() },

@@ -1,6 +1,7 @@
 import { Container, Graphics, Text } from "pixi.js";
 import { type Dir, edgesOf, opposite } from "../sim/dir";
 import { FACTORY_CATCHMENT, FACTORY_SIZE, type Factory } from "../sim/industry";
+import { MODELS } from "../sim/models";
 import { CAR_LENGTH, type Train, WAGON_CAPACITY, pointBehindHead, segPoint } from "../sim/train";
 import { CATCHMENT, INTERCHANGE_REACH, type Station, type World } from "../sim/world";
 import { PATIENCE, type Service, serviceOf } from "../sim/economy";
@@ -503,7 +504,8 @@ export class Renderer {
           toScreen(back.x - nx, back.y - ny),
           toScreen(back.x + nx, back.y + ny),
         ];
-        const load = Math.min(WAGON_CAPACITY, Math.max(0, train.cargo - i * WAGON_CAPACITY));
+        const perWagon = MODELS[train.model].perCar;
+        const load = Math.min(perWagon, Math.max(0, train.cargo - i * perWagon));
         cars.push({ depth: front.x + front.y + back.x + back.y, train, corners, load, front, back });
       }
     }

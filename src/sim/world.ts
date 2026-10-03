@@ -13,7 +13,6 @@ import {
   RATING_START,
   RED_MIDNIGHTS_TO_BANKRUPTCY,
   RIDERS_PER_PERSON_HOUR,
-  SEATS_PER_CAR,
   SHRINK_AFTER,
   SHRINK_EVERY,
   UPKEEP_PER_STATION,
@@ -35,6 +34,7 @@ import {
   STOCKPILE_CAPACITY,
   distanceToFactory,
 } from "./industry";
+import { MODELS, type ModelId, defaultModel } from "./models";
 import type { RouteStep } from "./route";
 import type { Terrain } from "./terrain";
 import { MINUTES_PER_DAY, nextDeparture } from "./time";
@@ -83,19 +83,19 @@ export const COSTS = {
   station: 50_000,
   /** A freight station with its yard; woods under the yard are cleared free. */
   freightStation: 70_000,
-  trainBase: 60_000,
-  trainPerCar: 40_000,
   /** Share of a train's price returned when it is removed. */
   trainRefund: 0.5,
   signal: 10_000,
 } as const;
 
-export function trainCost(cars: number): number {
-  return COSTS.trainBase + COSTS.trainPerCar * cars;
+/** Price of a train of `cars` cars of `model` (a Local unless said). */
+export function trainCost(cars: number, model: ModelId = "local"): number {
+  const m = MODELS[model];
+  return m.price + m.pricePerCar * cars;
 }
 
-export function trainRefund(cars: number): number {
-  return Math.floor(trainCost(cars) * COSTS.trainRefund);
+export function trainRefund(cars: number, model: ModelId = "local"): number {
+  return Math.floor(trainCost(cars, model) * COSTS.trainRefund);
 }
 
 export interface Station {
@@ -851,7 +851,7 @@ export class World implements TrainWorld {
     return this.trains.find((t) => t !== train && t.status !== "away" && t.path.some((s) => s.tile === tile));
   }
 
-  checkTrain(stationId: number, cars: number, kind: TrainKind): string | null {
+  checkTrain(stationId: number, cars: number, kind: TrainKind, model: ModelId = defaultModel(kind)): string | null {
     const station = this.stations.get(stationId);
     if (!station) return "No such station";
     if (this.onMainLine(station)) return `${station.name} ${MAIN_LINE_STOP}`;
@@ -859,17 +859,63 @@ export class World implements TrainWorld {
       return `${kind === "freight" ? "Freight" : "Passenger"} trains can only be placed at ${kind} stations`;
     }
     if (!Number.isInteger(cars) || cars < 1 || cars > MAX_CARS) return `Trains have 1–${MAX_CARS} cars`;
+    const why = this.modelReason(model, kind);
+    if (why) return why;
     if (station.tiles.some((t) => this.trainOnTile(t))) return `${station.name} already has a train in it`;
-    return this.unaffordable(trainCost(cars));
+    return this.unaffordable(trainCost(cars, model));
   }
 
-  addTrain(stationId: number, cars: number, kind: TrainKind = "passenger"): Result<Train> {
-    const reason = this.checkTrain(stationId, cars, kind);
+  /** Why a train of `kind` can't be a `model`, or null if it can. */
+  private modelReason(model: ModelId, kind: TrainKind): string | null {
+    const m = MODELS[model];
+    if (m.kind !== kind) return `The ${m.name} is a ${m.kind} train`;
+    if (!this.modelUnlocked(model)) return `The ${m.name} is on sale from Day ${m.unlockDay}`;
+    return null;
+  }
+
+  /** Whether a model can be bought yet: from its day on, or any time where there is no goal (showcases). */
+  modelUnlocked(model: ModelId): boolean {
+    return this.goal === null || Math.floor(this.time / MINUTES_PER_DAY) + 1 >= MODELS[model].unlockDay;
+  }
+
+  addTrain(stationId: number, cars: number, kind: TrainKind = "passenger", model: ModelId = defaultModel(kind)): Result<Train> {
+    const reason = this.checkTrain(stationId, cars, kind, model);
     if (reason) return fail(reason);
     const id = this.nextTrainId;
-    const train = this.placeTrain(this.stations.get(stationId)!, cars, kind, TRAIN_COLORS[(id - 1) % TRAIN_COLORS.length]!);
-    this.spend(trainCost(cars));
+    const train = this.placeTrain(this.stations.get(stationId)!, cars, kind, TRAIN_COLORS[(id - 1) % TRAIN_COLORS.length]!, model);
+    this.spend(trainCost(cars, model));
     return ok(train);
+  }
+
+  /**
+   * What changing a train to `model` would cost: the new train's price less the usual refund on the
+   * old one (negative: money back). It must be standing at a platform with no more aboard than the
+   * new model holds.
+   */
+  modelChangeCost(trainId: number, model: ModelId): Result<number> {
+    const train = this.trains.find((t) => t.id === trainId);
+    if (!train) return fail("No such train");
+    if (train.railway) return fail(`${train.name} belongs to the railway`);
+    if (train.model === model) return fail(`${train.name} is a ${MODELS[model].name} already`);
+    const why = this.modelReason(model, train.kind);
+    if (why) return fail(why);
+    if (train.status !== "dwelling" && train.status !== "idle") return fail(`${train.name} can change model only while standing at a platform`);
+    const holds = MODELS[model].perCar * train.cars;
+    const aboard = train.kind === "passenger" ? this.ridersAboard(train) : train.cargo;
+    if (aboard > holds) return fail(`${aboard} ${train.kind === "passenger" ? "riders are" : "t is"} aboard; a ${MODELS[model].name} holds ${holds}`);
+    return ok(trainCost(train.cars, model) - trainRefund(train.cars, train.model));
+  }
+
+  changeModel(trainId: number, model: ModelId): Result<number> {
+    const cost = this.modelChangeCost(trainId, model);
+    if (!cost.ok) return cost;
+    const why = this.unaffordable(cost.value);
+    if (why) return fail(why);
+    const train = this.trains.find((t) => t.id === trainId)!;
+    train.model = model;
+    this.spend(cost.value);
+    this.version++;
+    return cost;
   }
 
   /**
@@ -891,8 +937,8 @@ export class World implements TrainWorld {
     return ok(train);
   }
 
-  private placeTrain(station: Station, cars: number, kind: TrainKind, color: number): Train {
-    const train = createTrainAt(this.nextTrainId++, color, cars, kind, station.tiles, station.axis === "x" ? E : S);
+  private placeTrain(station: Station, cars: number, kind: TrainKind, color: number, model: ModelId = defaultModel(kind)): Train {
+    const train = createTrainAt(this.nextTrainId++, color, cars, kind, station.tiles, station.axis === "x" ? E : S, model);
     // A train starts out as having last called where it was placed.
     train.lastTownId = station.townId;
     this.trains.push(train);
@@ -906,7 +952,7 @@ export class World implements TrainWorld {
     if (i < 0) return fail("No such train");
     if (this.trains[i]!.railway) return fail(`${this.trains[i]!.name} belongs to the railway`);
     const [train] = this.trains.splice(i, 1);
-    const refund = this.money === null ? 0 : trainRefund(train!.cars);
+    const refund = this.money === null ? 0 : trainRefund(train!.cars, train!.model);
     this.spend(-refund);
     this.version++;
     return ok(refund);
@@ -1056,7 +1102,7 @@ export class World implements TrainWorld {
   }
 
   seats(train: Train): number {
-    return train.kind === "passenger" ? train.cars * SEATS_PER_CAR : 0;
+    return train.kind === "passenger" ? train.cars * MODELS[train.model].perCar : 0;
   }
 
   /** New riders at each town's passenger stations, shared between them; the overflow goes home at once. */
@@ -1168,8 +1214,8 @@ export class World implements TrainWorld {
   private closeHour(at: number): void {
     for (const train of this.trains) {
       if (train.railway || train.status === "idle" || this.money === null) continue;
-      this.charge("running", runningCost(train.cars));
-      train.stats.today.running += runningCost(train.cars);
+      this.charge("running", runningCost(train.cars, train.model));
+      train.stats.today.running += runningCost(train.cars, train.model);
     }
     for (const town of this.towns) {
       const service = serviceOf(town.rating);

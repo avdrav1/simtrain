@@ -6,6 +6,8 @@
  * shrinks. Every number here is a balance choice; tests pin the behaviour, not the values.
  */
 
+import { MODELS, type ModelId } from "./models";
+
 /** People living in each storey of a town's buildings. */
 export const PEOPLE_PER_STOREY = 10;
 /** Share of a town's people who set out by train each game hour, rounded up, from a town with a passenger station. */
@@ -14,8 +16,8 @@ export const RIDERS_PER_PERSON_HOUR = 0.03;
 export const MAX_WAITING = 300;
 /** Minutes a rider waits for a train before giving up: four game hours, two real minutes at 1×. */
 export const PATIENCE = 240;
-/** Riders in each passenger car. */
-export const SEATS_PER_CAR = 40;
+/** Riders in each car of a Local, the first passenger train; other models differ (see models.ts). */
+export const SEATS_PER_CAR = MODELS.local.perCar;
 
 /** A fare is a flat part plus a part per tile, straight line, between the two stations. */
 export const FARE_BASE = 100;
@@ -23,9 +25,6 @@ export const FARE_PER_TILE = 8;
 /** Paid per tonne of materials a train of the player's unloads at a town's freight station. */
 export const FREIGHT_PAY_PER_TONNE = 1_000;
 
-/** Hourly cost of a train that is not standing idle: a part for the engine and a part per car. */
-export const RUNNING_COST_BASE = 2_500;
-export const RUNNING_COST_PER_CAR = 1_500;
 /** Charged at midnight for each tile of the player's track and each of the player's stations. */
 export const UPKEEP_PER_TRACK_TILE = 100;
 export const UPKEEP_PER_STATION = 2_000;
@@ -63,9 +62,10 @@ export function fare(distance: number): number {
   return Math.round(FARE_BASE + FARE_PER_TILE * distance);
 }
 
-/** Hourly cost of running a train of `cars` cars. */
-export function runningCost(cars: number): number {
-  return RUNNING_COST_BASE + RUNNING_COST_PER_CAR * cars;
+/** Hourly cost of running a train of `cars` cars of `model` (a Local or Hauler unless said). */
+export function runningCost(cars: number, model: ModelId = "local"): number {
+  const m = MODELS[model];
+  return m.running + m.runningPerCar * cars;
 }
 
 /** One day's takings and spending, by kind. Building and selling are kept apart from running the railway. */

@@ -22,6 +22,7 @@ import {
 import { SHOWCASE_FUNDS } from "../sim/scenario";
 import { Coach, type Target, type TourStop } from "./coach";
 import { type LineReport, formatMinutes, lineReport } from "./lines";
+import { MODELS, type ModelId, defaultModel, modelSummary, modelsOf } from "../sim/models";
 import { type Objectives, type Step, type StepAction, objectives, playerStations } from "./objectives";
 import { MAX_SEED, MONEY_PRESETS, type ScenarioChoice, type ScenarioMode, parseMoney, parseSeed, scenarioQuery } from "./scenario";
 
@@ -107,6 +108,9 @@ export class Hud {
   private readonly stationKindSelect: HTMLSelectElement;
   private readonly carsSelect: HTMLSelectElement;
   private readonly kindSelect: HTMLSelectElement;
+  private readonly modelSelect: HTMLSelectElement;
+  /** What the model list was built for: kind and which models were on sale. */
+  private modelsFor = "";
   private readonly clock: HTMLSpanElement;
   private readonly funds: HTMLButtonElement;
   private readonly goalChip: HTMLButtonElement;
@@ -186,11 +190,16 @@ export class Hud {
       [el("option", { value: "passenger" }, ["Passenger"]), el("option", { value: "freight" }, ["Freight"])],
     );
     this.kindSelect.value = ui.trainKind;
+    this.modelSelect = el("select", {
+      title: "Model of train",
+      onchange: () => (ui.models[ui.trainKind] = this.modelSelect.value as ModelId),
+    });
     toolbar.append(
       el("span", { className: "sep" }),
       this.stationKindSelect,
       this.turnButton,
       this.kindSelect,
+      this.modelSelect,
       this.carsSelect,
       el("span", { className: "sep" }),
     );
@@ -769,6 +778,8 @@ export class Hud {
     if (this.kindSelect.value !== this.ui.trainKind) this.kindSelect.value = this.ui.trainKind;
     this.carsSelect.hidden = this.ui.tool !== "train";
     this.kindSelect.hidden = this.ui.tool !== "train";
+    this.modelSelect.hidden = this.ui.tool !== "train";
+    if (this.ui.tool === "train") this.syncModels();
     this.clock.textContent = formatDateTime(this.world.time);
     const money = this.world.money;
     this.funds.textContent = money === null ? "" : `${formatMoney(money)}${this.world.loan > 0 ? ` · owe ${formatMoney(this.world.loan)}` : ""}`;
@@ -995,9 +1006,11 @@ export class Hud {
     this.panel.append(
       el("h2", {}, [swatch, train.name]),
       el("div", { className: "meta" }, [
-        `${freight ? "Freight" : "Passenger"} train, ${train.cars} car${train.cars > 1 ? "s" : ""}`,
-        this.world.money === null ? "" : `, ${formatMoney(runningCost(train.cars))} an hour to run`,
+        `${MODELS[train.model].name} ${freight ? "freight" : "passenger"} train, ${train.cars} car${train.cars > 1 ? "s" : ""}: `,
+        modelSummary(MODELS[train.model], train.cars),
+        this.world.money === null ? "" : `, ${formatMoney(runningCost(train.cars, train.model))} an hour to run`,
       ]),
+      this.modelChanger(train),
       status,
       cargo,
       performance.element,
@@ -1020,7 +1033,7 @@ export class Hud {
             if (result.ok && this.world.money !== null) this.controller.say(`${train.name} sold for ${formatMoney(result.value)}`);
             this.controller.select(null);
           },
-        }, [this.world.money === null ? "Remove train" : `Sell train (${formatMoney(trainRefund(train.cars))})`]),
+        }, [this.world.money === null ? "Remove train" : `Sell train (${formatMoney(trainRefund(train.cars, train.model))})`]),
       ]),
     );
   }
@@ -1258,6 +1271,65 @@ export class Hud {
     );
   }
 
+  /** The Train tool's model list, rebuilt when the kind changes or a model comes on sale. */
+  private syncModels(): void {
+    const kind = this.ui.trainKind;
+    const models = modelsOf(kind);
+    const key = `${kind}:${models.map((m) => this.world.modelUnlocked(m.id)).join(",")}`;
+    if (key !== this.modelsFor) {
+      this.modelsFor = key;
+      this.modelSelect.replaceChildren(
+        ...models.map((m) =>
+          el("option", { value: m.id, disabled: !this.world.modelUnlocked(m.id) }, [
+            this.world.modelUnlocked(m.id) ? m.name : `${m.name} (Day ${m.unlockDay})`,
+          ]),
+        ),
+      );
+    }
+    if (!this.world.modelUnlocked(this.ui.models[kind])) this.ui.models[kind] = defaultModel(kind);
+    if (this.modelSelect.value !== this.ui.models[kind]) this.modelSelect.value = this.ui.models[kind];
+  }
+
+  /** Change a train to another model of its kind, while it stands at a platform, for the difference in price. */
+  private modelChanger(train: Train): HTMLElement {
+    if (train.railway) return el("span");
+    const others = modelsOf(train.kind).filter((m) => m.id !== train.model);
+    const pick = el(
+      "select",
+      { title: "Model to change to" },
+      others.map((m) =>
+        el("option", { value: m.id, disabled: !this.world.modelUnlocked(m.id) }, [
+          `${m.name}: ${modelSummary(m, train.cars)}${this.world.modelUnlocked(m.id) ? "" : ` (from Day ${m.unlockDay})`}`,
+        ]),
+      ),
+    );
+    pick.value = others.find((m) => this.world.modelUnlocked(m.id))?.id ?? "";
+    const go = el("button", {
+      onclick: () => {
+        const result = this.world.changeModel(train.id, pick.value as ModelId);
+        if (!result.ok) {
+          this.controller.refuse(result.reason);
+          return;
+        }
+        this.controller.say(
+          `${train.name} is now a ${MODELS[train.model].name}${this.world.money === null ? "" : result.value >= 0 ? `, for ${formatMoney(result.value)}` : `, with ${formatMoney(-result.value)} back`}`,
+        );
+        this.controller.sound.play("train");
+      },
+    }, ["Change model"]);
+    const price = el("span", { className: "meta" });
+    const refresh = () => {
+      const cost = this.world.modelChangeCost(train.id, pick.value as ModelId);
+      price.textContent = !cost.ok ? cost.reason : this.world.money === null ? "" : cost.value >= 0 ? `costs ${formatMoney(cost.value)}` : `${formatMoney(-cost.value)} back`;
+      go.disabled = !cost.ok;
+    };
+    pick.onchange = refresh;
+    // Whether it may change depends on where it is, so keep the price line current.
+    const timer = setInterval(() => (pick.isConnected ? refresh() : clearInterval(timer)), 500);
+    refresh();
+    return others.length === 0 ? el("span") : el("div", { className: "model-change" }, [pick, go, price]);
+  }
+
   /** A train's stops in order, with repeats squeezed out: "Ashford ⇄ Brookvale ⇄ Cedar Hill". */
   private routeText(train: Train): string {
     const names: string[] = [];
@@ -1441,3 +1513,6 @@ function setFlag(key: string): void {
     // Only a convenience: the tour shows again next time.
   }
 }
+
+/** "40 seats a car, normal speed" and so on. */
+

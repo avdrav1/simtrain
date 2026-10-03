@@ -4,6 +4,7 @@ import { type Dir, E, N, S, W } from "../sim/dir";
 import { CAR_LENGTH, type TrainKind, pointBehindHead } from "../sim/train";
 import { type Axis, COSTS, World, trainCost } from "../sim/world";
 import { runningCost } from "../sim/economy";
+import { MODELS, type ModelId, modelSummary } from "../sim/models";
 import { formatMoney } from "./format";
 import type { Sound } from "./sound";
 
@@ -25,6 +26,8 @@ export interface UiState {
   stationTurn: number;
   cars: number;
   trainKind: TrainKind;
+  /** Model chosen for new trains of each kind. */
+  models: Record<TrainKind, ModelId>;
   speed: number;
   paused: boolean;
   selection: Selection;
@@ -174,11 +177,14 @@ export class Controller {
         break;
       }
       case "train": {
-        const running = world.money === null ? "" : `, runs ${formatMoney(runningCost(this.ui.cars))} an hour`;
-        const price = `${this.ui.cars}-car ${this.ui.trainKind} train ${formatMoney(trainCost(this.ui.cars))}${running}`;
+        const model = this.ui.models[this.ui.trainKind];
+        const running = world.money === null ? "" : `, runs ${formatMoney(runningCost(this.ui.cars, model))} an hour`;
+        const price = `${this.ui.cars}-car ${MODELS[model].name} (${MODELS[model].blurb.toLowerCase()}): ${modelSummary(MODELS[model], this.ui.cars)}, ${formatMoney(trainCost(this.ui.cars, model))}${running}`;
         const stationId = hover ? world.stationOf[world.index(hover.x, hover.y)]! : -1;
         hint =
-          stationId < 0 ? `${price}: click a station` : (world.checkTrain(stationId, this.ui.cars, this.ui.trainKind) ?? price);
+          stationId < 0
+            ? `${price}: click a station`
+            : (world.checkTrain(stationId, this.ui.cars, this.ui.trainKind, model) ?? price);
         break;
       }
       case "signal": {
@@ -285,7 +291,7 @@ export class Controller {
       this.refuse("Tap a station to place a train");
       return;
     }
-    const result = this.world.addTrain(stationId, this.ui.cars, this.ui.trainKind);
+    const result = this.world.addTrain(stationId, this.ui.cars, this.ui.trainKind, this.ui.models[this.ui.trainKind]);
     if (!result.ok) {
       this.refuse(result.reason);
       return;
