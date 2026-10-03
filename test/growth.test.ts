@@ -168,7 +168,8 @@ describe("showcase money", () => {
   });
 
   it("goes bankrupt with no goal in play, and carries on", () => {
-    const { world } = createShowcase(5, undefined, false, 0);
+    // Deep enough in debt that two days' takings can't get it out.
+    const { world } = createShowcase(5, undefined, false, -5_000_000);
     for (let i = 0; i < 3 * 24 * 60 * 4; i++) world.step(0.25);
     expect(world.bankruptAt).not.toBeNull();
     expect(world.goal).toBeNull();

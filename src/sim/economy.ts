@@ -21,7 +21,7 @@ export const SEATS_PER_CAR = 40;
 export const FARE_BASE = 100;
 export const FARE_PER_TILE = 8;
 /** Paid per tonne of materials a train of the player's unloads at a town's freight station. */
-export const FREIGHT_PAY_PER_TONNE = 400;
+export const FREIGHT_PAY_PER_TONNE = 1_000;
 
 /** Hourly cost of a train that is not standing idle: a part for the engine and a part per car. */
 export const RUNNING_COST_BASE = 2_500;
