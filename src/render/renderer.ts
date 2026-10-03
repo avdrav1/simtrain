@@ -3,6 +3,7 @@ import { type Dir, edgesOf, opposite } from "../sim/dir";
 import { FACTORY_CATCHMENT, FACTORY_SIZE, type Factory } from "../sim/industry";
 import { CAR_LENGTH, type Train, WAGON_CAPACITY, pointBehindHead, segPoint } from "../sim/train";
 import { CATCHMENT, INTERCHANGE_REACH, type Station, type World } from "../sim/world";
+import { PATIENCE, type Service, serviceOf } from "../sim/economy";
 import { drawBuilding } from "./buildings";
 import { toScreen } from "./iso";
 
@@ -58,6 +59,12 @@ const STATION_LABEL_RISE = 50;
 const TOWN_OUTLINE = 0xfff2c4;
 const FACTORY_OUTLINE = 0xffb562;
 const DEPOT_OUTLINE = 0x9ecbff;
+const RIDERS_PER_FIGURE = 5;
+const MAX_FIGURES = 18;
+const CROWD_CALM = 0x8fe08f;
+const CROWD_RESTLESS = 0xffc04d;
+const CROWD_LEAVING = 0xff6b5b;
+const SERVICE_COLORS: Record<Service, number> = { good: 0x5fd35f, fair: 0xffc04d, poor: 0xff5b4d, none: 0x9aa0a6 };
 const LABEL_FONT = "system-ui, sans-serif";
 /** Pixel height of a car body above the rails. */
 const CAR_HEIGHT = 7;
@@ -99,6 +106,8 @@ export class Renderer {
   /** Stockpiled materials; redrawn every frame because stock changes without World.version moving. */
   private readonly materialLayer = new Graphics();
   private readonly overlayLayer = new Graphics();
+  /** Riders waiting on platforms and each town's service dot; redrawn every frame. */
+  private readonly crowdLayer = new Graphics();
   private readonly trainLayer = new Graphics();
   private readonly labelLayer = new Container();
   private drawnVersion = -1;
@@ -113,6 +122,7 @@ export class Renderer {
       this.trackLayer,
       this.objectLayer,
       this.materialLayer,
+      this.crowdLayer,
       this.overlayLayer,
       this.trainLayer,
       this.labelLayer,
@@ -138,6 +148,7 @@ export class Renderer {
       this.drawnBuildings = this.world.buildingsVersion;
     }
     this.drawMaterials();
+    this.drawCrowds();
     this.drawOverlay(overlay);
     this.drawTrains(overlay.selectedTrainId);
     for (const { station, label } of this.stockLabels) {
@@ -391,6 +402,39 @@ export class Renderer {
       g.moveTo(a.x, a.y).lineTo(b.x, b.y);
     }
     g.stroke({ width: 4, color: 0xc0392b });
+  }
+
+  /**
+   * A figure on the platform for every five riders waiting, up to eighteen, coloured by how long the
+   * longest has waited: green, then amber, then red as they near giving up. Above each town's name,
+   * a dot in the colour of its service.
+   */
+  private drawCrowds(): void {
+    const g = this.crowdLayer.clear();
+    const w = this.world.width;
+    for (const station of this.world.stations.values()) {
+      if (station.kind !== "passenger" || station.waiting.length === 0) continue;
+      const count = this.world.waitingAt(station);
+      const figures = Math.min(MAX_FIGURES, Math.ceil(count / RIDERS_PER_FIGURE));
+      const waited = (this.world.time - station.waiting[0]!.since) / PATIENCE;
+      const color = waited < 0.5 ? CROWD_CALM : waited < 0.8 ? CROWD_RESTLESS : CROWD_LEAVING;
+      const first = station.tiles[0]!;
+      const [x0, y0] = [first % w, Math.floor(first / w)];
+      for (let i = 0; i < figures; i++) {
+        // Along the platform's front edge, three rows deep.
+        const along = (Math.floor(i / 3) + 0.5) * (station.tiles.length / Math.ceil(figures / 3));
+        const across = 0.72 + (i % 3) * 0.1;
+        const p = station.axis === "x" ? toScreen(x0 + along, y0 + across) : toScreen(x0 + across, y0 + along);
+        g.roundRect(p.x - 2.5, p.y - 10, 5, 9, 1.5).fill(color).stroke({ width: 1, color: 0x1b1f24 });
+        g.circle(p.x, p.y - 12.5, 2.6).fill(color).stroke({ width: 1, color: 0x1b1f24 });
+      }
+    }
+    for (const town of this.world.towns) {
+      if (town.rating === null) continue;
+      const p = toScreen(town.x + 0.5, town.y + 0.5);
+      // Clear above the town's name.
+      g.circle(p.x, p.y - 68, 6).fill(SERVICE_COLORS[serviceOf(town.rating)]).stroke({ width: 2, color: 0x1b1f24 });
+    }
   }
 
   private drawOverlay(overlay: Overlay): void {

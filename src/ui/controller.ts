@@ -3,6 +3,7 @@ import type { Overlay, Renderer } from "../render/renderer";
 import { type Dir, E, N, S, W } from "../sim/dir";
 import { CAR_LENGTH, type TrainKind, pointBehindHead } from "../sim/train";
 import { type Axis, COSTS, World, trainCost } from "../sim/world";
+import { runningCost } from "../sim/economy";
 import { formatMoney } from "./format";
 import type { Sound } from "./sound";
 
@@ -11,6 +12,8 @@ export type Selection =
   | { kind: "train"; id: number }
   | { kind: "station"; id: number }
   | { kind: "factory"; id: number }
+  | { kind: "town"; id: number }
+  | { kind: "finances"; id: 0 }
   | null;
 
 /** UI state shared between the canvas controller and the HTML HUD. */
@@ -170,7 +173,8 @@ export class Controller {
         break;
       }
       case "train": {
-        const price = `${this.ui.cars}-car ${this.ui.trainKind} train ${formatMoney(trainCost(this.ui.cars))}`;
+        const running = world.money === null ? "" : `, runs ${formatMoney(runningCost(this.ui.cars))} an hour`;
+        const price = `${this.ui.cars}-car ${this.ui.trainKind} train ${formatMoney(trainCost(this.ui.cars))}${running}`;
         const stationId = hover ? world.stationOf[world.index(hover.x, hover.y)]! : -1;
         hint =
           stationId < 0 ? `${price}: click a station` : (world.checkTrain(stationId, this.ui.cars, this.ui.trainKind) ?? price);
@@ -451,8 +455,15 @@ export class Controller {
     // A tile is never both platform and yard, so the larger is the station on it, if any.
     const stationId = tile >= 0 ? Math.max(this.world.stationOf[tile]!, this.world.yardOf[tile]!) : -1;
     const factoryId = tile >= 0 ? this.world.factoryOf[tile]! : -1;
+    const townId = tile >= 0 ? this.world.buildingOf[tile]! : -1;
     this.select(
-      stationId >= 0 ? { kind: "station", id: stationId } : factoryId >= 0 ? { kind: "factory", id: factoryId } : null,
+      stationId >= 0
+        ? { kind: "station", id: stationId }
+        : factoryId >= 0
+          ? { kind: "factory", id: factoryId }
+          : townId >= 0
+            ? { kind: "town", id: townId }
+            : null,
     );
   }
 

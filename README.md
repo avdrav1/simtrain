@@ -28,9 +28,9 @@ Every new game places five towns, two factories and the railway's main line, whi
 - There are two kinds of station. **Passenger** trains stop only at passenger stations and **freight** trains only at freight stations.
 - A station **serves** a town when any platform tile is within 4 tiles of the town centre. The Station tool outlines that area, and the station takes the town's name ("Kingsbury", or "Kingsbury Freight" for a freight station).
 - Houses, factories and freight yards block track and stations.
-- **Money:** there is no income yet, so the starting funds are all you get. Track costs $5,000 per new tile-to-tile connection, plus $2,000 for each wooded tile cleared. A passenger station is $50,000, a freight station $70,000 with its yard. A train, passenger or freight, is $60,000 + $40,000 per car. Selling a train refunds half its price; demolition is free and refunds nothing. Anything you can't afford is refused.
-- **Losing:** the only way to lose is the deadline. Running out of money means you can't finish, so the game ends at the deadline.
-- **Every map can be won.** The generator builds a simple reference network (one station per town, one line, one train, kept off the main line but for one crossing, as yours must be) on a scratch copy, runs it alongside the Main Line train, checks that it wins in time, and sets the funds to 1.5× its cost.
+- **Money:** you start with about enough for a first line and a train; fares and freight pay for the rest (see *Passengers and money*). Track costs $5,000 per new tile-to-tile connection, plus $2,000 for each wooded tile cleared. A passenger station is $50,000, a freight station $70,000 with its yard. A train, passenger or freight, is $60,000 + $40,000 per car. Selling a train refunds half its price; demolition is free and refunds nothing. Anything you can't afford is refused.
+- **Losing:** the deadline passes with towns unconnected, or the company goes bankrupt: in the red at two midnights in a row while the goal is in play. After the goal is won the game carries on as a business.
+- **Every map can be won.** The generator builds a simple reference network (one station per town, one line, one train, kept off the main line but for one crossing, as yours must be) on a scratch copy, runs it alongside the Main Line train, its train out along the line and back, and checks that it wins in time. The funds are the least multiple of its cost (from 1.15×, in steps of 0.1) with which it wins and is still out of the red at the deadline, fares, running costs and upkeep included.
 - After you win or lose you can keep playing the same map without a goal.
 
 ## Materials, freight and growing towns
@@ -49,6 +49,20 @@ Freight is optional for the goal. Materials come from the factories on the map, 
 - Bulldozing a station loses its stockpile. Selling a train loses its load.
 - **On the map**, materials are plain white cubes, as in A-Train: one per 10 t, stacked on the station's yard, with the exact tonnage above the station's name. Freight wagons carry their load as cubes too.
 - **Buildings** look different by height: one storey is a house with a pitched roof (some with chimneys), two a terrace or small block, three a brick or stone block (some L-shaped) with plant on the roof, four a tower on a podium or with a setback, some with a mast. Shapes, sizes and colours vary from tile to tile but never change for a given building (`src/render/buildings.ts`).
+
+## Passengers and money
+
+Numbers live in `src/sim/economy.ts`; they are balance choices, and the tests pin behaviour rather than values.
+
+- **Riders:** each storey of a town's buildings houses 10 people. Every game hour a town with a passenger station sends 3% of its people (rounded up) to its passenger stations, shared between them. A station holds 300; more go home at once.
+- Riders wait on the platform, oldest first, and **give up after 4 game hours** (2 real minutes at 1×). Those count against the town.
+- A passenger train standing at a stop lets off riders bound for this town, then takes the longest-waiting riders, 40 to a car, if it goes on to another town. Riders get off at the train's next stop in a different town from where they boarded and pay **$100 + $8 a tile**, straight line between the stations.
+- **Costs:** a train that isn't idle costs $2,500 + $1,500 a car each game hour. At midnight, upkeep is $100 a tile of your track and $2,000 a station (the main line and its stations are the railway's). Towns pay $400 a tonne for materials your freight trains unload at their freight stations.
+- **Loans** come in $500,000 steps up to $2,000,000, at 1% interest a day, from the Finances panel (tap your money). Finances shows today's and yesterday's fares, freight, running costs, upkeep and interest, and the running profit.
+- **Service rating:** each town with a passenger station has a rating from 0 to 1, starting at 0.5. Each hour with riders served or lost it moves a fifth of the way towards that hour's score: the share served, less up to half for long waits. Good is 0.7 and up, Fair 0.4 and up, Poor below.
+- The rating sets the **pace of building**: Good builds a job every 15 minutes (with materials), Fair or no passenger station every 30, Poor not at all. Below 0.2 for 12 hours, a town loses a storey every 2 hours, tallest and outermost first, never below the storeys it started with.
+- **On the map**, waiting riders stand on the platform, one figure per 5 up to 18, green, amber and then red as they near giving up; a dot above each town's name shows its service. Tap a town's houses for its people, riders and growth.
+- Showcases have no money, but riders, ratings and their effect on growth all run; a developed showcase's towns never shrink below the size they start at.
 
 ## Saving
 
@@ -113,6 +127,6 @@ test/        vitest, simulation only
 2. Goal: connect the towns on a budget ← done
 3. Save/load ← done
 4. Materials: factories produce, freight trains carry, stations stockpile ← done
-5. City growth that uses up stockpiles ← done (towns build from delivered materials); passengers from population
-6. Income: fares, running costs, loans, yearly close, bankruptcy
+5. City growth that uses up stockpiles ← done (towns build from delivered materials); passengers from population ← done (riders to any other town; not yet to particular towns)
+6. Income: fares, running costs, loans, bankruptcy ← done (daily books; no yearly close yet)
 7. Subsidiaries, day/night timetables

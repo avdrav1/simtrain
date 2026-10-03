@@ -6,6 +6,19 @@ import { type FreightAction, MAX_CARS, type Train, type TrainKind, cargoCapacity
 import { COSTS, type GoalStatus, type Station, type StopInput, type World, trainCost, trainRefund } from "../sim/world";
 import { type Controller, STATION_TURNS, type Tool, type UiState } from "./controller";
 import { formatMoney } from "./format";
+import {
+  LOAN_INTEREST_PER_DAY,
+  LOAN_LIMIT,
+  LOAN_STEP,
+  type Ledger,
+  PATIENCE,
+  SEATS_PER_CAR,
+  SHRINK_AFTER,
+  type Service,
+  operatingProfit,
+  runningCost,
+  serviceOf,
+} from "../sim/economy";
 import { Coach, type Target, type TourStop } from "./coach";
 import { type Objectives, type Step, type StepAction, objectives, playerStations } from "./objectives";
 
@@ -21,6 +34,12 @@ const MESSAGE_MS = 4000;
 const FREIGHT_LABELS: Record<FreightAction, string> = { none: "—", load: "Load", unload: "Unload" };
 /** Screen direction of each grid direction (N, E, S, W) in the isometric view. */
 const YARD_ARROWS: Readonly<Record<Dir, string>> = ["↗", "↘", "↙", "↖"];
+const SERVICE_LABEL: Record<Service, string> = {
+  good: "Good service",
+  fair: "Fair service",
+  poor: "Poor service",
+  none: "No passenger service",
+};
 /** Remembers whether the player folded the goal checklist away. */
 const GUIDE_FOLDED_KEY = "simtrain.guide.folded";
 /** Set once the player has finished or skipped the tour, so later new games only get a short welcome. */
@@ -83,7 +102,7 @@ export class Hud {
   private readonly carsSelect: HTMLSelectElement;
   private readonly kindSelect: HTMLSelectElement;
   private readonly clock: HTMLSpanElement;
-  private readonly funds: HTMLSpanElement;
+  private readonly funds: HTMLButtonElement;
   private readonly goalChip: HTMLButtonElement;
   private readonly hint: HTMLDivElement;
   private readonly message: HTMLDivElement;
@@ -113,6 +132,9 @@ export class Hud {
   private live: (() => void) | null = null;
   /** What the panel was last built for; rebuilt when this changes. */
   private panelKey = "";
+  /** Today's takings when last looked, and whether the money was in the red, for the money sounds. */
+  private lastTakings = 0;
+  private wasRed = false;
   /** Goal status last seen, so the end screen shows once, when it changes. */
   private seenGoalStatus: GoalStatus | null;
 
@@ -178,7 +200,11 @@ export class Hud {
       toolbar.append(button);
     }
     this.clock = el("span", { className: "clock" });
-    this.funds = el("span", { className: "funds", title: "Cash in hand. There is no income yet." });
+    this.funds = el("button", {
+      className: "funds",
+      title: "Cash in hand: tap for your finances",
+      onclick: () => controller.select({ kind: "finances", id: 0 }),
+    });
     this.goalChip = el("button", {
       className: "goal",
       title: "Show or hide the goal checklist",
@@ -210,6 +236,7 @@ export class Hud {
       menuItem("Export", "Download this game as a file", () => actions.exportFile()),
       menuItem("Import", "Load a game from a file", () => fileInput.click()),
       menuItem("New game", "Start again on a new map", () => actions.newGame()),
+      menuItem("Finances", "Takings, costs and loans", () => controller.select({ kind: "finances", id: 0 })),
       menuItem("Take the tour", "A quick look round the controls", () => this.startTour(true)),
       menuItem("How to play", "The goal, controls and rules", () => this.showIntro()),
     );
@@ -280,11 +307,12 @@ export class Hud {
     const more = connected > this.connectedCount;
     this.connectedCount = connected;
     if (more && this.world.goal?.status === "playing") this.controller.sound.play("connected");
-    const done = new Set([...obj.steps, obj.bonus].filter((s) => s.done).map((s) => s.id));
+    const all = [...obj.steps, ...(obj.profit ? [obj.profit] : []), obj.bonus, obj.service];
+    const done = new Set(all.filter((s) => s.done).map((s) => s.id));
     const before = this.doneSteps;
     this.doneSteps = done;
     if (!before) return;
-    const fresh = [...obj.steps, obj.bonus].filter((s) => s.done && !before.has(s.id));
+    const fresh = all.filter((s) => s.done && !before.has(s.id));
     // The walkthrough steps can tick together when the first train runs; name only the last.
     const last = fresh.at(-1);
     if (!last) return;
@@ -322,7 +350,11 @@ export class Hud {
     list.append(allItem);
     if (goal.status === "won") list.append(el("li", { className: "done won" }, ["You won! Keep building, or start a new game from the Game menu."]));
     if (goal.status === "lost") list.append(el("li", { className: "lost" }, ["Time ran out. You can keep playing this map without a goal."]));
-    if (walkthrough.every((s) => s.done)) list.append(this.stepItem(obj.bonus, !obj.bonus.done, liveTrains, true));
+    if (walkthrough.every((s) => s.done)) {
+      if (obj.profit) list.append(this.stepItem(obj.profit, !obj.profit.done && all.done, liveTrains));
+      list.append(this.stepItem(obj.bonus, !obj.bonus.done, liveTrains, true));
+      list.append(this.stepItem(obj.service, !obj.service.done, liveTrains, true));
+    }
 
     const help = el("button", { className: "link", onclick: () => this.showIntro() }, ["How to play"]);
     this.guide.append(list, el("div", { className: "guide-foot" }, [help]));
@@ -415,8 +447,13 @@ export class Hud {
         more("The main line", [
           `The main line runs off the map at both ends and belongs to the railway. Its ${railway?.name ?? "Main Line"} train brings materials in from off the map and unloads them at ${depot?.name ?? "its depot"}, from where they go on to any freight station of yours within 3 tiles of it: an interchange, outlined in blue while the Station tool is selected. Your trains can't run on the main line or call at its stations; your track can cross it, straight across, but can't join it.`,
         ]),
+        more("Passengers and service", [
+          `People in a town with a passenger station set out by train every hour, more from bigger towns. They wait on the platform and give up after ${PATIENCE / 60} hours if no train comes. A train seats ${SEATS_PER_CAR} a car; riders get off at its next stop in another town and pay a fare by the distance.`,
+          "Each town has a service rating. Good service lets it grow at full pace with materials, fair at half pace, and poor not at all; poor service for long and it starts to shrink. Tap a town's houses to see how it is doing.",
+        ]),
         more("Money", [
-          `You have ${formatMoney(goal.startingFunds)} and no income yet. Track costs ${formatMoney(COSTS.track)} a tile (+${formatMoney(COSTS.clearing)} to clear woods), passenger stations ${formatMoney(COSTS.station)}, freight stations ${formatMoney(COSTS.freightStation)}, a 1-car train ${formatMoney(trainCost(1))}. Removing a train refunds half its price; demolition refunds nothing.`,
+          `You have ${formatMoney(goal.startingFunds)}: about enough for a first line and a train, so the fares have to pay for the rest. Track costs ${formatMoney(COSTS.track)} a tile (+${formatMoney(COSTS.clearing)} to clear woods), passenger stations ${formatMoney(COSTS.station)}, freight stations ${formatMoney(COSTS.freightStation)}, a 1-car train ${formatMoney(trainCost(1))}. Removing a train refunds half its price; demolition refunds nothing.`,
+          `Running a train costs ${formatMoney(runningCost(1))} an hour for one car, more for longer ones; track and stations cost upkeep every midnight. Towns pay for the materials you deliver. Borrow from Finances (tap your money) if you need to. Two midnights in a row in the red and the company is bankrupt.`,
         ]),
         "The clock is stopped while this is open. You can build while paused.",
       ],
@@ -474,7 +511,7 @@ export class Hud {
           },
           {
             title: "Money and time",
-            text: `You have ${formatMoney(goal.startingFunds)} and no income yet. The yellow counter shows how many towns are connected and how long is left.`,
+            text: `You have ${formatMoney(goal.startingFunds)}: fares come in as trains carry people between towns, and running trains costs money every hour. Tap your money for the books. The yellow counter shows how many towns are connected and how long is left.`,
             target: () => [this.funds, this.goalChip],
           },
           {
@@ -561,9 +598,15 @@ export class Hud {
     const total = this.world.towns.length;
     const body =
       status === "won"
-        ? [`Every town is connected, on ${when}, with ${formatMoney(this.world.money ?? 0)} left of ${formatMoney(goal.startingFunds)}.`]
-        : [`Time ran out at the end of Day ${goal.deadlineDay} with ${goal.connected.length} of ${total} towns connected.`];
-    this.openModal(status === "won" ? "All towns connected!" : "Time's up", [...body, "You can keep playing this map without a goal, or start a new one."], [
+        ? [
+            `Every town is connected, on ${when}, with ${formatMoney(this.world.money ?? 0)} in hand. The railway is yours to run: keep the towns well served and the books in the black.`,
+          ]
+        : goal.bankrupt
+          ? [`The company spent two midnights in a row in the red and went bankrupt on ${when}, with ${goal.connected.length} of ${total} towns connected.`]
+          : [`Time ran out at the end of Day ${goal.deadlineDay} with ${goal.connected.length} of ${total} towns connected.`];
+    const title = status === "won" ? "All towns connected!" : goal.bankrupt ? "Bankrupt" : "Time's up";
+    const after = status === "won" ? "Keep playing, or start a new map." : "You can keep playing this map without a goal, or start a new one.";
+    this.openModal(title, [...body, after], [
       el("button", { onclick: () => this.closeModal(true) }, ["Keep playing"]),
       el("button", { className: "primary", onclick: () => this.actions.newGame() }, ["New game"]),
     ]);
@@ -600,8 +643,11 @@ export class Hud {
     this.carsSelect.hidden = this.ui.tool !== "train";
     this.kindSelect.hidden = this.ui.tool !== "train";
     this.clock.textContent = formatDateTime(this.world.time);
-    this.funds.textContent = this.world.money === null ? "" : formatMoney(this.world.money);
-    this.funds.hidden = this.world.money === null;
+    const money = this.world.money;
+    this.funds.textContent = money === null ? "" : `${formatMoney(money)}${this.world.loan > 0 ? ` · owe ${formatMoney(this.world.loan)}` : ""}`;
+    this.funds.hidden = money === null;
+    this.funds.classList.toggle("red", money !== null && money < 0);
+    this.moneySounds();
     this.goalChip.textContent = this.goalText();
     this.goalChip.hidden = this.world.goal === null;
     this.hint.textContent = this.ui.hint ?? "";
@@ -629,6 +675,7 @@ export class Hud {
     if (sel?.kind === "train" && !this.world.trains.some((t) => t.id === sel.id)) this.controller.select(null);
     if (sel?.kind === "station" && !this.world.stations.has(sel.id)) this.controller.select(null);
     if (sel?.kind === "factory" && !this.world.factories.some((f) => f.id === sel.id)) this.controller.select(null);
+    if (sel?.kind === "finances" && this.world.money === null) this.controller.select(null);
     const current = this.ui.selection;
     const key = current ? `${current.kind}:${current.id}:${this.world.version}` : "";
     if (key !== this.panelKey) {
@@ -639,6 +686,8 @@ export class Hud {
       if (current?.kind === "train") this.buildTrainPanel(current.id);
       if (current?.kind === "station") this.buildStationPanel(current.id);
       if (current?.kind === "factory") this.buildFactoryPanel(current.id);
+      if (current?.kind === "town") this.buildTownPanel(current.id);
+      if (current?.kind === "finances") this.buildFinancesPanel();
       if (current) {
         this.panel.prepend(el("button", { className: "close", title: "Close (Esc)", onclick: () => this.controller.select(null) }, ["✕"]));
       }
@@ -656,7 +705,9 @@ export class Hud {
     const cargo = el("div", { className: "meta" });
     this.live = () => {
       status.textContent = describeTrain(this.world, train);
-      cargo.textContent = `Carrying ${train.cargo} of ${cargoCapacity(train)} t of materials`;
+      cargo.textContent = freight
+        ? `Carrying ${train.cargo} of ${cargoCapacity(train)} t of materials`
+        : `${this.world.ridersAboard(train)} of ${this.world.seats(train)} seats taken`;
     };
     if (train.railway) {
       const swatch = el("span", { className: "swatch" });
@@ -808,9 +859,12 @@ export class Hud {
     swatch.style.background = `#${train.color.toString(16).padStart(6, "0")}`;
     this.panel.append(
       el("h2", {}, [swatch, train.name]),
-      el("div", { className: "meta" }, [`${freight ? "Freight" : "Passenger"} train, ${train.cars} car${train.cars > 1 ? "s" : ""}`]),
+      el("div", { className: "meta" }, [
+        `${freight ? "Freight" : "Passenger"} train, ${train.cars} car${train.cars > 1 ? "s" : ""}`,
+        this.world.money === null ? "" : `, ${formatMoney(runningCost(train.cars))} an hour to run`,
+      ]),
       status,
-      ...(freight ? [cargo] : []),
+      cargo,
       el("h3", {}, ["Timetable"]),
       el("p", { className: "hint" }, ["Stops run in order and repeat. The train leaves at the first listed time after its dwell, or straight away if none are listed."]),
       ...(freight
@@ -852,8 +906,16 @@ export class Hud {
     const serving = this.world.trains.filter((t) => t.stops.some((s) => s.stationId === id));
     const factory = this.world.factories.find((f) => f.id === station.factoryId);
     const stock = el("div", { className: "status" });
+    const riders = el("div", { className: "status" });
     this.live = () => {
       stock.textContent = `Materials in the yard: ${station.stock} of ${STOCKPILE_CAPACITY} t`;
+      const waiting = this.world.waitingAt(station);
+      const oldest = station.waiting[0];
+      const longest = oldest ? Math.floor(this.world.time - oldest.since) : 0;
+      riders.textContent =
+        waiting === 0
+          ? "Nobody waiting"
+          : `${waiting} waiting, the longest for ${longest < 60 ? `${longest} min` : `${Math.floor(longest / 60)} h ${longest % 60} min`}`;
     };
     const town = this.world.towns.find((t) => t.id === station.townId);
     const kindText = { passenger: "Passenger station", freight: "Freight station", exit: "Where the line leaves the map" };
@@ -887,6 +949,14 @@ export class Hud {
           ])
         : "",
       station.kind === "freight" ? stock : "",
+      station.kind === "passenger" && town ? riders : "",
+      station.kind === "passenger" && town
+        ? el("p", { className: "hint" }, [
+            `Riders give up after ${PATIENCE / 60} hours. `,
+            el("button", { className: "link", onclick: () => this.controller.select({ kind: "town", id: town.id }) }, [town.name]),
+            `: ${SERVICE_LABEL[serviceOf(town.rating)].toLowerCase()}.`,
+          ])
+        : "",
       el("h3", {}, ["Trains calling here"]),
       serving.length
         ? el(
@@ -905,6 +975,104 @@ export class Hud {
               ? "None of yours: the main line belongs to the railway."
               : "None yet. Use the Train tool (N) on this station, then add stops.",
           ]),
+    );
+  }
+
+  /** Fares and freight pay chime as they come in; going into the red sounds a warning, once. */
+  private moneySounds(): void {
+    const money = this.world.money;
+    if (money === null) return;
+    const takings = this.world.ledger.today.fares + this.world.ledger.today.freight;
+    if (takings > this.lastTakings) this.controller.sound.play("coin");
+    this.lastTakings = takings;
+    if (money < 0 && !this.wasRed) this.controller.sound.play("error");
+    this.wasRed = money < 0;
+  }
+
+  private buildFinancesPanel(): void {
+    const world = this.world;
+    const rows: Array<[string, (l: Ledger) => number]> = [
+      ["Fares", (l) => l.fares],
+      ["Freight delivered", (l) => l.freight],
+      ["Running trains", (l) => -l.running],
+      ["Upkeep", (l) => -l.upkeep],
+      ["Loan interest", (l) => -l.interest],
+    ];
+    const cells = rows.map(([label]) => [el("td", {}, [label]), el("td"), el("td")] as const);
+    const profit = [el("td", {}, ["Running profit"]), el("td"), el("td")] as const;
+    const building = [el("td", {}, ["Building and trains"]), el("td"), el("td")] as const;
+    const loanLine = el("p", { className: "status" });
+    const money = (td: HTMLElement, n: number) => {
+      td.textContent = formatMoney(n);
+      td.classList.toggle("neg", n < 0);
+    };
+    this.live = () => {
+      const { today, yesterday } = world.ledger;
+      rows.forEach(([, of], i) => {
+        money(cells[i]![1], of(today));
+        money(cells[i]![2], of(yesterday));
+      });
+      money(profit[1], operatingProfit(today));
+      money(profit[2], operatingProfit(yesterday));
+      money(building[1], -today.building);
+      money(building[2], -yesterday.building);
+      loanLine.textContent = `Cash ${formatMoney(world.money ?? 0)} · loan ${formatMoney(world.loan)} of ${formatMoney(LOAN_LIMIT)}`;
+    };
+    const act = (run: () => { ok: boolean; reason?: string }) => () => {
+      const result = run();
+      if (!result.ok) this.controller.refuse(result.reason ?? "");
+    };
+    this.panel.append(
+      el("h2", {}, ["Finances"]),
+      el("table", { className: "ledger" }, [
+        el("thead", {}, [el("tr", {}, [el("th"), el("th", {}, ["Today"]), el("th", {}, ["Yesterday"])])]),
+        el("tbody", {}, [...cells.map((c) => el("tr", {}, [...c])), el("tr", { className: "total" }, [...profit]), el("tr", { className: "aside" }, [...building])]),
+      ]),
+      el("p", { className: "hint" }, [
+        `Trains cost money every hour they run; track and stations cost upkeep at midnight. Two midnights in a row in the red and the company is bankrupt.`,
+      ]),
+      loanLine,
+      el("div", { className: "actions" }, [
+        el("button", { onclick: act(() => world.takeLoan()) }, [`Borrow ${formatMoney(LOAN_STEP)}`]),
+        el("button", { onclick: act(() => world.repayLoan()) }, [`Repay ${formatMoney(LOAN_STEP)}`]),
+      ]),
+      el("p", { className: "hint" }, [`Loans cost ${LOAN_INTEREST_PER_DAY * 100}% interest a day.`]),
+    );
+  }
+
+  private buildTownPanel(id: number): void {
+    const world = this.world;
+    const town = world.towns.find((t) => t.id === id);
+    if (!town) return;
+    const stations = [...world.stations.values()].filter((s) => s.townId === id && s.kind === "passenger");
+    const status = el("div", { className: "status" });
+    const facts = el("p", { className: "meta" });
+    const growth = el("p", { className: "hint" });
+    this.live = () => {
+      const service = serviceOf(town.rating);
+      status.textContent = `${SERVICE_LABEL[service]}${town.rating === null ? "" : ` (${Math.round(town.rating * 100)}%)`}`;
+      status.className = `status service-${service}`;
+      const waiting = stations.reduce((sum, s) => sum + world.waitingAt(s), 0);
+      facts.textContent = `${world.population(town).toLocaleString("en-US")} people · ${waiting} waiting · today ${town.servedToday} took a train, ${town.lostToday} gave up`;
+      const shrinking = town.poorSince !== null && world.time - town.poorSince >= SHRINK_AFTER;
+      growth.textContent = shrinking
+        ? "Shrinking: service has been poor too long, so the town is losing storeys."
+        : service === "poor"
+          ? "Stalled: poor service, so it builds nothing even with materials."
+          : service === "good"
+            ? `Growing at full pace with materials: one building job every ${BUILD_INTERVAL} minutes.`
+            : `Growing at half pace with materials: better service would double it.`;
+    };
+    this.panel.append(
+      el("h2", {}, [town.name]),
+      status,
+      facts,
+      growth,
+      el("p", { className: "hint" }, [
+        stations.length === 0
+          ? "No passenger station yet: build one inside the outline round the town and its people start taking trains."
+          : `Riders give up after waiting ${PATIENCE / 60} hours. Bigger towns send more riders: run more trains, or longer ones, to keep up.`,
+      ]),
     );
   }
 

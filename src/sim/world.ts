@@ -995,6 +995,7 @@ export class World implements TrainWorld {
   private closeHour(at: number): void {
     for (const train of this.trains) if (!train.railway && train.status !== "idle") this.charge("running", runningCost(train.cars));
     for (const town of this.towns) {
+      const service = serviceOf(town.rating);
       const served = this.passengerStations(town).length > 0;
       if (!served) {
         town.rating = null;
@@ -1010,6 +1011,8 @@ export class World implements TrainWorld {
       town.served = 0;
       town.waited = 0;
       town.lost = 0;
+      // Views show each town's service; a change of level is worth redrawing for.
+      if (serviceOf(town.rating) !== service) this.version++;
       if (town.rating !== null && town.rating < RATING_SHRINK) {
         town.poorSince ??= at;
         if (at - town.poorSince >= SHRINK_AFTER && (at - town.poorSince - SHRINK_AFTER) % SHRINK_EVERY === 0) this.shrinkTown(town);

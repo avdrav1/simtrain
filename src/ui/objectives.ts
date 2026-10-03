@@ -1,4 +1,5 @@
 import { DIRS, bit } from "../sim/dir";
+import { operatingProfit, serviceOf } from "../sim/economy";
 import type { TrainKind } from "../sim/train";
 import type { Station, World } from "../sim/world";
 
@@ -23,8 +24,11 @@ export interface Step {
 export interface Objectives {
   /** Steps that lead to the first two towns being connected, then the rest. */
   steps: Step[];
-  /** An optional step about freight and town growth. */
+  /** Making the railway pay: shown once the first line runs, where there is money at all. */
+  profit: Step | null;
+  /** Optional steps: freight and town growth, and good passenger service. */
   bonus: Step;
+  service: Step;
 }
 
 /** Stations the player built, not the railway's depot or the map exits. */
@@ -161,5 +165,24 @@ export function objectives(world: World): Objectives {
     done: growing,
     action: { label: "Freight station", do: { kind: "tool", tool: "station", stationKind: "freight" } },
   };
-  return { steps, bonus };
+  const profit: Step | null =
+    world.money === null
+      ? null
+      : {
+          id: "profit",
+          title: "Turn a profit",
+          detail:
+            "Earn more in fares and freight than your trains, track and stations cost in a day. Tap your money to see the books; more riders come from bigger, well-served towns.",
+          done: operatingProfit(world.ledger.yesterday) > 0,
+          action: null,
+        };
+  const service: Step = {
+    id: "service",
+    title: "Bonus: good service",
+    detail:
+      "Get a town's service rating to Good: trains often enough, with seats enough, that its riders hardly wait. Tap a town's houses to see how it is doing.",
+    done: world.towns.some((t) => serviceOf(t.rating) === "good"),
+    action: null,
+  };
+  return { steps, profit, bonus, service };
 }

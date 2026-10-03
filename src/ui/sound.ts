@@ -14,11 +14,14 @@ export type Effect =
   | "step"
   | "connected"
   | "won"
-  | "lost";
+  | "lost"
+  | "coin";
 
 const MUTED_KEY = "simtrain.sound.muted";
 /** The same effect is not repeated faster than this, so dragging a bulldozer doesn't roar. */
 const MIN_GAP_S = 0.09;
+/** Fares come in all the time at speed; the till rings at most this often. */
+const COIN_GAP_S = 0.8;
 const VOLUME = 0.8;
 
 export class Sound {
@@ -64,7 +67,7 @@ export class Sound {
     const ctx = this.ctx;
     if (this.muted || !ctx || !this.out || ctx.state !== "running") return;
     const now = ctx.currentTime;
-    if (now - (this.last.get(effect) ?? -1) < MIN_GAP_S) return;
+    if (now - (this.last.get(effect) ?? -1) < (effect === "coin" ? COIN_GAP_S : MIN_GAP_S)) return;
     this.last.set(effect, now);
     switch (effect) {
       case "track": {
@@ -105,6 +108,11 @@ export class Sound {
         break;
       case "lost":
         [392, 330, 262].forEach((f, i) => this.tone(now + i * 0.2, 0.35, f, "triangle", 0.25));
+        break;
+      case "coin":
+        // A cash register's bright two-note ding.
+        this.tone(now, 0.08, 1976, "square", 0.06);
+        this.tone(now + 0.07, 0.3, 2637, "square", 0.06);
         break;
     }
   }
