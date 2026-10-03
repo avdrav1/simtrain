@@ -619,7 +619,7 @@ export function createShowcase(
  * Building jobs for each town of a developed showcase, largest first: a city, a couple of good-sized
  * towns, and smaller ones. A town of radius 6 is full at roughly 300 jobs.
  */
-const DEVELOPED_JOBS = [170, 120, 95, 75, 60];
+const DEVELOPED_JOBS = [250, 150, 100, 75, 60];
 
 /** Grows the towns of a developed showcase, a different one into the city on each map. */
 export function developTowns(world: World, seed: number): void {

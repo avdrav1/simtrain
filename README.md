@@ -47,7 +47,8 @@ Freight is optional for the goal. Materials come from two places: the factories 
 - The railway's **Main Line** train (grey, 3 cars) comes in from each end in turn, full of materials, and unloads them at the **depot**, a freight station on the main line near the towns. It stands there 10 minutes each time. Carry the materials on from the depot with your own freight trains. The Main Line train is free and runs itself; you can't sell it or change its timetable, and the depot can't be removed. It shares the line with your trains, so either can block the other, and head-on meetings on single track deadlock as usual.
 - Your own trains can use the exits too. A train that stops at an exit leaves the map and comes back 60 minutes later onto the same track. A freight train comes back full of materials, free. If another train is standing there, it waits off the map until the track is clear. Exits take no Load or Unload, can't be bulldozed, and don't count as town stations for the goal. Click an exit to see which trains use it.
 - Bulldozing a station loses its stockpile. Selling a train loses its load.
-- **On the map**, materials are plain white cubes, as in A-Train: one per 10 t, stacked on the station's yard, with the exact tonnage above the station's name. Freight wagons carry their load as cubes too. Taller buildings show window bands.
+- **On the map**, materials are plain white cubes, as in A-Train: one per 10 t, stacked on the station's yard, with the exact tonnage above the station's name. Freight wagons carry their load as cubes too.
+- **Buildings** look different by height: one storey is a house with a pitched roof (some with chimneys), two a terrace or small block, three a brick or stone block (some L-shaped) with plant on the roof, four a tower on a podium or with a setback, some with a mast. Shapes, sizes and colours vary from tile to tile but never change for a given building (`src/render/buildings.ts`).
 
 ## Saving
 

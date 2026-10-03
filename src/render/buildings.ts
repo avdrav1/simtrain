@@ -1,0 +1,239 @@
+import type { Graphics } from "pixi.js";
+import { toScreen } from "./iso";
+
+/**
+ * Town buildings. Each one stays inside its own tile, so the renderer's back-to-front tile order
+ * still overlaps them correctly; what varies is the footprint, the height, the roof and the
+ * materials, all picked from a hash of the tile so a building looks the same every time it is drawn.
+ *
+ * One storey is a house with a pitched roof; two a terrace or small block; three a brick or stone
+ * block, sometimes L-shaped, with rooftop plant; four a tower, either glass on a podium or stone
+ * with a setback, crowned with plant or a mast.
+ */
+
+type Rgb = number;
+
+const HOUSE_WALLS: Rgb[] = [0xeee3cf, 0xf2ead8, 0xe8d7b5, 0xdcc9a8, 0xe9ddd0, 0xd9b99a];
+const HOUSE_ROOFS: Rgb[] = [0xb5523b, 0x8c5a3c, 0x4f6d8f, 0x7a7a7a, 0xa0663a, 0x9b4434, 0x5d6b4f];
+const BLOCK_WALLS: Rgb[] = [0xb5654a, 0xa85b44, 0xe4d6bd, 0xd2c4a8, 0xc9c3b8, 0xbfa58a];
+const MIDRISE_WALLS: Rgb[] = [0xd3dbe2, 0xdcd3c4, 0xc8b9a2, 0xb9a48c, 0xa9574a, 0xc4c9cc];
+const GLASS: Rgb[] = [0x8fb3d1, 0x7ea7c9, 0x9bb8c9, 0x6f93b5];
+const STONE_TOWER: Rgb[] = [0xd8d2c4, 0xc4c9cf, 0xbfb3a0];
+const FLAT_ROOF = 0x8a8580;
+const ROOFTOP = 0x9aa0a6;
+const CHIMNEY = 0x8d6e5c;
+const MAST = 0x5b636b;
+/** Pixels per storey. */
+const STOREY = 9;
+
+/** A spread of hash values for one tile: `pick(k, n)` is the k-th choice among n. */
+function hasher(tile: number): (k: number, n: number) => number {
+  return (k, n) => {
+    let h = Math.imul((tile + 1) * 2654435761 + k * 40503, 0x85ebca6b);
+    h ^= h >>> 13;
+    h = Math.imul(h, 0xc2b2ae35);
+    h ^= h >>> 16;
+    return (h >>> 0) % n;
+  };
+}
+
+function shade(color: Rgb, factor: number): Rgb {
+  const r = Math.min(255, Math.round(((color >> 16) & 0xff) * factor));
+  const g = Math.min(255, Math.round(((color >> 8) & 0xff) * factor));
+  const b = Math.min(255, Math.round((color & 0xff) * factor));
+  return (r << 16) | (g << 8) | b;
+}
+
+/** A point on the ground plane at grid (x, y), lifted `z` pixels. */
+function at(x: number, y: number, z: number): [number, number] {
+  const p = toScreen(x, y);
+  return [p.x, p.y - z];
+}
+
+interface Box {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/**
+ * Walls and a flat top for `box` from height `lo` to `hi`. Only the walls facing the viewer show:
+ * the south-west one (lit) and the south-east one (in shade).
+ */
+function block(g: Graphics, b: Box, lo: number, hi: number, wall: Rgb, top: Rgb): void {
+  g.poly([...at(b.x0, b.y1, lo), ...at(b.x1, b.y1, lo), ...at(b.x1, b.y1, hi), ...at(b.x0, b.y1, hi)]).fill(wall);
+  g.poly([...at(b.x1, b.y1, lo), ...at(b.x1, b.y0, lo), ...at(b.x1, b.y0, hi), ...at(b.x1, b.y1, hi)]).fill(shade(wall, 0.8));
+  g.poly([...at(b.x0, b.y0, hi), ...at(b.x1, b.y0, hi), ...at(b.x1, b.y1, hi), ...at(b.x0, b.y1, hi)]).fill(top);
+}
+
+/** A pitched roof on `box` at height `h`, its ridge `rise` pixels higher and running along x or y. */
+function gable(g: Graphics, b: Box, h: number, rise: number, alongX: boolean, roof: Rgb, wall: Rgb): void {
+  if (alongX) {
+    const ym = (b.y0 + b.y1) / 2;
+    // The far slope first, then the near one over it, then the gable end on the shaded wall.
+    g.poly([...at(b.x0, b.y0, h), ...at(b.x1, b.y0, h), ...at(b.x1, ym, h + rise), ...at(b.x0, ym, h + rise)]).fill(shade(roof, 1.12));
+    g.poly([...at(b.x0, b.y1, h), ...at(b.x1, b.y1, h), ...at(b.x1, ym, h + rise), ...at(b.x0, ym, h + rise)]).fill(roof);
+    g.poly([...at(b.x1, b.y1, h), ...at(b.x1, b.y0, h), ...at(b.x1, ym, h + rise)]).fill(shade(wall, 0.8));
+  } else {
+    const xm = (b.x0 + b.x1) / 2;
+    g.poly([...at(b.x0, b.y0, h), ...at(b.x0, b.y1, h), ...at(xm, b.y1, h + rise), ...at(xm, b.y0, h + rise)]).fill(shade(roof, 1.12));
+    g.poly([...at(b.x1, b.y0, h), ...at(b.x1, b.y1, h), ...at(xm, b.y1, h + rise), ...at(xm, b.y0, h + rise)]).fill(shade(roof, 0.85));
+    g.poly([...at(b.x0, b.y1, h), ...at(b.x1, b.y1, h), ...at(xm, b.y1, h + rise)]).fill(wall);
+  }
+}
+
+/**
+ * Rows of windows on both visible walls of `box`, one row per `storey` pixels between `lo` and `hi`,
+ * `cols` to a wall.
+ */
+function windows(g: Graphics, b: Box, lo: number, hi: number, storey: number, cols: number, glass: Rgb): void {
+  const faces: Array<{ a: [number, number]; b: [number, number]; color: Rgb }> = [
+    { a: [b.x0, b.y1], b: [b.x1, b.y1], color: glass },
+    { a: [b.x1, b.y1], b: [b.x1, b.y0], color: shade(glass, 0.78) },
+  ];
+  for (const face of faces) {
+    const len = Math.hypot(face.b[0] - face.a[0], face.b[1] - face.a[1]);
+    const n = Math.max(1, Math.round(cols * len * 1.6));
+    for (let z = lo + storey * 0.35; z + storey * 0.4 <= hi; z += storey) {
+      for (let i = 0; i < n; i++) {
+        const u0 = (i + 0.22) / n;
+        const u1 = (i + 0.78) / n;
+        const p = (u: number) => [face.a[0] + (face.b[0] - face.a[0]) * u, face.a[1] + (face.b[1] - face.a[1]) * u] as const;
+        const [ax, ay] = p(u0);
+        const [bx, by] = p(u1);
+        const top = z + storey * 0.45;
+        g.poly([...at(ax, ay, z), ...at(bx, by, z), ...at(bx, by, top), ...at(ax, ay, top)]);
+      }
+    }
+    g.fill(face.color);
+  }
+}
+
+/** A box of plant (lift motor room, air handling) on a flat roof. */
+function rooftop(g: Graphics, b: Box, h: number, pick: (k: number, n: number) => number): void {
+  const w = (b.x1 - b.x0) * (0.3 + pick(20, 3) * 0.08);
+  const d = (b.y1 - b.y0) * (0.3 + pick(21, 3) * 0.08);
+  const x0 = b.x0 + (b.x1 - b.x0 - w) * (0.2 + pick(22, 4) * 0.2);
+  const y0 = b.y0 + (b.y1 - b.y0 - d) * (0.2 + pick(23, 4) * 0.2);
+  block(g, { x0, y0, x1: x0 + w, y1: y0 + d }, h, h + 4 + pick(24, 3), ROOFTOP, shade(ROOFTOP, 1.1));
+}
+
+/** A rectangle inside tile (x, y) whose sides are `w` and `d` tiles, placed by the hash. */
+function footprint(x: number, y: number, w: number, d: number, pick: (k: number, n: number) => number): Box {
+  const x0 = x + 0.08 + (0.84 - w) * (pick(30, 5) / 4);
+  const y0 = y + 0.08 + (0.84 - d) * (pick(31, 5) / 4);
+  return { x0, y0, x1: x0 + w, y1: y0 + d };
+}
+
+export function drawBuilding(g: Graphics, x: number, y: number, tile: number, level: number): void {
+  const pick = hasher(tile);
+  switch (level) {
+    case 1:
+      return house(g, x, y, pick);
+    case 2:
+      return terrace(g, x, y, pick);
+    case 3:
+      return midrise(g, x, y, pick);
+    default:
+      return tower(g, x, y, pick);
+  }
+}
+
+/** A house: a long, low box with a pitched roof, and now and then a chimney. */
+function house(g: Graphics, x: number, y: number, pick: (k: number, n: number) => number): void {
+  const long = 0.5 + pick(1, 4) * 0.07;
+  const short = 0.36 + pick(2, 4) * 0.05;
+  const alongX = pick(3, 2) === 0;
+  const b = footprint(x, y, alongX ? long : short, alongX ? short : long, pick);
+  const wall = HOUSE_WALLS[pick(4, HOUSE_WALLS.length)]!;
+  const roof = HOUSE_ROOFS[pick(5, HOUSE_ROOFS.length)]!;
+  const h = 8 + pick(6, 4);
+  block(g, b, 0, h, wall, wall);
+  windows(g, b, 0, h, h, 1.2, 0x5f7488);
+  if (pick(7, 3) === 0) {
+    // The chimney goes up before the roof, so the near slope hides its foot.
+    const cx = alongX ? b.x0 + (b.x1 - b.x0) * 0.25 : (b.x0 + b.x1) / 2 + 0.03;
+    const cy = alongX ? (b.y0 + b.y1) / 2 - 0.03 : b.y0 + (b.y1 - b.y0) * 0.25;
+    block(g, { x0: cx, y0: cy, x1: cx + 0.07, y1: cy + 0.07 }, h, h + 12, CHIMNEY, shade(CHIMNEY, 0.7));
+  }
+  gable(g, b, h, 7 + pick(8, 3), alongX, roof, wall);
+}
+
+/** Two storeys: a brick terrace with a pitched roof, or a small flat-roofed block. */
+function terrace(g: Graphics, x: number, y: number, pick: (k: number, n: number) => number): void {
+  const alongX = pick(3, 2) === 0;
+  const long = 0.66 + pick(1, 3) * 0.06;
+  const short = 0.46 + pick(2, 3) * 0.05;
+  const b = footprint(x, y, alongX ? long : short, alongX ? short : long, pick);
+  const wall = BLOCK_WALLS[pick(4, BLOCK_WALLS.length)]!;
+  const h = 2 * STOREY + pick(6, 4);
+  const pitched = pick(9, 3) !== 0;
+  block(g, b, 0, h, wall, pitched ? wall : FLAT_ROOF);
+  windows(g, b, 0, h, h / 2, 1.6, 0x56697c);
+  if (pitched) gable(g, b, h, 8, alongX, HOUSE_ROOFS[pick(5, HOUSE_ROOFS.length)]!, wall);
+  else rooftop(g, b, h, pick);
+}
+
+/** Three storeys: a block, sometimes with a lower wing making an L, with plant on its flat roof. */
+function midrise(g: Graphics, x: number, y: number, pick: (k: number, n: number) => number): void {
+  const wall = MIDRISE_WALLS[pick(4, MIDRISE_WALLS.length)]!;
+  const glass = pick(10, 2) === 0 ? 0x4f6274 : 0x6c8094;
+  const h = 3 * STOREY + 4 + pick(6, 6);
+  if (pick(11, 2) === 0) {
+    // An L: a lower wing along the back, then the main block in front, so it overlaps the wing.
+    const wingH = 2 * STOREY + 2;
+    const wing: Box = { x0: x + 0.08, y0: y + 0.08, x1: x + 0.92, y1: y + 0.42 };
+    block(g, wing, 0, wingH, shade(wall, 0.95), FLAT_ROOF);
+    windows(g, wing, 0, wingH, STOREY, 1.6, glass);
+    const main: Box = pick(12, 2) === 0
+      ? { x0: x + 0.08, y0: y + 0.3, x1: x + 0.52, y1: y + 0.92 }
+      : { x0: x + 0.48, y0: y + 0.3, x1: x + 0.92, y1: y + 0.92 };
+    block(g, main, 0, h, wall, FLAT_ROOF);
+    windows(g, main, 0, h, STOREY + 1, 1.6, glass);
+    rooftop(g, main, h, pick);
+    return;
+  }
+  const side = 0.66 + pick(1, 3) * 0.06;
+  const b = footprint(x, y, side, 0.62 + pick(2, 3) * 0.06, pick);
+  block(g, b, 0, h, wall, FLAT_ROOF);
+  windows(g, b, 0, h, STOREY + 1, 1.6, glass);
+  rooftop(g, b, h, pick);
+}
+
+/** Four storeys and up: glass on a stone podium, or a stone tower that steps back, with plant or a mast on top. */
+function tower(g: Graphics, x: number, y: number, pick: (k: number, n: number) => number): void {
+  const total = 6 * STOREY + 6 + pick(6, 5) * 7;
+  if (pick(13, 2) === 0) {
+    const podium: Box = { x0: x + 0.06, y0: y + 0.06, x1: x + 0.94, y1: y + 0.94 };
+    const stone = STONE_TOWER[pick(14, STONE_TOWER.length)]!;
+    const podiumH = STOREY + 4;
+    block(g, podium, 0, podiumH, stone, FLAT_ROOF);
+    windows(g, podium, 0, podiumH, podiumH, 1.4, 0x4a5a6a);
+    const glass = GLASS[pick(15, GLASS.length)]!;
+    const inset = 0.17 + pick(16, 3) * 0.04;
+    const shaft: Box = { x0: x + inset, y0: y + inset, x1: x + 1 - inset, y1: y + 1 - inset };
+    block(g, shaft, podiumH, total, glass, shade(glass, 0.75));
+    // Mullions and floor lines over the glass.
+    windows(g, shaft, podiumH, total, 6, 2.2, shade(glass, 1.18));
+    if (pick(17, 2) === 0) mast(g, shaft, total);
+    else rooftop(g, shaft, total, pick);
+    return;
+  }
+  const stone = STONE_TOWER[pick(14, STONE_TOWER.length)]!;
+  const lower: Box = { x0: x + 0.08, y0: y + 0.08, x1: x + 0.92, y1: y + 0.92 };
+  const step = Math.round(total * 0.6);
+  block(g, lower, 0, step, stone, FLAT_ROOF);
+  windows(g, lower, 0, step, STOREY, 1.8, 0x55687a);
+  const upper: Box = { x0: x + 0.24, y0: y + 0.24, x1: x + 0.8, y1: y + 0.8 };
+  block(g, upper, step, total, shade(stone, 1.04), FLAT_ROOF);
+  windows(g, upper, step, total, STOREY, 1.8, 0x55687a);
+  if (pick(17, 3) === 0) mast(g, upper, total);
+  else rooftop(g, upper, total, pick);
+}
+
+function mast(g: Graphics, b: Box, h: number): void {
+  const [mx, my] = at((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, h);
+  g.moveTo(mx, my).lineTo(mx, my - 16).stroke({ width: 1.5, color: MAST });
+  g.circle(mx, my - 16, 1.5).fill(0xd8433b);
+}

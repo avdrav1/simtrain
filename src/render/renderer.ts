@@ -3,6 +3,7 @@ import { type Dir, edgesOf, opposite } from "../sim/dir";
 import { FACTORY_CATCHMENT, FACTORY_SIZE, type Factory } from "../sim/industry";
 import { CAR_LENGTH, type Train, WAGON_CAPACITY, pointBehindHead, segPoint } from "../sim/train";
 import { CATCHMENT, type Station, type World } from "../sim/world";
+import { drawBuilding } from "./buildings";
 import { toScreen } from "./iso";
 
 export interface Overlay {
@@ -31,17 +32,6 @@ const PLATFORM_EDGE = 0x8f8b80;
 const FREIGHT_PLATFORM = 0xb8a582;
 const YARD = 0x9a917c;
 const YARD_EDGE = 0x7a7262;
-const WALL_LIGHT = 0xeee3cf;
-const WALL_DARK = 0xc9b99f;
-const ROOFS = [0xb5523b, 0x8c5a3c, 0x4f6d8f, 0x7a7a7a, 0xa0663a];
-/** Buildings of 2–4 storeys: [height px, inset, light wall, dark wall, roof]. One storey is a plain house, see drawHouse. */
-const TALL_BUILDINGS: Record<number, [number, number, number, number, number]> = {
-  2: [22, 0.14, 0xe4d6bd, 0xbfae92, 0x8a8580],
-  3: [36, 0.13, 0xd3dbe2, 0xa7b4bf, 0x6f7a84],
-  4: [54, 0.12, 0xb9c7d6, 0x8c9db0, 0x56616d],
-};
-/** Vertical spacing of window bands on buildings taller than one storey, in pixels. */
-const WINDOW_BAND = 7;
 const FACTORY_WALL_LIGHT = 0xb0704f;
 const FACTORY_WALL_DARK = 0x8a5238;
 const FACTORY_ROOF = 0x5d636b;
@@ -182,7 +172,7 @@ export class Renderer {
         const y = diag - x;
         const tile = y * width + x;
         if (this.world.buildingOf[tile]! >= 0) {
-          this.drawHouse(objects, x, y, tileNoise(tile), this.world.buildingLevel[tile]!);
+          drawBuilding(objects, x, y, tile, this.world.buildingLevel[tile]!);
           continue;
         }
         const factory = this.world.factories[this.world.factoryOf[tile]! - 1];
@@ -222,31 +212,6 @@ export class Renderer {
     g.poly([west.x, west.y - lo, south.x, south.y - lo, south.x, south.y - hi, west.x, west.y - hi]).fill(light);
     g.poly([south.x, south.y - lo, east.x, east.y - lo, east.x, east.y - hi, south.x, south.y - hi]).fill(dark);
     g.poly([north.x, north.y - hi, east.x, east.y - hi, south.x, south.y - hi, west.x, west.y - hi]).fill(roof);
-  }
-
-  /** A building of `level` storeys inset within its tile: a small house with a coloured roof, or a taller block with window bands. */
-  private drawHouse(g: Graphics, x: number, y: number, n: number, level: number): void {
-    const tall = TALL_BUILDINGS[level];
-    const [height, inset, light, dark, roof] = tall ?? [
-      9 + (n % 9),
-      0.16 + (n % 3) * 0.03,
-      WALL_LIGHT,
-      WALL_DARK,
-      ROOFS[n % ROOFS.length]!,
-    ];
-    this.drawBox(g, x + inset, y + inset, x + 1 - inset, y + 1 - inset, 0, height, [light, dark, roof]);
-    if (!tall) return;
-    const east = toScreen(x + 1 - inset, y + inset);
-    const south = toScreen(x + 1 - inset, y + 1 - inset);
-    const west = toScreen(x + inset, y + 1 - inset);
-    for (let h = 5; h <= height - 4; h += WINDOW_BAND) {
-      g.moveTo(west.x, west.y - h).lineTo(south.x, south.y - h);
-    }
-    g.stroke({ width: 1.5, color: shade(light, 0.78) });
-    for (let h = 5; h <= height - 4; h += WINDOW_BAND) {
-      g.moveTo(south.x, south.y - h).lineTo(east.x, east.y - h);
-    }
-    g.stroke({ width: 1.5, color: shade(dark, 0.78) });
   }
 
   /** A brick shed over the whole footprint with a chimney rising from its back corner. */
