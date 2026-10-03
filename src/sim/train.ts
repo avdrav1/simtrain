@@ -150,7 +150,7 @@ export function planRoute(world: TrainWorld, train: Train): void {
   }
   const moving = train.progress < 1 - EPS;
   const body = train.path.slice(0, Math.ceil(trainLength(train) - EPS));
-  const route = findRoute(world, body, stop.stationId, !moving);
+  const route = findRoute(world, body, stop.stationId, !moving, train.railway);
   if (route === null) {
     if (moving) {
       // Nothing ahead leads there: run to the end of this tile and plan again from rest, where

@@ -24,6 +24,10 @@ import {
   stepTrain,
 } from "./train";
 
+const MAIN_LINE_TRACK = "The main line belongs to the railway: your track can only cross it, straight across";
+const MAIN_LINE_STATION = "The main line belongs to the railway: build your stations off it";
+const MAIN_LINE_STOP = "belongs to the railway: your trains can't use the main line";
+
 export type Result<T = void> = { ok: true; value: T } | { ok: false; reason: string };
 
 export type Axis = "x" | "y";
@@ -326,6 +330,7 @@ export class World implements TrainWorld {
       if (houses) return houses;
       const next = path[i + 1];
       if (next && dirBetween(x, y, next[0], next[1]) === null) return "Track tiles must be next to each other";
+      if (this.mainLine.has(tile) && !this.crossesMainLine(path, i)) return MAIN_LINE_TRACK;
       const station = this.stations.get(this.stationOf[tile]!);
       if (!station) continue;
       for (const j of [i - 1, i + 1]) {
@@ -336,6 +341,26 @@ export class World implements TrainWorld {
       }
     }
     return this.unaffordable(this.trackCost(path));
+  }
+
+  /**
+   * Whether `path` passes over main-line tile path[i] straight across it: the main line runs
+   * straight through that tile (or is already crossed there) and the path enters and leaves by the
+   * other two sides.
+   */
+  private crossesMainLine(path: ReadonlyArray<readonly [number, number]>, i: number): boolean {
+    const before = path[i - 1];
+    const after = path[i + 1];
+    if (!before || !after) return false;
+    const [x, y] = path[i]!;
+    const tile = this.index(x, y);
+    if (this.stationOf[tile] !== -1) return false;
+    const inDir = dirBetween(x, y, before[0], before[1])!;
+    const outDir = dirBetween(x, y, after[0], after[1])!;
+    if (outDir !== opposite(inDir)) return false;
+    const across = bit(inDir) | bit(outDir);
+    const mask = this.track[tile]!;
+    return mask === 0b1111 || mask === (0b1111 & ~across);
   }
 
   layTrack(path: ReadonlyArray<readonly [number, number]>): Result<number> {
@@ -374,11 +399,12 @@ export class World implements TrainWorld {
   }
 
   /** Why a station centred on (x,y) cannot be built; `yard` null for a passenger station, else the side of its freight yard. */
-  checkStation(x: number, y: number, axis: Axis, yard: Dir | null = null): string | null {
+  checkStation(x: number, y: number, axis: Axis, yard: Dir | null = null, railway = false): string | null {
     const tiles = this.stationTiles(x, y, axis);
     if (!tiles) return "Station must fit on the map";
     for (const tile of tiles) {
       if (this.terrain[tile] === "water") return "Cannot build a station on water";
+      if (!railway && this.mainLine.has(tile)) return MAIN_LINE_STATION;
       const houses = this.buildingReason(tile);
       if (houses) return houses;
       if (this.stationOf[tile] !== -1) return "Overlaps another station";
@@ -401,9 +427,12 @@ export class World implements TrainWorld {
     return this.unaffordable(yard === null ? COSTS.station : COSTS.freightStation);
   }
 
-  /** Builds a passenger station (`yard` null) or a freight station with its yard on side `yard`. */
-  placeStation(x: number, y: number, axis: Axis, yard: Dir | null = null): Result<Station> {
-    const reason = this.checkStation(x, y, axis, yard);
+  /**
+   * Builds a passenger station (`yard` null) or a freight station with its yard on side `yard`.
+   * `railway` is for the generator building the railway's depot on the main line.
+   */
+  placeStation(x: number, y: number, axis: Axis, yard: Dir | null = null, railway = false): Result<Station> {
+    const reason = this.checkStation(x, y, axis, yard, railway);
     if (reason) return fail(reason);
     const tiles = this.stationTiles(x, y, axis)!;
     const kind: StationKind = yard === null ? "passenger" : "freight";
@@ -527,7 +556,8 @@ export class World implements TrainWorld {
   checkTrain(stationId: number, cars: number, kind: TrainKind): string | null {
     const station = this.stations.get(stationId);
     if (!station) return "No such station";
-    if (station.kind !== "exit" && station.kind !== kind) {
+    if (this.onMainLine(station)) return `${station.name} ${MAIN_LINE_STOP}`;
+    if (station.kind !== kind) {
       return `${kind === "freight" ? "Freight" : "Passenger"} trains can only be placed at ${kind} stations`;
     }
     if (!Number.isInteger(cars) || cars < 1 || cars > MAX_CARS) return `Trains have 1–${MAX_CARS} cars`;
@@ -554,7 +584,7 @@ export class World implements TrainWorld {
     if (station.tiles.some((t) => this.trainOnTile(t))) return fail(`${station.name} already has a train in it`);
     const train = this.placeTrain(station, cars, "freight", RAILWAY_COLOR);
     train.name = name;
-    const timetable = this.setTimetable(train.id, stops);
+    const timetable = this.applyTimetable(train, stops);
     if (!timetable.ok) {
       this.trains.pop();
       return timetable;
@@ -589,6 +619,40 @@ export class World implements TrainWorld {
     const train = this.trains.find((t) => t.id === trainId);
     if (!train) return fail("No such train");
     if (train.railway) return fail(`${train.name} belongs to the railway; its timetable cannot be changed`);
+    for (const stop of stops) {
+      const station = this.stations.get(stop.stationId);
+      if (station && this.onMainLine(station)) return fail(`${station.name} ${MAIN_LINE_STOP}`);
+    }
+    return this.applyTimetable(train, stops);
+  }
+
+  /** Whether a station stands on the main line: the railway's depot and the exits at its ends. */
+  onMainLine(station: Station): boolean {
+    return station.tiles.some((t) => this.mainLine.has(t));
+  }
+
+  /**
+   * Trains of the player's that the main line can no longer take: any standing on it or off the map
+   * at one of its ends are sold, at the usual refund, and stops at stations on it come off every
+   * timetable. Only games saved before the main line became the railway's alone have any.
+   * Returns the names of the trains sold.
+   */
+  clearMainLine(): string[] {
+    const sold: string[] = [];
+    for (const train of [...this.trains]) {
+      if (train.railway) continue;
+      if (train.status === "away" || train.path.some((s) => this.mainLine.has(s.tile) && this.track[s.tile] !== 0b1111)) {
+        sold.push(train.name);
+        this.removeTrain(train.id);
+        continue;
+      }
+      const stops = train.stops.filter((s) => !this.onMainLine(this.stations.get(s.stationId)!));
+      if (stops.length !== train.stops.length) this.applyTimetable(train, stops);
+    }
+    return sold;
+  }
+
+  private applyTimetable(train: Train, stops: readonly StopInput[]): Result {
     for (const stop of stops) {
       const station = this.stations.get(stop.stationId);
       if (!station) return fail("Timetable names a station that no longer exists");

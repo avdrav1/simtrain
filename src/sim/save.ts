@@ -329,6 +329,8 @@ export function deserializeWorld(json: unknown): Result<World> {
   world.goal = data.goal ? { ...data.goal, connected: [...data.goal.connected] } : null;
   world.nextStationId = data.nextStationId;
   world.nextTrainId = data.nextTrainId;
+  // Games saved while the player's trains could use the main line: take them off it.
+  world.clearMainLine();
   world.version++;
   return { ok: true, value: world };
 }

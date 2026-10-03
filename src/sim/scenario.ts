@@ -220,13 +220,13 @@ function startMainLineService(world: World, line: MainLine): boolean {
     const [nx, ny] = line.path[i + 1]!;
     const axis = py === y && ny === y ? "x" : px === x && nx === x ? "y" : null;
     if (!axis) continue;
-    const yard = yardSides(axis).find((d) => world.checkStation(x, y, axis, d) === null);
+    const yard = yardSides(axis).find((d) => world.checkStation(x, y, axis, d, true) === null);
     if (yard === undefined) continue;
     const dist = Math.hypot(x - cx, y - cy);
     if (!best || dist < best.dist) best = { x, y, axis, yard, dist };
   }
   if (!best) return false;
-  const depot = built(world.placeStation(best.x, best.y, best.axis, best.yard));
+  const depot = built(world.placeStation(best.x, best.y, best.axis, best.yard, true));
   if (depot.townId === null) built(world.renameStation(depot.id, "Main Line Depot"));
   const [a, b] = line.exits;
   built(
@@ -477,7 +477,8 @@ export function createScenario(seed: number, config: ScenarioConfig = DEFAULT_SC
     const probe = layOut(mapSeed, config);
     if (!probe) continue;
     startGoal(probe, config, probeFunds);
-    if (!buildReferenceNetwork(probe).ok) continue;
+    // Kept off the main line, as the player's own lines must be.
+    if (!buildReferenceNetwork(probe, true).ok) continue;
     const cost = probeFunds - probe.money!;
     const end = config.deadlineDay * MINUTES_PER_DAY;
     while (probe.goal!.status === "playing" && probe.time < end) probe.step(0.25);
@@ -652,9 +653,7 @@ const FACTORY_LOAD_DWELL = 30;
  * factory and takes the load to each of those towns in turn. Branches never share track with
  * another line, and cross the passenger line only square on.
  *
- * The railway's depot is left alone: a train of ours calling there shares the single-track main
- * line with the Main Line train, which comes at the depot from both ends in turn, and sooner or
- * later the two meet head-on and stop for good.
+ * The railway's depot is left alone: like the rest of the main line, it is the railway's.
  *
  * Returns the towns no factory could reach, and the passenger line's tiles (for runsCleanly).
  */

@@ -157,7 +157,7 @@ export function objectives(world: World): Objectives {
     id: "grow",
     title: "Bonus: grow a town",
     detail:
-      "Build a freight station in a town, then run a freight train that loads at the depot, a factory's station or a map exit and unloads at the town. Towns build with what you bring.",
+      "Build a freight station in a town and one beside a factory, join them with track, then run a freight train that loads at the factory and unloads at the town. Towns build with what you bring.",
     done: growing,
     action: { label: "Freight station", do: { kind: "tool", tool: "station", stationKind: "freight" } },
   };

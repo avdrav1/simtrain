@@ -16,6 +16,8 @@ export interface TrackView {
   readonly height: number;
   readonly track: Uint8Array;
   readonly stationOf: Int32Array;
+  /** The railway's main line: only its own trains run along it; others may only cross it. */
+  readonly mainLine: ReadonlySet<number>;
   neighbor(tile: number, d: Dir): number;
 }
 
@@ -33,13 +35,20 @@ export function segIsValid(view: TrackView, seg: Seg): boolean {
   return (mask & bit(seg.entry)) !== 0 && exitsFrom(mask, seg.entry).includes(seg.exit);
 }
 
-/** Segments reachable directly after `seg`. */
-export function successors(view: TrackView, seg: Seg): Seg[] {
+/**
+ * Segments reachable directly after `seg`, for the railway's own train (`railway`) or any other.
+ * Where track crosses the main line, every train goes straight over; other than that the railway's
+ * train never leaves the main line and no other train ever joins it.
+ */
+export function successors(view: TrackView, seg: Seg, railway = false): Seg[] {
   const next = view.neighbor(seg.tile, seg.exit);
   if (next < 0) return [];
   const entry = opposite(seg.exit);
   const mask = view.track[next] ?? 0;
   if ((mask & bit(entry)) === 0) return [];
+  const onMain = view.mainLine.has(next);
+  if (railway !== onMain && !(onMain && mask === 0b1111)) return [];
+  if (onMain && mask === 0b1111) return [{ tile: next, entry, exit: opposite(entry) }];
   return exitsFrom(mask, entry).map((exit) => ({ tile: next, entry, exit }));
 }
 
@@ -61,9 +70,9 @@ export function flip(seg: Seg): Seg {
  * Where a train may change ends without being told to: at the end of any platform, or at a buffer stop.
  * Reversing anywhere else would mean stopping on plain line, which trains here never do unprompted.
  */
-function canReverseAt(view: TrackView, seg: Seg): boolean {
+function canReverseAt(view: TrackView, seg: Seg, railway: boolean): boolean {
   const station = view.stationOf[seg.tile]!;
-  return (station >= 0 && isBerth(view, seg, station)) || successors(view, seg).length === 0;
+  return (station >= 0 && isBerth(view, seg, station)) || successors(view, seg, railway).length === 0;
 }
 
 interface Node {
@@ -86,6 +95,7 @@ export function findRoute(
   body: readonly Seg[],
   stationId: number,
   mayReverseNow: boolean,
+  railway = false,
 ): RouteStep[] | null {
   const start = body[0]!;
   if (isBerth(view, start, stationId)) return [];
@@ -95,12 +105,12 @@ export function findRoute(
   for (let i = 0; i < nodes.length; i++) {
     const current = nodes[i]!;
     const head = current.body[0]!;
-    const next: Node[] = successors(view, head).map((seg) => ({
+    const next: Node[] = successors(view, head, railway).map((seg) => ({
       body: [seg, ...current.body.slice(0, -1)],
       step: seg,
       prev: i,
     }));
-    if (i === 0 ? mayReverseNow : canReverseAt(view, head)) {
+    if (i === 0 ? mayReverseNow : canReverseAt(view, head, railway)) {
       next.push({ body: current.body.map(flip).reverse(), step: "reverse", prev: i });
     }
     for (const node of next) {

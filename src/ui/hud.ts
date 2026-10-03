@@ -413,7 +413,7 @@ export class Hud {
           `Stations are for passengers or freight. Freight stations have a yard where materials stockpile. Factories make ${FACTORY_OUTPUT} t of materials an hour into any freight station within their orange outline. Freight trains carry them to a town's freight station, and the town uses them straight away to put up new and taller buildings.`,
         ]),
         more("The main line", [
-          `The main line runs off the map at both ends. The railway's ${railway?.name ?? "Main Line"} train brings materials in and unloads them at ${depot?.name ?? "its depot"}; carry them on from there with your own freight trains. Your trains can also stop at either end of the line: they leave the map and come back ${OFF_MAP_MINUTES} minutes later, freight trains full of materials.`,
+          `The main line runs off the map at both ends and belongs to the railway. Its ${railway?.name ?? "Main Line"} train brings materials in from off the map and unloads them at ${depot?.name ?? "its depot"}, where they build up the nearest town if the depot is close enough to serve it. Your trains can't run on the main line or call at its stations; your track can cross it, straight across, but can't join it.`,
         ]),
         more("Money", [
           `You have ${formatMoney(goal.startingFunds)} and no income yet. Track costs ${formatMoney(COSTS.track)} a tile (+${formatMoney(COSTS.clearing)} to clear woods), passenger stations ${formatMoney(COSTS.station)}, freight stations ${formatMoney(COSTS.freightStation)}, a 1-car train ${formatMoney(trainCost(1))}. Removing a train refunds half its price; demolition refunds nothing.`,
@@ -651,7 +651,7 @@ export class Hud {
     if (!train) return;
     const freight = train.kind === "freight";
     // Trains only stop at their own kind of station, or where the line leaves the map.
-    const stations = [...this.world.stations.values()].filter((s) => s.kind === "exit" || s.kind === train.kind);
+    const stations = [...this.world.stations.values()].filter((s) => s.kind === train.kind && !this.world.onMainLine(s));
     const status = el("div", { className: "status" });
     const cargo = el("div", { className: "meta" });
     this.live = () => {
@@ -668,7 +668,7 @@ export class Hud {
         status,
         cargo,
         el("p", { className: "hint" }, [
-          "It brings materials in from off the map at each end of the main line and unloads them at the depot. It is not yours: you cannot sell it or change its timetable, and it shares the main line with your trains.",
+          "It brings materials in from off the map at each end of the main line and unloads them at the depot. It is not yours: you cannot sell it or change its timetable. The main line is the railway's alone; your track can cross it but not join it.",
         ]),
         el("h3", {}, ["Timetable"]),
         el(
@@ -816,7 +816,7 @@ export class Hud {
       ...(freight
         ? [
             el("p", { className: "hint" }, [
-              "Load and Unload work while the train stands at the platform, so a longer dwell at a Load stop waits for more materials. At a map exit it fills up off the map instead.",
+              "Load and Unload work while the train stands at the platform, so a longer dwell at a Load stop waits for more materials.",
             ]),
           ]
         : []),
@@ -863,7 +863,7 @@ export class Hud {
       el("label", { className: "field" }, ["Name ", name]),
       el("p", { className: "hint" }, [
         station.exit !== null
-          ? `The line runs off the map here. Trains that stop here leave the map and come back ${OFF_MAP_MINUTES} minutes later, freight trains full of materials.`
+          ? `The main line runs off the map here. The railway's train leaves the map here and comes back ${OFF_MAP_MINUTES} minutes later full of materials.`
           : station.townId === null
             ? "Not near any town, so trains calling here do not count towards the goal."
             : `Serves ${town?.name ?? "?"}.`,
@@ -899,7 +899,11 @@ export class Hud {
               ]),
             ),
           )
-        : el("p", { className: "hint" }, ["None yet. Use the Train tool (N) on this station, then add stops."]),
+        : el("p", { className: "hint" }, [
+            this.world.onMainLine(station)
+              ? "None of yours: the main line belongs to the railway."
+              : "None yet. Use the Train tool (N) on this station, then add stops.",
+          ]),
     );
   }
 

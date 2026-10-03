@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { N, S } from "../src/sim/dir";
+import { E, N, S } from "../src/sim/dir";
 import { SAVE_VERSION, deserializeWorld, serializeWorld } from "../src/sim/save";
 import { generateTerrain } from "../src/sim/terrain";
 import { World } from "../src/sim/world";
@@ -60,13 +60,15 @@ function busyWorld(): World {
       { stationId: mill.id, dwell: 2, departures: [], freight: "unload" },
     ]),
   );
+  // The main line runs down column 5 from just below the junction on row 10 to the exit.
+  for (let y = 11; y < 20; y++) world.mainLine.add(world.index(5, y));
+  const depot = unwrap(world.placeStation(5, 14, "y", E, true));
   const railway = unwrap(
     world.addRailwayTrain(south.id, 1, "Main Line", [
       { stationId: south.id, dwell: 0, departures: [] },
-      { stationId: mill.id, dwell: 2, departures: [], freight: "unload" },
+      { stationId: depot.id, dwell: 2, departures: [], freight: "unload" },
     ]),
   );
-  for (let y = 10; y < 20; y++) world.mainLine.add(world.index(5, y));
   expect(railway.status).toBe("away");
   world.renameStation(north.id, "Hilltop");
   return world;
@@ -91,7 +93,7 @@ describe("save and load", () => {
     const removed = original.trains[0]!.id;
     unwrap(original.removeTrain(removed));
     const restored = reload(original);
-    const station = [...restored.stations.values()][0]!;
+    const station = [...restored.stations.values()].find((s) => s.kind === "passenger")!;
     const train = unwrap(restored.addTrain(station.id, 1));
     expect(train.id).not.toBe(removed);
     expect(new Set(restored.trains.map((t) => t.id)).size).toBe(restored.trains.length);
@@ -100,6 +102,30 @@ describe("save and load", () => {
   it("round-trips generated terrain", () => {
     const world = new World(40, 40, generateTerrain(40, 40, 7));
     expect(reload(world).terrain).toEqual(world.terrain);
+  });
+});
+
+describe("games saved when your trains could use the main line", () => {
+  it("sell your trains standing on the main line and drop your stops there when loaded", () => {
+    const world = busyWorld();
+    const south = [...world.stations.values()].find((s) => s.exit !== null)!;
+    const west = [...world.stations.values()].find((s) => s.name === "Westby")!;
+    // Built the way older games allowed: a passenger train put on the depot's line, and the exit in another's timetable.
+    world.mainLine.clear();
+    const depot = [...world.stations.values()].find((s) => s.tiles.includes(world.index(5, 14)))!;
+    world.stations.get(depot.id)!.kind = "passenger";
+    const stray = unwrap(world.addTrain(depot.id, 1));
+    const regular = world.trains.find((t) => !t.railway && t.kind === "passenger" && t.stops.some((s) => s.stationId === west.id))!;
+    unwrap(world.setTimetable(regular.id, [...regular.stops, { stationId: south.id, dwell: 0, departures: [] }]));
+    world.stations.get(depot.id)!.kind = "freight";
+    for (let y = 11; y < 20; y++) world.mainLine.add(world.index(5, y));
+    const money = world.money!;
+    const loaded = reload(world);
+    expect(loaded.trains.some((t) => t.id === stray.id)).toBe(false);
+    expect(loaded.money).toBe(money + 30_000 + 20_000);
+    const kept = loaded.trains.find((t) => t.id === regular.id)!;
+    expect(kept.stops.some((s) => s.stationId === south.id)).toBe(false);
+    expect(kept.stops.length).toBe(regular.stops.length - 1);
   });
 });
 

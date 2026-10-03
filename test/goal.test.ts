@@ -145,7 +145,7 @@ describe("generated scenarios", () => {
     expect(new Set(world.towns.map((t) => t.name)).size).toBe(world.towns.length);
     expect(world.factories).toHaveLength(DEFAULT_SCENARIO.factories);
     const funds = world.money!;
-    unwrap(buildReferenceNetwork(world));
+    unwrap(buildReferenceNetwork(world, true));
     // Even with the reference network built, a freight station can still go where it collects from each factory.
     for (const factory of world.factories) {
       const sites = [];
@@ -165,13 +165,11 @@ describe("generated scenarios", () => {
     while (world.goal!.status === "playing") world.step(0.25);
     expect(world.goal!.status).toBe("won");
     expect(world.goal!.endedAt!).toBeLessThan(DEFAULT_SCENARIO.deadlineDay * MINUTES_PER_DAY);
-    // The main line runs between exits on opposite edges, and a train can get from one to the other.
+    // The main line runs between exits on opposite edges, which are the railway's alone.
     const exits = [...world.stations.values()].filter((s) => s.exit !== null);
     expect(exits).toHaveLength(2);
     expect(exits[1]!.exit).toBe(opposite(exits[0]!.exit!));
-    const train = unwrap(world.addTrain(exits[0]!.id, 1));
-    unwrap(world.setTimetable(train.id, [{ stationId: exits[1]!.id, dwell: 0, departures: [] }]));
-    expect(train.status).toBe("running");
+    expect(world.checkTrain(exits[0]!.id, 1, "passenger")).not.toBeNull();
     // The railway's Main Line train delivers to a depot on the main line within the first day.
     const railway = world.trains.find((t) => t.railway)!;
     const depot = world.stations.get(railway.stops.find((s) => s.freight === "unload")!.stationId)!;

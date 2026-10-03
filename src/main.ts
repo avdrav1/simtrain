@@ -40,8 +40,8 @@ function startingWorld(): { world: World; fresh: boolean; notice: string | null 
       world,
       fresh: false,
       notice: developed
-        ? `Showcase: the towns have grown up round their stations, joined by rail for passengers and freight${missed}. Building is free; press 8× to watch them keep growing.`
-        : `Showcase: the towns are joined by rail and freight trains bring materials in from off the map${missed}. Building is free; press 8× to watch the towns grow.`,
+        ? `Showcase: the towns have grown up round their stations, joined by rail for passengers and freight from the factories${missed}. Building is free; press 8× to watch them keep growing.`
+        : `Showcase: the towns are joined by rail and freight trains bring them materials from the factories${missed}. Building is free; press 8× to watch the towns grow.`,
     };
   }
   if (seedParam !== null) {
