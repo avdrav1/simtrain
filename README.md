@@ -9,14 +9,14 @@ pnpm test
 pnpm typecheck
 ```
 
-Live at **https://simtrain.pages.dev** (Cloudflare Pages, direct upload). To release:
+Live at **https://simtrain.pages.dev** (Cloudflare Pages, direct upload). **Every push to `master` deploys**: the GitHub Actions workflow in `.github/workflows/deploy.yml` typechecks, tests, builds and uploads `dist/` as the production deployment, using the `CLOUDFLARE_API_TOKEN` (Cloudflare Pages: Edit) and `CLOUDFLARE_ACCOUNT_ID` repository secrets. It can also be re-run by hand from the Actions tab.
+
+To deploy from your own machine instead:
 
 ```bash
 pnpm exec wrangler login --scopes account:read user:read pages:write --use-keyring   # once per machine
 pnpm deploy:pages   # tests, builds, uploads dist/ as the production deployment
 ```
-
-Pushing to GitHub does not deploy; run `pnpm deploy:pages` after merging.
 
 Release notes for players live at **https://simtrain.pages.dev/notes**, built from `notes/index.html`. Every release that players will notice gets an entry at the top: a plain-language title, the date, what changed in the game, and whether saved games carry over (they don't when the save version changes). The full release checklist is in `CLAUDE.md`.
 

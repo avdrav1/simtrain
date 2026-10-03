@@ -18,12 +18,13 @@ Players read **https://simtrain.pages.dev/notes**, built from `notes/index.html`
 Then, in order:
 
 ```bash
-pnpm typecheck && pnpm test   # deploy:pages re-runs the tests, but catch failures before committing
+pnpm typecheck && pnpm test   # the deploy re-runs them, but catch failures before committing
 git add -A && git commit -m "…" && git push
-pnpm deploy:pages             # tests, builds, uploads dist/ as production
 ```
 
-After deploying, confirm https://simtrain.pages.dev and https://simtrain.pages.dev/notes serve the new build (the script bundle name matches `dist/assets/main-*.js`, and the newest notes entry is there). The production alias can lag the deployment by up to half a minute.
+**A push to `master` is a deploy.** The `Deploy` GitHub Actions workflow (`.github/workflows/deploy.yml`) typechecks, tests, builds and uploads `dist/` to Cloudflare Pages as production. So only push to `master` what is ready for players, notes entry included; work in progress goes on another branch. Watch the workflow run to the end; if it fails, the site still serves the previous build, so fix and push again. (`pnpm deploy:pages` still deploys by hand from a machine logged in to wrangler.)
+
+After the workflow finishes, confirm https://simtrain.pages.dev and https://simtrain.pages.dev/notes serve the new build (the script bundle name matches `dist/assets/main-*.js`, and the newest notes entry is there). The production alias can lag the deployment by up to half a minute.
 
 ## Saves
 
