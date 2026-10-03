@@ -15,16 +15,24 @@ Players read **https://simtrain.pages.dev/notes**, built from `notes/index.html`
 3. Update the "Next up" footer if the roadmap in `README.md` moved on.
 4. Purely internal changes (refactors, tests, tooling) need no entry.
 
-Then, in order:
+**A push to `master` is a deploy.** The `Deploy` GitHub Actions workflow (`.github/workflows/deploy.yml`) typechecks, tests, builds and uploads `dist/` to Cloudflare Pages as production. (`pnpm deploy:pages` still deploys by hand from a machine logged in to wrangler.) So:
 
-```bash
-pnpm typecheck && pnpm test   # the deploy re-runs them, but catch failures before committing
-git add -A && git commit -m "…" && git push
-```
+### While working
 
-**A push to `master` is a deploy.** The `Deploy` GitHub Actions workflow (`.github/workflows/deploy.yml`) typechecks, tests, builds and uploads `dist/` to Cloudflare Pages as production. So only push to `master` what is ready for players, notes entry included; work in progress goes on another branch. Watch the workflow run to the end; if it fails, the site still serves the previous build, so fix and push again. (`pnpm deploy:pages` still deploys by hand from a machine logged in to wrangler.)
+Commit to a feature branch, never to `master`, and push the branch so nothing is lost: `git checkout -b <short-name>`, then `git add -A && git commit -m "…" && git push -u origin <short-name>`. Run `pnpm typecheck && pnpm test` before each commit. Show the user what changed (screenshots for anything visible) and ask before shipping. Mention a `SAVE_VERSION` bump or any change to how the game plays, since players get it the moment it ships.
 
-After the workflow finishes, confirm https://simtrain.pages.dev and https://simtrain.pages.dev/notes serve the new build (the script bundle name matches `dist/assets/main-*.js`, and the newest notes entry is there). The production alias can lag the deployment by up to half a minute.
+### "Ship it"
+
+When the user says to ship (ship it, push it, deploy it), do all of this without asking again:
+
+1. **Commit** anything outstanding on the branch, notes entry included (see above), and push the branch.
+2. **Merge** into `master`: `git checkout master && git pull origin master && git merge --ff-only <branch>`. If it can't fast-forward, merge `master` into the branch first, resolve, re-run the checks, and push the branch.
+3. **Check:** `pnpm typecheck && pnpm test`.
+4. **Push and deploy:** `git push origin master`. This starts the `Deploy` workflow.
+5. **Watch the deploy** to the end (GitHub Actions run for the pushed commit). If it fails, the site still serves the previous build: read the job log, fix on the branch, and ship again.
+6. **Verify** https://simtrain.pages.dev and https://simtrain.pages.dev/notes serve the new build: the script bundle name matches `dist/assets/main-*.js` from the deploy's build log, and the newest notes entry is there. The production alias can lag the deployment by up to half a minute. If the site can't be fetched from where you are, say so and ask the user to check.
+7. **Clean up** branches merged into `master`: `git fetch --prune origin`, then for each branch in `git branch --merged master` and `git branch -r --merged origin/master` other than `master`, delete it locally (`git branch -d`) and on GitHub (`git push origin --delete <branch>`). Never delete a branch that isn't fully merged; list those for the user instead.
+8. **Report** in a few lines: what shipped, the deploy run, whether the live site was confirmed, and which branches were deleted.
 
 ## Saves
 
