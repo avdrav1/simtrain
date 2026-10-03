@@ -31,7 +31,7 @@ When the user says to ship (ship it, push it, deploy it), do all of this without
 4. **Push and deploy:** `git push origin master`. This starts the `Deploy` workflow.
 5. **Watch the deploy** to the end (GitHub Actions run for the pushed commit). If it fails, the site still serves the previous build: read the job log, fix on the branch, and ship again.
 6. **Verify** https://simtrain.pages.dev and https://simtrain.pages.dev/notes serve the new build: the script bundle name matches `dist/assets/main-*.js` from the deploy's build log, and the newest notes entry is there. The production alias can lag the deployment by up to half a minute. If the site can't be fetched from where you are, say so and ask the user to check.
-7. **Clean up** branches merged into `master`: `git fetch --prune origin`, then for each branch in `git branch --merged master` and `git branch -r --merged origin/master` other than `master`, delete it locally (`git branch -d`) and on GitHub (`git push origin --delete <branch>`). Never delete a branch that isn't fully merged; list those for the user instead.
+7. **Clean up** branches merged into `master`. The `Deploy` workflow's `cleanup` job deletes them on GitHub after every successful deploy (a cloud session's git proxy refuses branch deletes, so don't rely on doing it from there); check its run removed them. Locally: `git fetch --prune origin && git branch -d <branch>` for each branch in `git branch --merged master` other than `master`. Never delete a branch that isn't fully merged; list those for the user instead.
 8. **Report** in a few lines: what shipped, the deploy run, whether the live site was confirmed, and which branches were deleted.
 
 ## Saves
