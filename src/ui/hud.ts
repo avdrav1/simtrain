@@ -30,6 +30,7 @@ const TOOLS: Array<{ tool: Tool; label: string; key: string }> = [
   { tool: "track", label: "Track", key: "T" },
   { tool: "station", label: "Station", key: "S" },
   { tool: "bulldoze", label: "Bulldoze", key: "B" },
+  { tool: "signal", label: "Signal", key: "G" },
   { tool: "train", label: "Train", key: "N" },
 ];
 const SPEEDS = [1, 2, 4, 8];

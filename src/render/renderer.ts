@@ -149,6 +149,7 @@ export class Renderer {
     }
     this.drawMaterials();
     this.drawCrowds();
+    this.drawSignals();
     this.drawOverlay(overlay);
     this.drawTrains(overlay.selectedTrainId);
     for (const { station, label } of this.stockLabels) {
@@ -434,6 +435,21 @@ export class Renderer {
       const p = toScreen(town.x + 0.5, town.y + 0.5);
       // Clear above the town's name.
       g.circle(p.x, p.y - 68, 6).fill(SERVICE_COLORS[serviceOf(town.rating)]).stroke({ width: 2, color: 0x1b1f24 });
+    }
+  }
+
+  /** Each signal as a post beside the track with a lamp: red while a train is in the track it guards. */
+  private drawSignals(): void {
+    const g = this.crowdLayer;
+    const w = this.world.width;
+    for (const tile of this.world.signals) {
+      const [x, y] = [tile % w, Math.floor(tile / w)];
+      // Beside the track, on the side nearer the viewer.
+      const alongX = (this.world.track[tile]! & 0b1010) !== 0;
+      const p = alongX ? toScreen(x + 0.5, y + 0.85) : toScreen(x + 0.85, y + 0.5);
+      g.rect(p.x - 1, p.y - 16, 2, 16).fill(0x3a3f45);
+      g.roundRect(p.x - 3.5, p.y - 24, 7, 10, 2).fill(0x22262b);
+      g.circle(p.x, p.y - 19, 2.5).fill(this.world.signalRed(tile) ? 0xff4b3e : 0x4dff6a);
     }
   }
 

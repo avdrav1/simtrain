@@ -35,6 +35,7 @@ import {
   STOCKPILE_CAPACITY,
   distanceToFactory,
 } from "./industry";
+import type { RouteStep } from "./route";
 import type { Terrain } from "./terrain";
 import { MINUTES_PER_DAY, nextDeparture } from "./time";
 import {
@@ -86,6 +87,7 @@ export const COSTS = {
   trainPerCar: 40_000,
   /** Share of a train's price returned when it is removed. */
   trainRefund: 0.5,
+  signal: 10_000,
 } as const;
 
 export function trainCost(cars: number): number {
@@ -213,6 +215,15 @@ export class World implements TrainWorld {
   readonly trains: Train[] = [];
   /** Tiles of the railway's main line; their track cannot be bulldozed, though it can be built onto. */
   readonly mainLine = new Set<number>();
+  /** Tiles with a signal on them: straight pieces of the player's track. */
+  readonly signals = new Set<number>();
+  /**
+   * Blocks a train has been given a clear signal into and not yet passed through, by block: the
+   * train's id. Not saved; a loaded game hands them out afresh.
+   */
+  private readonly claims = new Map<number, number>();
+  /** Blocks of track between signals, worked out again whenever the network changes (see blocks()). */
+  private blockCache: { version: number; of: Int32Array; guarded: Set<number> } | null = null;
   time = 6 * 60;
   /** Cash in hand. null: building is free and nothing earns or costs money (showcases and tests). */
   money: number | null = null;
@@ -490,6 +501,7 @@ export class World implements TrainWorld {
       const next = path[i + 1];
       if (next && dirBetween(x, y, next[0], next[1]) === null) return "Track tiles must be next to each other";
       if (this.mainLine.has(tile) && !this.crossesMainLine(path, i)) return MAIN_LINE_TRACK;
+      if (this.signals.has(tile) && this.branchesAt(path, i)) return "A signal stands on a straight piece of track; bulldoze it first to branch there";
       const station = this.stations.get(this.stationOf[tile]!);
       if (!station) continue;
       for (const j of [i - 1, i + 1]) {
@@ -564,6 +576,7 @@ export class World implements TrainWorld {
     for (const tile of tiles) {
       if (this.terrain[tile] === "water") return "Cannot build a station on water";
       if (!railway && this.mainLine.has(tile)) return MAIN_LINE_STATION;
+      if (this.signals.has(tile)) return "A signal is in the way; bulldoze it first";
       const houses = this.buildingReason(tile);
       if (houses) return houses;
       if (this.stationOf[tile] !== -1) return "Overlaps another station";
@@ -668,7 +681,8 @@ export class World implements TrainWorld {
   // ---- demolition ----
 
   /** Removes the station on a tile or its yard (leaving its track), or else the track on it. Demolition is free. */
-  bulldoze(x: number, y: number): Result<"station" | "track" | "nothing"> {
+  /** Removes a station first, then a signal, then the track. */
+  bulldoze(x: number, y: number): Result<"station" | "signal" | "track" | "nothing"> {
     const tile = this.index(x, y);
     if (tile < 0) return ok("nothing");
     const station = this.stations.get(this.stationOf[tile]!) ?? this.stations.get(this.yardOf[tile]!);
@@ -694,6 +708,11 @@ export class World implements TrainWorld {
       this.version++;
       return ok("station");
     }
+    if (this.signals.has(tile)) {
+      this.signals.delete(tile);
+      this.version++;
+      return ok("signal");
+    }
     if (this.track[tile] === 0) return ok("nothing");
     if (this.mainLine.has(tile)) return fail("The main line belongs to the railway; it cannot be removed");
     if (this.trainOnTile(tile)) return fail("A train is on that track");
@@ -705,6 +724,120 @@ export class World implements TrainWorld {
     this.track[tile] = 0;
     this.version++;
     return ok("track");
+  }
+
+  // ---- signals ----
+
+  /** Why a signal can't go on (x, y), or null if it can. */
+  checkSignal(x: number, y: number): string | null {
+    const tile = this.index(x, y);
+    if (tile < 0) return "Signals go on the map";
+    if (this.signals.has(tile)) return "There is a signal here already";
+    const mask = this.track[tile]!;
+    if (mask !== (bit(N) | bit(S)) && mask !== (bit(E) | bit(W))) return "Signals go on a straight piece of track";
+    if (this.mainLine.has(tile)) return MAIN_LINE_TRACK;
+    if (this.stationOf[tile] !== -1) return "A platform end works as a signal already; put this on the line beside it";
+    return this.unaffordable(COSTS.signal);
+  }
+
+  placeSignal(x: number, y: number): Result {
+    const reason = this.checkSignal(x, y);
+    if (reason) return fail(reason);
+    this.signals.add(this.index(x, y));
+    this.spend(COSTS.signal);
+    this.version++;
+    return ok(undefined);
+  }
+
+  /** Whether laying `path` would give tile path[i] an edge it hasn't got, so it would no longer be straight. */
+  private branchesAt(path: ReadonlyArray<readonly [number, number]>, i: number): boolean {
+    const [x, y] = path[i]!;
+    const mask = this.track[this.index(x, y)]!;
+    return [path[i - 1], path[i + 1]].some((p) => {
+      if (!p) return false;
+      const d = dirBetween(x, y, p[0], p[1]);
+      return d !== null && (mask & bit(d)) === 0;
+    });
+  }
+
+  /**
+   * The track split into blocks at signals: `of` gives each tile's block (-1 for signals, crossings,
+   * the main line and bare ground) and `guarded` the blocks a signal leads into, the ones trains must wait
+   * to enter while another train is in them. Track with no signal round it is not guarded at all,
+   * so a network without signals runs exactly as before.
+   */
+  blocks(): { of: Int32Array; guarded: ReadonlySet<number> } {
+    if (this.blockCache?.version === this.version) return this.blockCache;
+    const of = new Int32Array(this.track.length).fill(-1);
+    const guarded = new Set<number>();
+    /** A crossing: two lines over one tile. Each goes straight on, so a block runs through it but never turns onto the other line. */
+    const crossing = (t: number) => this.track[t] === 0b1111;
+    let next = 0;
+    for (let start = 0; start < of.length; start++) {
+      if (this.track[start] === 0 || of[start]! >= 0 || this.signals.has(start) || this.mainLine.has(start) || crossing(start)) continue;
+      const stack = [start];
+      of[start] = next;
+      while (stack.length > 0) {
+        const t = stack.pop()!;
+        for (const d of edgesOf(this.track[t]!)) {
+          let n = this.neighbor(t, d);
+          while (n >= 0 && crossing(n)) n = this.neighbor(n, d);
+          if (n < 0 || (this.track[n]! & bit(opposite(d))) === 0) continue;
+          if (this.signals.has(n)) {
+            guarded.add(next);
+            continue;
+          }
+          if (of[n]! >= 0 || this.mainLine.has(n)) continue;
+          of[n] = next;
+          stack.push(n);
+        }
+      }
+      next++;
+    }
+    this.blockCache = { version: this.version, of, guarded };
+    return this.blockCache;
+  }
+
+  signalHold(train: Train, route: readonly RouteStep[]): { by: Train; block: number } | undefined {
+    if (this.signals.size === 0) return undefined;
+    const { of, guarded } = this.blocks();
+    for (let i = 0; i < 2; i++) {
+      const step = route[i];
+      if (!step || step === "reverse") return undefined;
+      if (!this.signals.has(step.tile)) continue;
+      const after = route[i + 1];
+      if (!after || after === "reverse") return undefined;
+      const block = of[after.tile]!;
+      if (block < 0 || !guarded.has(block)) return undefined;
+      const inside = this.trains.find((t) => t !== train && t.status !== "away" && t.path.some((s) => of[s.tile] === block));
+      const claimant = this.trains.find((t) => t.id === this.claims.get(block));
+      const by = inside ?? (claimant && claimant !== train && this.claimLive(claimant, block) ? claimant : undefined);
+      if (by) return { by, block };
+      // A clear signal: the way is this train's until it has gone through.
+      this.claims.set(block, train.id);
+      return undefined;
+    }
+    return undefined;
+  }
+
+  /** Whether a train still holds the block it claimed: it is in it, or about to enter it. */
+  private claimLive(train: Train, block: number): boolean {
+    if (train.status === "away") return false;
+    const { of } = this.blocks();
+    return train.path.some((s) => of[s.tile] === block) || train.route.slice(0, 3).some((s) => s !== "reverse" && of[s.tile] === block);
+  }
+
+  inBlock(tile: number, block: number): boolean {
+    return this.blocks().of[tile] === block;
+  }
+
+  /** Whether a signal shows red: a train is in a block it guards. For drawing. */
+  signalRed(tile: number): boolean {
+    const { of, guarded } = this.blocks();
+    return edgesOf(this.track[tile]!).some((d) => {
+      const block = of[this.neighbor(tile, d)] ?? -1;
+      return block >= 0 && guarded.has(block) && this.trains.some((t) => t.status !== "away" && t.path.some((s) => of[s.tile] === block));
+    });
   }
 
   // ---- trains ----

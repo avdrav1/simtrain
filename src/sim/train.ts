@@ -78,7 +78,19 @@ export interface TrainWorld extends TrackView {
   occupant(train: Train, tile: number): Train | undefined;
   /** Called each time a train berths at a timetabled stop; may send it off the map. */
   onArrive(train: Train, stationId: number): void;
+  /**
+   * Another train in the stretch of track guarded by a signal one or two steps along `route`,
+   * which this one must wait for. Looking two steps ahead stops a train before a junction just
+   * short of a signal, where it can still take the other side of a passing loop. Undefined when
+   * the way is clear.
+   */
+  signalHold(train: Train, route: readonly RouteStep[]): { by: Train; block: number } | undefined;
+  /** Whether `tile` is in signal block `block`. */
+  inBlock(tile: number, block: number): boolean;
 }
+
+/** A held-up train looks for a way round this often, in game minutes. */
+const REROUTE_EVERY = 1;
 
 const EPS = 1e-9;
 
@@ -221,10 +233,24 @@ function move(world: TrainWorld, train: Train, dt: number): void {
       continue;
     }
     const next = step;
-    const occupant = world.occupant(train, next.tile);
+    const inTheWay = world.occupant(train, next.tile);
+    const hold = inTheWay ? undefined : world.signalHold(train, train.route);
+    const occupant = inTheWay ?? hold?.by;
     if (occupant) {
+      if (train.status !== "blocked") train.retryAt = world.time + REROUTE_EVERY;
       train.status = "blocked";
       train.blockedBy = occupant.id;
+      // Held at a signal: every so often, look for another way to the stop that keeps clear of the
+      // track it is waiting for, such as the free side of a passing loop. A train held up by another
+      // just in front of it waits, as it always has.
+      if (hold && world.time >= train.retryAt) {
+        train.retryAt = world.time + REROUTE_EVERY;
+        const body = train.path.slice(0, Math.ceil(trainLength(train) - EPS));
+        const avoid = (tile: number) => world.inBlock(tile, hold.block);
+        const around = findRoute(world, body, stop.stationId, false, train.railway, avoid);
+        const first = around?.[0];
+        if (around && first && first !== "reverse" && (first.tile !== next.tile || first.exit !== next.exit)) train.route = around;
+      }
       return;
     }
     train.status = "running";

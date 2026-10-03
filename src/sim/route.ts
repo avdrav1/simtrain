@@ -96,6 +96,8 @@ export function findRoute(
   stationId: number,
   mayReverseNow: boolean,
   railway = false,
+  /** Tiles to route round, such as track other trains stand on. */
+  avoid?: (tile: number) => boolean,
 ): RouteStep[] | null {
   const start = body[0]!;
   if (isBerth(view, start, stationId)) return [];
@@ -105,7 +107,9 @@ export function findRoute(
   for (let i = 0; i < nodes.length; i++) {
     const current = nodes[i]!;
     const head = current.body[0]!;
-    const next: Node[] = successors(view, head, railway).map((seg) => ({
+    const next: Node[] = successors(view, head, railway)
+      .filter((seg) => !avoid?.(seg.tile))
+      .map((seg) => ({
       body: [seg, ...current.body.slice(0, -1)],
       step: seg,
       prev: i,

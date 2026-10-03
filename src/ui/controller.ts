@@ -7,7 +7,7 @@ import { runningCost } from "../sim/economy";
 import { formatMoney } from "./format";
 import type { Sound } from "./sound";
 
-export type Tool = "select" | "track" | "station" | "bulldoze" | "train";
+export type Tool = "select" | "track" | "station" | "signal" | "bulldoze" | "train";
 export type Selection =
   | { kind: "train"; id: number }
   | { kind: "station"; id: number }
@@ -41,7 +41,7 @@ const PICK_RADIUS = 0.7;
 /** Screen pixels a finger may wander and still count as a tap rather than a drag. */
 const TAP_SLOP = 10;
 
-export const TOOL_KEYS: Record<string, Tool> = { q: "select", t: "track", s: "station", b: "bulldoze", n: "train" };
+export const TOOL_KEYS: Record<string, Tool> = { q: "select", t: "track", s: "station", g: "signal", b: "bulldoze", n: "train" };
 
 /** Orientations R cycles through: platform axis and, for a freight station, the side its yard is on. */
 export const STATION_TURNS: ReadonlyArray<{ axis: Axis; yard: Dir }> = [
@@ -181,6 +181,15 @@ export class Controller {
           stationId < 0 ? `${price}: click a station` : (world.checkTrain(stationId, this.ui.cars, this.ui.trainKind) ?? price);
         break;
       }
+      case "signal": {
+        hint = `Signal ${formatMoney(COSTS.signal)}: trains wait here until the track beyond is clear`;
+        if (!hover) break;
+        const reason = world.checkSignal(hover.x, hover.y);
+        previewValid = reason === null;
+        preview = [world.index(hover.x, hover.y)];
+        if (reason) hint = reason;
+        break;
+      }
       case "bulldoze":
         hint = "Demolition is free, but nothing is refunded";
         break;
@@ -235,6 +244,9 @@ export class Controller {
       case "station":
         this.placeStation(tile);
         return;
+      case "signal":
+        this.placeSignal(tile);
+        return;
       case "bulldoze":
         this.bulldozing = true;
         this.lastBulldozed = -1;
@@ -244,6 +256,17 @@ export class Controller {
         this.placeTrain(tile);
         return;
     }
+  }
+
+  private placeSignal(tile: { x: number; y: number } | null): void {
+    if (!tile) return;
+    const result = this.world.placeSignal(tile.x, tile.y);
+    if (!result.ok) {
+      this.refuse(result.reason);
+      return;
+    }
+    this.say("Signal placed: trains wait here while the track beyond it has a train in it");
+    this.sound.play("tick");
   }
 
   private placeStation(tile: { x: number; y: number } | null): void {
@@ -356,6 +379,9 @@ export class Controller {
         break;
       case "station":
         this.placeStation(tile);
+        break;
+      case "signal":
+        this.placeSignal(tile);
         break;
       case "train":
         this.placeTrain(tile);

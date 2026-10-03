@@ -51,6 +51,8 @@ const saveSchema = z.object({
   terrain: z.string().regex(/^[gwf]*$/),
   track: z.string().regex(/^[0-9a-f]*$/),
   mainLine: z.array(tile),
+  // Missing from games saved before signals.
+  signals: z.array(tile).default([]),
   time: minutes,
   nextStationId: z.number().int().positive(),
   nextTrainId: z.number().int().positive(),
@@ -164,6 +166,7 @@ export function serializeWorld(world: World): SaveData {
     terrain: world.terrain.map((t) => TERRAIN_CODE[t]).join(""),
     track: Array.from(world.track, (m) => m.toString(16)).join(""),
     mainLine: [...world.mainLine].sort((a, b) => a - b),
+    signals: [...world.signals].sort((a, b) => a - b),
     time: world.time,
     nextStationId: world.nextStationId,
     nextTrainId: world.nextTrainId,
@@ -388,6 +391,8 @@ export function deserializeWorld(json: unknown): Result<World> {
 
   if (!data.mainLine.every((t) => inMap(t) && world.track[t] !== 0)) return damaged("the main line has no track");
   for (const t of data.mainLine) world.mainLine.add(t);
+  if (!data.signals.every((t) => inMap(t) && world.track[t] !== 0 && world.stationOf[t] === -1)) return damaged("a signal is off the track");
+  for (const t of data.signals) world.signals.add(t);
   if (data.goal && !data.goal.connected.every((id) => townExists(id))) return damaged("goal names a missing town");
   world.time = data.time;
   world.money = data.money;

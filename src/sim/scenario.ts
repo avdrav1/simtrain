@@ -811,9 +811,72 @@ function startFreight(world: World): { unserved: Town[]; passenger: Set<number> 
   return { unserved, passenger };
 }
 
+/** Straight tiles a showcase passing loop needs: a junction at each end, a signal inside each, and room for a whole train between. */
+const LOOP_RUN = 10;
+
+/**
+ * A passing loop with signals halfway along a showcase's passenger line, and a second passenger
+ * train running the line the other way round, so the two pass at the loop. False, and the line
+ * keeps its one train, if the line has no straight stretch with room beside it.
+ */
+function addPassingLoop(world: World, trainId: number): boolean {
+  const first = world.trains.find((t) => t.id === trainId)!;
+  const stations = first.stops.map((s) => world.stations.get(s.stationId)!);
+  // Its timetable runs out along the line and back, so the far end is halfway through it.
+  const far = Math.floor(stations.length / 2);
+  const ends = [stations[0]!, stations[far]!];
+  // Tiles along the line from each end of it, to find the middle.
+  const along = (from: Station) => {
+    const dist = new Map<number, number>(from.tiles.map((t) => [t, 0]));
+    const queue = [...from.tiles];
+    for (let i = 0; i < queue.length; i++) {
+      const t = queue[i]!;
+      for (const d of DIRS) {
+        const n = world.neighbor(t, d);
+        if (n < 0 || dist.has(n) || (world.track[t]! & bit(d)) === 0) continue;
+        dist.set(n, dist.get(t)! + 1);
+        queue.push(n);
+      }
+    }
+    return dist;
+  };
+  const fromA = along(ends[0]!);
+  const fromB = along(ends[1]!);
+  const plain = (t: number, mask: number) =>
+    t >= 0 && world.track[t] === mask && world.stationOf[t] === -1 && !world.mainLine.has(t) && fromA.has(t);
+  const open = (t: number) => t >= 0 && passable(world, t) && world.track[t] === 0;
+  let best: { tiles: number[]; side: number[]; score: number } | null = null;
+  for (const t of fromA.keys()) {
+    for (const [along, mask] of [[E, bit(E) | bit(W)], [S, bit(N) | bit(S)]] as const) {
+      const tiles = [t];
+      while (tiles.length < LOOP_RUN && plain(tiles.at(-1)!, mask)) tiles.push(world.neighbor(tiles.at(-1)!, along));
+      if (tiles.length < LOOP_RUN || !tiles.every((x) => plain(x, mask))) continue;
+      for (const out of along === E ? [N, S] : [E, W]) {
+        const side = tiles.map((x) => world.neighbor(x, out));
+        if (!side.every(open)) continue;
+        const mid = tiles[Math.floor(LOOP_RUN / 2)]!;
+        const score = Math.abs(fromA.get(mid)! - fromB.get(mid)!);
+        if (!best || score < best.score) best = { tiles, side, score };
+      }
+    }
+  }
+  if (!best) return false;
+  const xy = (t: number): [number, number] => [t % world.width, Math.floor(t / world.width)];
+  const { tiles, side } = best;
+  built(world.layTrack([tiles[0]!, ...side, tiles.at(-1)!].map(xy)));
+  for (const t of [tiles[1]!, tiles.at(-2)!, side[1]!, side.at(-2)!]) built(world.placeSignal(...xy(t)));
+  // The second train starts at the far end and calls everywhere the first does, the other way round.
+  const back = [...stations.slice(far), ...stations.slice(0, far)];
+  const train = built(world.addTrain(ends[1]!.id, first.cars));
+  built(world.setTimetable(train.id, back.map((st) => ({ stationId: st.id, dwell: 0, departures: [] }))));
+  return true;
+}
+
 /** Game days a showcase is test-run for before it is handed over. */
 const SHOWCASE_TRIAL_DAYS = 3;
-/** A train held up longer than this in the trial is taken as stuck for good. */
+/** A train waiting this long at a signal in the trial, for a train elsewhere on the line, is taken as stuck. */
+const SIGNAL_WAIT_MINUTES = 8 * 60;
+/** Two trains each held up by the other this long are taken as stuck for good. */
 const STUCK_MINUTES = 120;
 
 /**
@@ -835,7 +898,7 @@ function runsCleanly(world: World, passenger: ReadonlySet<number>): boolean {
       if (train.status === "noRoute") return false;
       if (train.status !== "blocked") blockedSince.delete(train.id);
       else if (!blockedSince.has(train.id)) blockedSince.set(train.id, sim.time);
-      else if (sim.time - blockedSince.get(train.id)! > STUCK_MINUTES) return false;
+      else if (sim.time - blockedSince.get(train.id)! > (train.blockedBy !== null && sim.trains.find((t) => t.id === train.blockedBy)?.blockedBy === train.id ? STUCK_MINUTES : SIGNAL_WAIT_MINUTES)) return false;
       if (train.status === "away") continue;
       for (const { tile } of train.path) {
         const onLine = train.railway
@@ -871,7 +934,9 @@ export function createShowcase(
     const world = createScenario(seed + attempt * 104_729, config);
     world.money = null;
     world.goal = null;
-    if (!buildReferenceNetwork(world, SHOWCASE_CARS).ok) continue;
+    const reference = buildReferenceNetwork(world, SHOWCASE_CARS);
+    if (!reference.ok) continue;
+    addPassingLoop(world, reference.value.trainId);
     const freight = startFreight(world);
     const unserved = freight.unserved.map((t) => t.name);
     if (best && unserved.length >= best.unserved.length) continue;

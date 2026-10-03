@@ -49,7 +49,12 @@ function judge(train: Train, r: Omit<LineReport, "health">): Health {
   if (train.stops.length === 0) return { tone: "idle", label: "No timetable", advice: "Give it stops, or sell it: it costs nothing while idle." };
   if (train.status === "noRoute") return { tone: "bad", label: "No route", advice: "Track doesn't join its stops: lay the missing track." };
   if (train.status === "blocked" && train.blockedBy !== null) {
-    return { tone: "bad", label: "Held up", advice: "Another train is in its way. Two meeting head-on on single track never get past: add a passing loop or change a timetable." };
+    return {
+      tone: "bad",
+      label: "Held up",
+      advice:
+        "Another train is in its way. Two meeting head-on on single track never get past: add a passing loop, longer than the trains, with a signal at each end of each side.",
+    };
   }
   if (r.day.departures === 0) return { tone: "idle", label: "No runs yet", advice: "" };
   if (passenger) {
