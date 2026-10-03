@@ -1,6 +1,7 @@
 import { DIRS, type Dir, E, N, S, W, bit } from "./dir";
-import { FACTORY_CATCHMENT, FACTORY_SIZE, distanceToFactory } from "./industry";
+import { FACTORY_CATCHMENT, FACTORY_SIZE, type Factory, distanceToFactory } from "./industry";
 import { createRng } from "./rng";
+import { deserializeWorld, serializeWorld } from "./save";
 import { generateTerrain } from "./terrain";
 import { MINUTES_PER_DAY } from "./time";
 import { MAX_CARS } from "./train";
@@ -489,107 +490,265 @@ export function createScenario(seed: number, config: ScenarioConfig = DEFAULT_SC
   throw new Error(`could not generate a winnable map from seed ${seed}`);
 }
 
-/**
- * A town's own freight line: a freight station in the town, track that touches no other line to an
- * exit on the nearest map edge it can reach, and a full-length freight train shuttling between
- * them, so materials keep coming in from off the map. False if no such line fits.
- */
-function startFreightLine(world: World, town: Town): boolean {
-  const { width, height } = world;
-  const size = width * height;
-  const nearEdge = (t: number) => {
-    const x = t % width;
-    const y = Math.floor(t / width);
-    return Math.min(x, y, width - 1 - x, height - 1 - y) < STATION_LENGTH;
-  };
-  const clear = (t: number) => passable(world, t) && world.track[t] === 0 && !nearEdge(t);
-  // Exit sites, keyed by the tile just inside the exit's platform, where the line reaches it.
-  const sites = new Map<number, { side: Dir; k: number }>();
-  for (const side of DIRS) {
-    for (let k = 0; k < (side === N || side === S ? width : height); k++) {
-      const target = world.index(...edgePoint(world, side, k, STATION_LENGTH));
-      if (target < 0 || !clear(target)) continue;
-      let open = true;
-      for (let depth = 0; depth < STATION_LENGTH && open; depth++) {
-        const t = world.index(...edgePoint(world, side, k, depth));
-        open = passable(world, t) && world.track[t] === 0;
-      }
-      if (open) sites.set(target, { side, k });
-    }
-  }
-  if (sites.size === 0) return false;
+/** A tile on the grid as [x, y]. */
+function xy(world: World, t: number): [number, number] {
+  return [t % world.width, Math.floor(t / world.width)];
+}
 
-  /** Shortest walk over clear ground from `from` to any exit site, avoiding `blocked`, as tiles. */
-  const toEdge = (from: number, blocked: ReadonlySet<number>): number[] | null => {
-    if (!clear(from) || blocked.has(from)) return null;
-    const prev = new Int32Array(size).fill(-2);
-    prev[from] = -1;
-    const queue = [from];
-    for (let i = 0; i < queue.length; i++) {
-      const t = queue[i]!;
-      if (sites.has(t)) {
-        const path: number[] = [];
-        for (let p = t; p !== -1; p = prev[p]!) path.push(p);
-        return path.reverse();
-      }
-      for (const d of DIRS) {
-        const n = world.neighbor(t, d);
-        if (n >= 0 && prev[n] === -2 && clear(n) && !blocked.has(n)) {
-          prev[n] = t;
-          queue.push(n);
+/** Where a new line may leave `station`: from the open tile beyond either platform end, which `lead` reaches. */
+function lineStarts(world: World, station: Station): Array<{ from: number; lead: number[] }> {
+  return stationEnds(world, station)
+    .filter(({ beyond }) => world.track[beyond] === 0)
+    .map(({ end, beyond }) => ({ from: beyond, lead: [end] }));
+}
+
+/**
+ * Shortest walk for a freight branch: from any of `starts` or any tile of the branch line so far
+ * (`own`), over open ground, to any tile in `targets`. It may cross the passenger line square on,
+ * once, but never the main line or another freight line. Returns the tiles to lay, lead included.
+ */
+function branchWalk(
+  world: World,
+  starts: ReadonlyArray<{ from: number; lead: number[] }>,
+  own: ReadonlySet<number>,
+  targets: ReadonlySet<number>,
+  blocked: ReadonlySet<number>,
+  foreign: ReadonlySet<number>,
+): number[] | null {
+  const size = world.width * world.height;
+  const open = (t: number) => !blocked.has(t) && passable(world, t) && (world.track[t] === 0 || own.has(t));
+  const prev = new Int32Array(size * 2).fill(-2);
+  const via = new Int32Array(size * 2).fill(-1);
+  const leads = new Map<number, number[]>();
+  const queue: number[] = [];
+  for (const { from, lead } of starts) {
+    if (!open(from) || prev[from * 2] !== -2) continue;
+    prev[from * 2] = -1;
+    leads.set(from * 2, lead);
+    queue.push(from * 2);
+  }
+  for (const t of own) {
+    if (prev[t * 2] !== -2) continue;
+    prev[t * 2] = -1;
+    queue.push(t * 2);
+  }
+  let found = -1;
+  for (let i = 0; i < queue.length && found < 0; i++) {
+    const s = queue[i]!;
+    const t = s >> 1;
+    if (targets.has(t)) {
+      found = s;
+      break;
+    }
+    const crossed = s & 1;
+    for (const d of DIRS) {
+      const n = world.neighbor(t, d);
+      if (n < 0) continue;
+      let next = -1;
+      let over = -1;
+      if (open(n)) {
+        next = n * 2 + crossed;
+      } else if (crossed === 0 && foreign.has(n) && world.stationOf[n] === -1 && !blocked.has(n)) {
+        // Square across a straight piece of the passenger line, onto open ground beyond.
+        const across = axisOf(d) === "x" ? bit(N) | bit(S) : bit(E) | bit(W);
+        const beyond = world.neighbor(n, d);
+        if (world.track[n] === across && beyond >= 0 && open(beyond) && !own.has(beyond)) {
+          next = beyond * 2 + 1;
+          over = n;
         }
       }
+      if (next < 0 || prev[next] !== -2) continue;
+      prev[next] = s;
+      via[next] = over;
+      queue.push(next);
     }
-    return null;
-  };
+  }
+  if (found < 0) return null;
+  const path: number[] = [];
+  let s = found;
+  for (; prev[s] !== -1; s = prev[s]!) {
+    path.push(s >> 1);
+    if (via[s]! >= 0) path.push(via[s]!);
+  }
+  path.push(s >> 1);
+  path.reverse();
+  return [...(leads.get(s) ?? []), ...path];
+}
 
-  let best: { x: number; y: number; axis: Axis; yard: Dir; end: number; route: number[] } | null = null;
+/** Station sites, nearest the source first, tried for a town's freight station. */
+const JOIN_SITES_TRIED = 24;
+
+/** A freight station somewhere in `town`'s catchment, joined by a new branch to `own`/`starts`. */
+function joinTown(
+  world: World,
+  town: Town,
+  starts: ReadonlyArray<{ from: number; lead: number[] }>,
+  own: Set<number>,
+  foreign: ReadonlySet<number>,
+  toward: { x: number; y: number },
+): Station | null {
+  const sites: Array<{ x: number; y: number; axis: Axis; yard: Dir; dist: number }> = [];
   for (let oy = -CATCHMENT; oy <= CATCHMENT; oy++) {
     for (let ox = -CATCHMENT; ox <= CATCHMENT; ox++) {
       for (const axis of ["x", "y"] as const) {
         const x = town.x + ox;
         const y = town.y + oy;
         const tiles = world.stationTiles(x, y, axis);
-        // Off the edge band too, so the station never takes the ground an exit would need.
-        if (!tiles || tiles.some((t) => world.track[t] !== 0 || nearEdge(t)) || world.townNear(tiles)?.id !== town.id) continue;
+        if (!tiles || tiles.some((t) => world.track[t] !== 0) || world.townNear(tiles)?.id !== town.id) continue;
         for (const yard of yardSides(axis)) {
-          if (world.checkStation(x, y, axis, yard) !== null) continue;
-          const yardTiles = tiles.map((t) => world.neighbor(t, yard));
-          if (yardTiles.some(nearEdge)) continue;
-          const blocked = new Set([...tiles, ...yardTiles]);
-          const [back, ahead] = axis === "x" ? [W, E] : [N, S];
-          for (const [end, d] of [[tiles[0]!, back], [tiles[tiles.length - 1]!, ahead]] as const) {
-            const beyond = world.neighbor(end, d);
-            if (beyond < 0) continue;
-            const route = toEdge(beyond, blocked);
-            if (route && (!best || route.length < best.route.length)) best = { x, y, axis, yard, end, route };
-          }
+          if (world.checkStation(x, y, axis, yard) === null) sites.push({ x, y, axis, yard, dist: Math.hypot(x - toward.x, y - toward.y) });
         }
       }
     }
   }
-  if (!best) return false;
+  sites.sort((a, b) => a.dist - b.dist);
+  // A town the nearest sites can't be reached from is walled in; trying every site only costs time.
+  for (const site of sites.slice(0, JOIN_SITES_TRIED)) {
+    const tiles = world.stationTiles(site.x, site.y, site.axis)!;
+    const blocked = new Set([...tiles, ...tiles.map((t) => world.neighbor(t, site.yard))]);
+    const [back, ahead] = site.axis === "x" ? [W, E] : [N, S];
+    const ends = new Map<number, number>();
+    for (const [end, d] of [[tiles[0]!, back], [tiles[tiles.length - 1]!, ahead]] as const) {
+      const beyond = world.neighbor(end, d);
+      if (beyond >= 0 && !blocked.has(beyond)) ends.set(beyond, end);
+    }
+    const route = branchWalk(world, starts, own, new Set(ends.keys()), blocked, foreign);
+    if (!route) continue;
+    const station = built(world.placeStation(site.x, site.y, site.axis, site.yard));
+    const last = route[route.length - 1]!;
+    built(world.layTrack([...route, ends.get(last)!].map((t) => xy(world, t))));
+    for (const t of route) if (world.stationOf[t] === -1 && !world.mainLine.has(t) && !foreign.has(t)) own.add(t);
+    return station;
+  }
+  return null;
+}
 
-  const xy = (t: number): [number, number] => [t % width, Math.floor(t / width)];
-  const { side, k } = sites.get(best.route[best.route.length - 1]!)!;
-  const station = built(world.placeStation(best.x, best.y, best.axis, best.yard));
-  const exit = built(world.placeExit(...edgePoint(world, side, k, Math.floor(STATION_LENGTH / 2)), side, `${town.name} line`));
-  built(world.layTrack([xy(best.end), ...best.route.map(xy), edgePoint(world, side, k, STATION_LENGTH - 1)]));
-  const train = built(world.addTrain(station.id, MAX_CARS, "freight"));
-  built(
-    world.setTimetable(train.id, [
-      { stationId: exit.id, dwell: 0, departures: [] },
-      { stationId: station.id, dwell: SHOWCASE_DWELL, departures: [], freight: "unload" },
-    ]),
-  );
+/** A freight station collecting from `factory`, as near `toward` as it can be, serving no town. */
+function factoryStation(world: World, factory: Factory, toward: { x: number; y: number }): Station | null {
+  let best: { x: number; y: number; axis: Axis; yard: Dir; dist: number } | null = null;
+  const reach = FACTORY_CATCHMENT + 1;
+  for (let y = factory.y - reach; y < factory.y + FACTORY_SIZE + reach; y++) {
+    for (let x = factory.x - reach; x < factory.x + FACTORY_SIZE + reach; x++) {
+      for (const axis of ["x", "y"] as const) {
+        const tiles = world.stationTiles(x, y, axis);
+        if (!tiles || tiles.some((t) => world.track[t] !== 0) || world.factoryNear(tiles)?.id !== factory.id || world.townNear(tiles)) continue;
+        for (const yard of yardSides(axis)) {
+          if (world.checkStation(x, y, axis, yard) !== null) continue;
+          const dist = Math.hypot(x - toward.x, y - toward.y);
+          if (!best || dist < best.dist) best = { x, y, axis, yard, dist };
+        }
+      }
+    }
+  }
+  return best ? built(world.placeStation(best.x, best.y, best.axis, best.yard)) : null;
+}
+
+/** Minutes a showcase freight train waits to load at a factory, which makes 10 t an hour. */
+const FACTORY_LOAD_DWELL = 30;
+
+/**
+ * Freight for a showcase, using only what a player could build: each factory gets a freight
+ * station and a branch line out to the towns nearest it, with a freight train that loads at the
+ * factory and takes the load to each of those towns in turn. Branches never share track with
+ * another line, and cross the passenger line only square on.
+ *
+ * The railway's depot is left alone: a train of ours calling there shares the single-track main
+ * line with the Main Line train, which comes at the depot from both ends in turn, and sooner or
+ * later the two meet head-on and stop for good.
+ *
+ * Returns the towns no factory could reach, and the passenger line's tiles (for runsCleanly).
+ */
+function startFreight(world: World): { unserved: Town[]; passenger: Set<number> } {
+  const passenger = new Set<number>();
+  for (let t = 0; t < world.track.length; t++) if (world.track[t] !== 0 && !world.mainLine.has(t)) passenger.add(t);
+  const towns = world.towns;
+  const centre = (s: Station) => xy(world, s.tiles[1]!);
+  const sources: Station[] = [];
+  for (const factory of world.factories) {
+    const near = [...towns].sort((a, b) => Math.hypot(a.x - factory.x, a.y - factory.y) - Math.hypot(b.x - factory.x, b.y - factory.y))[0]!;
+    const station = factoryStation(world, factory, near);
+    if (station) sources.push(station);
+  }
+  // Each town goes to its nearest factory; a town no branch reaches from there tries the next.
+  const served = new Map<number, Station[]>();
+  const nets = sources.map(() => new Set<number>());
+  const unserved: Town[] = [];
+  for (const town of towns) {
+    const order = sources
+      .map((src, i) => ({ src, i, dist: Math.hypot(centre(src)[0] - town.x, centre(src)[1] - town.y) }))
+      .sort((a, b) => a.dist - b.dist);
+    let joined = false;
+    for (const { src, i } of order) {
+      const [sx, sy] = centre(src);
+      const station = joinTown(world, town, lineStarts(world, src), nets[i]!, passenger, { x: sx, y: sy });
+      if (!station) continue;
+      served.set(i, [...(served.get(i) ?? []), station]);
+      joined = true;
+      break;
+    }
+    if (!joined) unserved.push(town);
+  }
+  for (const [i, stations] of served) {
+    const src = sources[i]!;
+    const train = built(world.addTrain(src.id, MAX_CARS, "freight"));
+    built(
+      world.setTimetable(
+        train.id,
+        stations.flatMap((s) => [
+          { stationId: src.id, dwell: FACTORY_LOAD_DWELL, departures: [], freight: "load" as const },
+          { stationId: s.id, dwell: SHOWCASE_DWELL, departures: [], freight: "unload" as const },
+        ]),
+      ),
+    );
+  }
+  return { unserved, passenger };
+}
+
+/** Game days a showcase is test-run for before it is handed over. */
+const SHOWCASE_TRIAL_DAYS = 3;
+/** A train held up longer than this in the trial is taken as stuck for good. */
+const STUCK_MINUTES = 120;
+
+/**
+ * Whether a showcase runs cleanly: on a copy, for a few game days, no train stays held up, none
+ * loses its route, and none strays off its own line: the passenger train off `passenger` (the
+ * passenger line, which crosses the main line once), freight trains onto it other than to cross,
+ * the railway's train off the main line.
+ */
+function runsCleanly(world: World, passenger: ReadonlySet<number>): boolean {
+  const copy = deserializeWorld(JSON.parse(JSON.stringify(serializeWorld(world))));
+  if (!copy.ok) return false;
+  const sim = copy.value;
+  const crossing = (t: number) => sim.track[t] === 0b1111;
+  const blockedSince = new Map<number, number>();
+  const end = sim.time + SHOWCASE_TRIAL_DAYS * MINUTES_PER_DAY;
+  while (sim.time < end) {
+    sim.step(0.25);
+    for (const train of sim.trains) {
+      if (train.status === "noRoute") return false;
+      if (train.status !== "blocked") blockedSince.delete(train.id);
+      else if (!blockedSince.has(train.id)) blockedSince.set(train.id, sim.time);
+      else if (sim.time - blockedSince.get(train.id)! > STUCK_MINUTES) return false;
+      if (train.status === "away") continue;
+      for (const { tile } of train.path) {
+        const onLine = train.railway
+          ? sim.mainLine.has(tile)
+          : train.kind === "passenger"
+            ? passenger.has(tile) || (sim.mainLine.has(tile) && crossing(tile))
+            : !passenger.has(tile) || crossing(tile);
+        if (!onLine) return false;
+      }
+    }
+  }
   return true;
 }
 
 /**
  * A map to watch rather than play: a generated map with the reference passenger line already
- * joining every town, kept off the main line but for one crossing, and each town given its own
- * freight line from the map edge (see startFreightLine) so it keeps growing. No two of these lines
- * share running track, so no train can ever deadlock another. Building is free and there is no goal.
+ * joining every town, kept off the main line but for one crossing, and materials brought to the
+ * towns by freight trains from the factories (see startFreight), all of it track a player could
+ * lay. Each layout is test-run before it is used (see runsCleanly). Building is free and there is
+ * no goal.
  *
  * It is the map for `seed` when everything fits there, else the first of the next maps where it
  * does, or failing that the one that leaves fewest towns without freight; `unserved` names those.
@@ -600,14 +759,16 @@ export function createShowcase(
   developed = false,
 ): { world: World; unserved: string[] } {
   let best: { world: World; unserved: string[] } | null = null;
-  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+  for (let attempt = 0; attempt < MAX_ATTEMPTS && best?.unserved.length !== 0; attempt++) {
     const world = createScenario(seed + attempt * 104_729, config);
     world.money = null;
     world.goal = null;
     if (!buildReferenceNetwork(world, true).ok) continue;
-    const unserved = world.towns.filter((town) => !startFreightLine(world, town)).map((t) => t.name);
-    if (unserved.length === 0 || !best || unserved.length < best.unserved.length) best = { world, unserved };
-    if (unserved.length === 0) break;
+    const freight = startFreight(world);
+    const unserved = freight.unserved.map((t) => t.name);
+    if (best && unserved.length >= best.unserved.length) continue;
+    if (!runsCleanly(world, freight.passenger)) continue;
+    if (!best || unserved.length < best.unserved.length) best = { world, unserved };
   }
   if (!best) throw new Error(`could not lay out a showcase from seed ${seed}`);
   // Grown after the lines are laid, so the towns build round the track and stations.

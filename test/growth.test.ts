@@ -86,6 +86,30 @@ describe("showcase maps", () => {
   });
 });
 
+describe("showcase freight", () => {
+  it.each([1, 2, 9, 298_190])("seed %i brings materials from the factories only, on track a player could lay", (seed) => {
+    const { world, unserved } = createShowcase(seed);
+    expect(unserved).toEqual([]);
+    // No lines off the map but the main line's two ends.
+    expect([...world.stations.values()].filter((s) => s.kind === "exit")).toHaveLength(2);
+    const depot = world.trains.find((t) => t.railway)!.stops.find((s) => s.freight === "unload")!.stationId;
+    const freight = world.trains.filter((t) => !t.railway && t.kind === "freight");
+    expect(freight.length).toBeGreaterThan(0);
+    for (const train of freight) {
+      for (const stop of train.stops) {
+        const station = world.stations.get(stop.stationId)!;
+        expect(station.id).not.toBe(depot);
+        // Loads at a factory's station, unloads at a town's.
+        if (stop.freight === "load") expect(station.factoryId).not.toBeNull();
+        else expect([stop.freight, station.townId !== null]).toEqual(["unload", true]);
+      }
+    }
+    // Every town is on some freight train's round.
+    const fed = new Set(freight.flatMap((t) => t.stops.map((s) => world.stations.get(s.stationId)!.townId)));
+    for (const town of world.towns) expect(fed.has(town.id)).toBe(true);
+  });
+});
+
 describe("developed showcase maps", () => {
   it("starts from the same lines, with every town grown and one of them a city", () => {
     const plain = createShowcase(1);
@@ -93,7 +117,9 @@ describe("developed showcase maps", () => {
     expect(unserved).toEqual([]);
     expect(world.trains.length).toBe(plain.world.trains.length);
     expect([...world.track]).toEqual([...plain.world.track]);
-    world.towns.forEach((town, i) => expect(town.buildings.length).toBeGreaterThan(plain.world.towns[i]!.buildings.length + 15));
+    // Every building job adds a house or a storey, so the storeys a town gained count its jobs.
+    const storeys = (w: typeof world, i: number) => w.towns[i]!.buildings.reduce((sum, b) => sum + w.buildingLevel[b]!, 0);
+    world.towns.forEach((_, i) => expect(storeys(world, i)).toBeGreaterThanOrEqual(storeys(plain.world, i) + 40));
     const tall = (town: (typeof world.towns)[number]) => town.buildings.filter((b) => world.buildingLevel[b]! >= 3).length;
     expect(Math.max(...world.towns.map(tall))).toBeGreaterThanOrEqual(15);
     // Grown round the lines, never over them.
