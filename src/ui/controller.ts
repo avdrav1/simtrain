@@ -4,6 +4,7 @@ import { type Dir, E, N, S, W } from "../sim/dir";
 import { CAR_LENGTH, type TrainKind, pointBehindHead } from "../sim/train";
 import { type Axis, COSTS, World, trainCost } from "../sim/world";
 import { formatMoney } from "./format";
+import type { Sound } from "./sound";
 
 export type Tool = "select" | "track" | "station" | "bulldoze" | "train";
 export type Selection =
@@ -70,6 +71,7 @@ export class Controller {
     private readonly renderer: Renderer,
     private readonly ui: UiState,
     private readonly canvas: HTMLCanvasElement,
+    readonly sound: Sound,
   ) {
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
     canvas.addEventListener("pointerdown", (e) => this.onDown(e));
@@ -98,6 +100,7 @@ export class Controller {
   }
 
   setTool(tool: Tool): void {
+    if (tool !== this.ui.tool) this.sound.play("tick");
     this.ui.tool = tool;
     this.trackStart = null;
   }
@@ -109,6 +112,12 @@ export class Controller {
 
   say(text: string): void {
     this.ui.message = { text, at: performance.now() };
+  }
+
+  /** Says why something was refused, with a buzz. */
+  refuse(reason: string): void {
+    this.say(reason);
+    this.sound.play("error");
   }
 
   /** Per-frame work: keyboard panning. */
@@ -233,21 +242,24 @@ export class Controller {
     if (!tile) return;
     const { axis, yard } = STATION_TURNS[this.ui.stationTurn]!;
     const result = this.world.placeStation(tile.x, tile.y, axis, this.ui.stationKind === "freight" ? yard : null);
-    if (result.ok) this.say(`Built ${result.value.name}`);
-    else this.say(result.reason);
+    if (result.ok) {
+      this.say(`Built ${result.value.name}`);
+      this.sound.play("station");
+    } else this.refuse(result.reason);
   }
 
   private placeTrain(tile: { x: number; y: number } | null): void {
     const stationId = tile ? this.world.stationOf[this.world.index(tile.x, tile.y)]! : -1;
     if (stationId < 0) {
-      this.say("Tap a station to place a train");
+      this.refuse("Tap a station to place a train");
       return;
     }
     const result = this.world.addTrain(stationId, this.ui.cars, this.ui.trainKind);
     if (!result.ok) {
-      this.say(result.reason);
+      this.refuse(result.reason);
       return;
     }
+    this.sound.play("train");
     this.setTool("select");
     this.select({ kind: "train", id: result.value.id });
     this.say(`${result.value.name} placed — add stops to its timetable`);
@@ -260,7 +272,8 @@ export class Controller {
     const path = World.trackPath(start.x, start.y, end.x, end.y);
     if (path.length < 2) return;
     const result = this.world.layTrack(path);
-    if (!result.ok) this.say(result.reason);
+    if (!result.ok) this.refuse(result.reason);
+    else if (result.value > 0 || this.world.money === null) this.sound.play("track", path.length);
   }
 
   // ---- touch: one finger works the tool on release, two fingers pan and pinch-zoom ----
@@ -408,8 +421,12 @@ export class Controller {
     if (index === this.lastBulldozed) return;
     this.lastBulldozed = index;
     const result = this.world.bulldoze(tile.x, tile.y);
-    if (!result.ok) this.say(result.reason);
-    else if (result.value === "station" && this.ui.selection?.kind === "station") this.select(null);
+    if (!result.ok) {
+      this.refuse(result.reason);
+      return;
+    }
+    if (result.value !== "nothing") this.sound.play("bulldoze");
+    if (result.value === "station" && this.ui.selection?.kind === "station") this.select(null);
   }
 
   private pick(e: PointerEvent): void {
@@ -465,6 +482,8 @@ export class Controller {
     const tool = TOOL_KEYS[key];
     if (tool) {
       this.setTool(tool);
+    } else if (key === "m") {
+      this.sound.setMuted(!this.sound.muted);
     } else if (key === "r") {
       this.ui.stationTurn = (this.ui.stationTurn + 1) % STATION_TURNS.length;
     } else if (key === " ") {

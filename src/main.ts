@@ -4,6 +4,7 @@ import { createScenario, createShowcase } from "./sim/scenario";
 import type { World } from "./sim/world";
 import { Controller, type UiState } from "./ui/controller";
 import { Hud } from "./ui/hud";
+import { Sound } from "./ui/sound";
 import { downloadSave, importSaveFile, loadFromBrowser, saveToBrowser } from "./ui/persistence";
 import "./style.css";
 
@@ -73,7 +74,7 @@ const ui: UiState = {
 };
 const renderer = new Renderer(world);
 app.stage.addChild(renderer.camera);
-const controller = new Controller(world, renderer, ui, app.canvas);
+const controller = new Controller(world, renderer, ui, app.canvas, new Sound());
 // Start looking at the towns, the things the goal is about, rather than the middle of the map.
 const focus = world.towns.length > 0 ? world.towns : [{ x: world.width / 2, y: world.height / 2 }];
 controller.centerOn(

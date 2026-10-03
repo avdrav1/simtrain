@@ -105,6 +105,9 @@ export class Hud {
   private stepButton: HTMLButtonElement | null = null;
   private addStopButton: HTMLButtonElement | null = null;
   private readonly menuButton: HTMLButtonElement;
+  private readonly muteButton: HTMLButtonElement;
+  /** Towns connected when last looked, so each new one rings a bell. */
+  private connectedCount: number;
   private readonly coach: Coach;
   /** Refreshes the parts of the open panel that change without World.version moving (status, cargo, stock). */
   private live: (() => void) | null = null;
@@ -212,6 +215,12 @@ export class Hud {
     );
     const menuButton = el("button", { title: "Save, load, new game", onclick: () => (menu.hidden = !menu.hidden) }, ["Game ▾"]);
     this.menuButton = menuButton;
+    this.muteButton = el("button", {
+      className: "mute",
+      title: "Sound on or off (M)",
+      onclick: () => controller.sound.setMuted(!controller.sound.muted),
+    });
+    toolbar.append(this.muteButton);
     toolbar.append(el("span", { className: "menu-anchor" }, [menuButton, menu]), fileInput);
     document.addEventListener("pointerdown", (e) => {
       if (!menu.hidden && !(e.target instanceof Node && menuButton.parentElement!.contains(e.target))) menu.hidden = true;
@@ -227,6 +236,7 @@ export class Hud {
     root.append(toolbar, el("div", { className: "main" }, [this.guide, this.panel]), this.hint, this.message, this.modal);
     this.coach = new Coach(root);
     this.seenGoalStatus = world.goal?.status ?? null;
+    this.connectedCount = world.goal?.connected.length ?? 0;
   }
 
   private foldGuide(folded: boolean): void {
@@ -266,6 +276,10 @@ export class Hud {
 
   /** Says so when a step is ticked off in play (not when the game is first loaded). */
   private announce(obj: Objectives): void {
+    const connected = this.world.goal?.connected.length ?? 0;
+    const more = connected > this.connectedCount;
+    this.connectedCount = connected;
+    if (more && this.world.goal?.status === "playing") this.controller.sound.play("connected");
     const done = new Set([...obj.steps, obj.bonus].filter((s) => s.done).map((s) => s.id));
     const before = this.doneSteps;
     this.doneSteps = done;
@@ -275,6 +289,7 @@ export class Hud {
     const last = fresh.at(-1);
     if (!last) return;
     const next = obj.steps.find((s) => !s.done);
+    if (!more) this.controller.sound.play("step");
     this.controller.say(next ? `✓ ${last.title}. Next: ${next.title.toLowerCase()}` : `✓ ${last.title}`);
   }
 
@@ -540,6 +555,7 @@ export class Hud {
   }
 
   private showEnd(status: GoalStatus): void {
+    this.controller.sound.play(status === "won" ? "won" : "lost");
     const goal = this.world.goal!;
     const when = goal.endedAt === null ? "" : formatDateTime(goal.endedAt);
     const total = this.world.towns.length;
@@ -570,6 +586,7 @@ export class Hud {
     for (const [speed, button] of this.speedButtons) {
       button.classList.toggle("active", !this.ui.paused && this.ui.speed === speed);
     }
+    this.muteButton.textContent = this.controller.sound.muted ? "🔇" : "🔊";
     this.pauseButton.textContent = this.ui.paused ? "▶ Resume" : "⏸ Pause";
     this.pauseButton.classList.toggle("active", this.ui.paused);
     const { axis, yard } = STATION_TURNS[this.ui.stationTurn]!;
@@ -690,7 +707,7 @@ export class Hud {
         stops.push({ stationId: row.stationId, dwell, departures, freight: row.freight });
       }
       const result = this.world.setTimetable(train.id, stops);
-      if (!result.ok) this.controller.say(result.reason);
+      if (!result.ok) this.controller.refuse(result.reason);
     };
 
     const rows = el("div", { className: "stops" });
