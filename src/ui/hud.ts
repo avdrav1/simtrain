@@ -19,8 +19,10 @@ import {
   runningCost,
   serviceOf,
 } from "../sim/economy";
+import { SHOWCASE_FUNDS } from "../sim/scenario";
 import { Coach, type Target, type TourStop } from "./coach";
 import { type Objectives, type Step, type StepAction, objectives, playerStations } from "./objectives";
+import { MAX_SEED, MONEY_PRESETS, type ScenarioChoice, type ScenarioMode, parseMoney, parseSeed, scenarioQuery } from "./scenario";
 
 const TOOLS: Array<{ tool: Tool; label: string; key: string }> = [
   { tool: "select", label: "Select", key: "Q" },
@@ -89,6 +91,8 @@ export interface GameActions {
   exportFile(): void;
   importFile(file: File): void;
   newGame(): void;
+  /** Leaves this game for the scenario at `query` (an address's ?… part), after asking. */
+  start(query: string): void;
 }
 
 /** HTML toolbar, clock and the side panel for the selected train or station. */
@@ -238,6 +242,7 @@ export class Hud {
       menuItem("Export", "Download this game as a file", () => actions.exportFile()),
       menuItem("Import", "Load a game from a file", () => fileInput.click()),
       menuItem("New game", "Start again on a new map", () => actions.newGame()),
+      menuItem("New scenario…", "Pick a game or showcase, a map and the money to start with", () => this.showScenario()),
       menuItem("Finances", "Takings, costs and loans", () => controller.select({ kind: "finances", id: 0 })),
       menuItem("Take the tour", "A quick look round the controls", () => this.startTour(true)),
       menuItem("How to play", "The goal, controls and rules", () => this.showIntro()),
@@ -592,6 +597,107 @@ export class Hud {
       return Math.min(...from.map((f) => Math.hypot(f.x - t.x, f.y - t.y)));
     };
     return open.sort((a, b) => distance(a) - distance(b))[0];
+  }
+
+  /** The New scenario dialog: what to start, on which map, with how much money, as a link or straight away. */
+  showScenario(): void {
+    const wasPaused = this.ui.paused;
+    const choice: ScenarioChoice = { mode: this.world.goal ? "game" : "showcase", seed: null, money: SHOWCASE_FUNDS };
+    const random = () => Math.floor(Math.random() * (MAX_SEED + 1));
+    const preview = el("code", { className: "scenario-link" });
+    const refresh: Array<() => void> = [];
+    const update = () => {
+      for (const f of refresh) f();
+      const query = scenarioQuery(choice, () => 0);
+      preview.textContent = `${location.host}/${choice.seed === null ? query.replace(/seed=\d+/, "seed=random") : query}`;
+    };
+    /** A row of buttons, one of them lit, standing for a choice. */
+    const segmented = <T,>(options: Array<[string, T]>, get: () => T, set: (v: T) => void) => {
+      const row = el("div", { className: "segmented" });
+      for (const [label, value] of options) {
+        const b = el("button", { type: "button", onclick: () => (set(value), update()) }, [label]);
+        refresh.push(() => b.classList.toggle("active", get() === value));
+        row.append(b);
+      }
+      return row;
+    };
+    const mode = segmented<ScenarioMode>(
+      [
+        ["Game", "game"],
+        ["Showcase", "showcase"],
+        ["Developed", "developed"],
+      ],
+      () => choice.mode,
+      (v) => (choice.mode = v),
+    );
+    const modeHint = el("p", { className: "hint" });
+    refresh.push(() => {
+      modeHint.textContent =
+        choice.mode === "game"
+          ? "Connect the towns before the deadline, with just enough money to start."
+          : choice.mode === "showcase"
+            ? "A running network to watch or build on: towns joined by passenger and freight lines."
+            : "The same, with the towns already grown into a city and its neighbours.";
+    });
+    const seedInput = el("input", { type: "text", inputMode: "numeric", placeholder: "random", className: "seed" });
+    seedInput.oninput = () => {
+      choice.seed = parseSeed(seedInput.value);
+      seedInput.classList.toggle("bad", seedInput.value.trim() !== "" && choice.seed === null);
+      update();
+    };
+    const dice = el("button", {
+      type: "button",
+      title: "Pick a map number",
+      onclick: () => {
+        choice.seed = random();
+        seedInput.value = String(choice.seed);
+        seedInput.classList.remove("bad");
+        update();
+      },
+    }, ["🎲"]);
+    const presets = segmented<number | "free">(
+      MONEY_PRESETS.map((m) => [m === "free" ? "Free" : `$${m >= 1_000_000 ? `${m / 1_000_000}M` : `${m / 1_000}k`}`, m]),
+      () => choice.money,
+      (v) => {
+        choice.money = v;
+        custom.value = "";
+      },
+    );
+    const custom = el("input", { type: "text", inputMode: "decimal", placeholder: "or type a sum, e.g. 750k", className: "money" });
+    custom.oninput = () => {
+      const sum = parseMoney(custom.value);
+      custom.classList.toggle("bad", custom.value.trim() !== "" && sum === null);
+      if (sum !== null) choice.money = sum;
+      update();
+    };
+    const moneyRow = el("div", { className: "field-row" }, [el("label", {}, ["Money"]), presets, custom]);
+    refresh.push(() => (moneyRow.hidden = choice.mode === "game"));
+    const query = () => scenarioQuery(choice, random);
+    const copy = el("button", {
+      onclick: () => {
+        const url = `${location.origin}/${query()}`;
+        void navigator.clipboard?.writeText(url).then(
+          () => this.controller.say("Link copied: open it any time to start this scenario"),
+          () => this.controller.say(url),
+        );
+      },
+    }, ["Copy link"]);
+    update();
+    this.openModal(
+      "New scenario",
+      [
+        el("div", { className: "field-row" }, [el("label", {}, ["Start"]), mode]),
+        modeHint,
+        el("div", { className: "field-row" }, [el("label", {}, ["Map"]), seedInput, dice]),
+        moneyRow,
+        el("p", { className: "hint" }, ["Link: ", preview]),
+      ],
+      [
+        el("button", { onclick: () => this.closeModal(!wasPaused) }, ["Cancel"]),
+        copy,
+        el("button", { className: "primary", onclick: () => this.actions.start(query()) }, ["Start"]),
+      ],
+    );
   }
 
   private showBankrupt(): void {

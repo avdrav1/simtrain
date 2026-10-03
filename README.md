@@ -94,7 +94,7 @@ The game saves to the browser every 30 seconds, when the tab is hidden or closed
 | `Esc` or ✕ | Close the panel |
 | `M` or 🔊 | Sound effects on or off (remembered) |
 
-The **Game** menu holds Save, Export, Import, New game, Take the tour and How to play.
+The **Game** menu holds Finances, Save, Export, Import, New game, New scenario…, Take the tour and How to play. **New scenario…** builds the address for you: a game, a showcase or a developed showcase; a map number (blank for random, or roll the dice); and for showcases the money to start with (free, a preset, or a typed sum such as `750k`). Start it straight away, or copy the link to share or come back to (`src/ui/scenario.ts`).
 
 **Touchscreens (iPad):** tap to build and select; drag one finger to lay track or bulldoze, or to move the map with Select (the starting tool on touch). Two fingers pan and pinch to zoom. Nothing is built until the finger lifts, and a second finger down cancels it. Buttons get larger on touch.
 

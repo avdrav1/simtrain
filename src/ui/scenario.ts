@@ -1,0 +1,45 @@
+/**
+ * The address that starts a game or showcase, from the choices in the New scenario dialog. main.ts
+ * reads the same parameters back: `?seed=N` for a game, `?showcase` or `?showcase=developed` with an
+ * optional `&seed=N` and `&money=N` or `&money=free` for a showcase.
+ */
+
+export type ScenarioMode = "game" | "showcase" | "developed";
+
+export interface ScenarioChoice {
+  mode: ScenarioMode;
+  /** Map number; null picks one at random when the scenario starts. */
+  seed: number | null;
+  /** Showcases only: dollars to start with, or "free" for free building and no money. */
+  money: number | "free";
+}
+
+export const MONEY_PRESETS: ReadonlyArray<number | "free"> = ["free", 250_000, 1_000_000, 5_000_000];
+
+/** Highest map number the dialog offers; any whole number works. */
+export const MAX_SEED = 999_999;
+
+export function scenarioQuery(choice: ScenarioChoice, randomSeed: () => number): string {
+  const seed = choice.seed ?? randomSeed();
+  if (choice.mode === "game") return `?seed=${seed}`;
+  const kind = choice.mode === "developed" ? "showcase=developed" : "showcase";
+  return `?${kind}&seed=${seed}&money=${choice.money}`;
+}
+
+/** A map number typed into the dialog, or null when the box is empty or not a whole number. */
+export function parseSeed(text: string): number | null {
+  const trimmed = text.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const n = Number(trimmed);
+  return n <= MAX_SEED ? n : null;
+}
+
+/** A sum typed into the dialog, allowing "$", commas and a trailing k or m; null when it isn't one. */
+export function parseMoney(text: string): number | null {
+  const match = /^\$?\s*([\d,]+(?:\.\d+)?)\s*([km])?$/i.exec(text.trim());
+  if (!match) return null;
+  const value = Number(match[1]!.replace(/,/g, ""));
+  if (!Number.isFinite(value)) return null;
+  const unit = match[2]?.toLowerCase();
+  return Math.round(value * (unit === "m" ? 1_000_000 : unit === "k" ? 1_000 : 1));
+}

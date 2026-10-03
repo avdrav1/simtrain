@@ -123,6 +123,11 @@ const hud = new Hud(world, ui, controller, {
     leaving = true;
     location.search = `?seed=${randomSeed()}`;
   },
+  start: (query) => {
+    if (!confirm("Start this scenario? The current game will be replaced.")) return;
+    leaving = true;
+    location.search = query;
+  },
 }, document.getElementById("hud")!);
 if (notice) controller.say(notice);
 if (fresh) hud.startTour();

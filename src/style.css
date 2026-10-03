@@ -800,3 +800,50 @@ button.primary {
   gap: 8px;
   flex-wrap: wrap;
 }
+
+/* ---- new scenario dialog ---- */
+
+.modal .field-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 4px;
+}
+
+.modal .field-row[hidden] {
+  display: none;
+}
+
+.modal .field-row > label {
+  width: 56px;
+  font-weight: 600;
+}
+
+.segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.modal input.seed {
+  width: 120px;
+}
+
+.modal input.money {
+  width: 170px;
+}
+
+.modal input.bad {
+  border-color: #e53935;
+}
+
+.modal .hint {
+  opacity: 0.75;
+  font-size: 0.95em;
+}
+
+.scenario-link {
+  word-break: break-all;
+  color: #8fc1ff;
+}
