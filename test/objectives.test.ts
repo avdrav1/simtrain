@@ -18,7 +18,7 @@ function goalWorld(): World {
   world.addTown("Brookvale", 30, 6, [world.index(30, 6)]);
   world.addTown("Cedar Hill", 52, 6, [world.index(52, 6)]);
   world.money = 10_000_000;
-  world.goal = { deadlineDay: 2, startingFunds: 10_000_000, status: "playing", connected: [], endedAt: null };
+  world.goal = { deadlineDay: 2, startingFunds: 10_000_000, status: "playing", connected: [], endedAt: null, bankrupt: false };
   return world;
 }
 

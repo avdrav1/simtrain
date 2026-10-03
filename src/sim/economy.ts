@@ -1,0 +1,89 @@
+/**
+ * Passengers and money. Towns make riders in proportion to the people living in them; riders wait
+ * at the town's passenger stations and give up if no train takes them in time; trains carry them to
+ * another town for a fare. Trains cost money to run and track and stations cost money to keep, so
+ * a network only pays if it carries enough people, and a town left waiting stops growing and then
+ * shrinks. Every number here is a balance choice; tests pin the behaviour, not the values.
+ */
+
+/** People living in each storey of a town's buildings. */
+export const PEOPLE_PER_STOREY = 10;
+/** Share of a town's people who set out by train each game hour, rounded up, from a town with a passenger station. */
+export const RIDERS_PER_PERSON_HOUR = 0.03;
+/** Riders a passenger station holds; any more go home straight away. */
+export const MAX_WAITING = 300;
+/** Minutes a rider waits for a train before giving up: four game hours, two real minutes at 1×. */
+export const PATIENCE = 240;
+/** Riders in each passenger car. */
+export const SEATS_PER_CAR = 40;
+
+/** A fare is a flat part plus a part per tile, straight line, between the two stations. */
+export const FARE_BASE = 100;
+export const FARE_PER_TILE = 8;
+/** Paid per tonne of materials a train of the player's unloads at a town's freight station. */
+export const FREIGHT_PAY_PER_TONNE = 400;
+
+/** Hourly cost of a train that is not standing idle: a part for the engine and a part per car. */
+export const RUNNING_COST_BASE = 2_500;
+export const RUNNING_COST_PER_CAR = 1_500;
+/** Charged at midnight for each tile of the player's track and each of the player's stations. */
+export const UPKEEP_PER_TRACK_TILE = 100;
+export const UPKEEP_PER_STATION = 2_000;
+
+/** Loans come in steps of this, up to the limit, and cost interest every midnight. */
+export const LOAN_STEP = 500_000;
+export const LOAN_LIMIT = 2_000_000;
+export const LOAN_INTEREST_PER_DAY = 0.01;
+/** In the red at this many midnights in a row, the railway company is bankrupt. */
+export const RED_MIDNIGHTS_TO_BANKRUPTCY = 2;
+
+/**
+ * A town's service rating runs from 0 to 1. Each hour with any riders served or lost, it moves this
+ * share of the way towards that hour's score: the share served, less up to half for long waits.
+ */
+export const RATING_SMOOTHING = 0.2;
+/** Rating of a town when it first gets a passenger station. */
+export const RATING_START = 0.5;
+export const RATING_GOOD = 0.7;
+export const RATING_FAIR = 0.4;
+/** Below this for SHRINK_AFTER minutes, a town starts losing storeys, one every SHRINK_EVERY minutes. */
+export const RATING_SHRINK = 0.2;
+export const SHRINK_AFTER = 12 * 60;
+export const SHRINK_EVERY = 2 * 60;
+
+export type Service = "good" | "fair" | "poor" | "none";
+
+export function serviceOf(rating: number | null): Service {
+  if (rating === null) return "none";
+  return rating >= RATING_GOOD ? "good" : rating >= RATING_FAIR ? "fair" : "poor";
+}
+
+/** The fare for one rider between stations `distance` tiles apart. */
+export function fare(distance: number): number {
+  return Math.round(FARE_BASE + FARE_PER_TILE * distance);
+}
+
+/** Hourly cost of running a train of `cars` cars. */
+export function runningCost(cars: number): number {
+  return RUNNING_COST_BASE + RUNNING_COST_PER_CAR * cars;
+}
+
+/** One day's takings and spending, by kind. Building and selling are kept apart from running the railway. */
+export interface Ledger {
+  fares: number;
+  freight: number;
+  running: number;
+  upkeep: number;
+  interest: number;
+  /** Spent on building and buying trains, less refunds for trains sold. */
+  building: number;
+}
+
+export function emptyLedger(): Ledger {
+  return { fares: 0, freight: 0, running: 0, upkeep: 0, interest: 0, building: 0 };
+}
+
+/** What a day's running of the railway made or lost: takings less running costs, upkeep and interest. */
+export function operatingProfit(l: Ledger): number {
+  return l.fares + l.freight - l.running - l.upkeep - l.interest;
+}

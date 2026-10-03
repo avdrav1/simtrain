@@ -24,7 +24,7 @@ function goalWorld(money = 10_000_000): World {
   world.addTown("Brookvale", 30, 6, [world.index(30, 6)]);
   world.addTown("Cedar Hill", 52, 6, [world.index(52, 6)]);
   world.money = money;
-  world.goal = { deadlineDay: 2, startingFunds: money, status: "playing", connected: [], endedAt: null };
+  world.goal = { deadlineDay: 2, startingFunds: money, status: "playing", connected: [], endedAt: null, bankrupt: false };
   return world;
 }
 
@@ -145,7 +145,7 @@ describe("generated scenarios", () => {
     expect(new Set(world.towns.map((t) => t.name)).size).toBe(world.towns.length);
     expect(world.factories).toHaveLength(DEFAULT_SCENARIO.factories);
     const funds = world.money!;
-    unwrap(buildReferenceNetwork(world, true));
+    unwrap(buildReferenceNetwork(world));
     // Even with the reference network built, a freight station can still go where it collects from each factory.
     for (const factory of world.factories) {
       const sites = [];
@@ -160,11 +160,13 @@ describe("generated scenarios", () => {
       }
       expect(sites.length).toBeGreaterThan(0);
     }
-    // The reference network must leave a real margin, not scrape by.
-    expect(world.money!).toBeGreaterThan(funds * 0.25);
-    while (world.goal!.status === "playing") world.step(0.25);
+    // Money is tight: the reference network costs most of it, then pays its way to the deadline.
+    expect(world.money!).toBeGreaterThan(0);
+    expect(world.money!).toBeLessThan(funds * 0.25);
+    while (world.time < DEFAULT_SCENARIO.deadlineDay * MINUTES_PER_DAY) world.step(0.25);
     expect(world.goal!.status).toBe("won");
     expect(world.goal!.endedAt!).toBeLessThan(DEFAULT_SCENARIO.deadlineDay * MINUTES_PER_DAY);
+    expect(world.money!).toBeGreaterThanOrEqual(0);
     // The main line runs between exits on opposite edges, which are the railway's alone.
     const exits = [...world.stations.values()].filter((s) => s.exit !== null);
     expect(exits).toHaveLength(2);

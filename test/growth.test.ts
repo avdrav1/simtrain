@@ -32,24 +32,24 @@ describe("town growth", () => {
     expect(world.buildingsVersion).toBe(0);
   });
 
-  it("spends delivered materials one job every 15 minutes, filling in next to the centre first", () => {
+  it("spends delivered materials one job every 30 minutes without passenger service, filling in next to the centre first", () => {
     const { world, town, goods } = hillby();
     goods.stock = 30;
-    run(world, 15);
+    run(world, 30);
     expect(town.buildings).toEqual([world.index(10, 10), world.index(9, 9)]);
     expect(goods.stock).toBe(20);
-    run(world, 15);
+    run(world, 30);
     expect(town.buildings.at(-1)).toBe(world.index(10, 9));
     expect(goods.stock).toBe(10);
-    run(world, 15);
+    run(world, 30);
     expect(goods.stock).toBe(0);
-    run(world, 60);
+    run(world, 120);
     expect(town.buildings).toHaveLength(4);
   });
 
   it("keeps buildings within the town's radius and height limits, tallest in the middle", () => {
     const { world, town, goods } = hillby();
-    for (let hour = 0; hour < 48; hour++) {
+    for (let hour = 0; hour < 96; hour++) {
       goods.stock = STOCKPILE_CAPACITY;
       run(world, 60);
     }

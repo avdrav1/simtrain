@@ -1,5 +1,6 @@
 import { DIRS, type Dir, E, N, S, W, bit } from "./dir";
 import { FACTORY_CATCHMENT, FACTORY_SIZE, type Factory, OFF_MAP_MINUTES, distanceToFactory } from "./industry";
+import { PEOPLE_PER_STOREY } from "./economy";
 import { createRng } from "./rng";
 import { deserializeWorld, serializeWorld } from "./save";
 import { generateTerrain } from "./terrain";
@@ -24,12 +25,15 @@ export interface ScenarioConfig {
   factories: number;
   /** The goal must be met before the end of this day. */
   deadlineDay: number;
-  /** Starting funds as a multiple of what the reference network costs on this map. */
+  /** Least starting funds, as a multiple of what the reference network costs on this map; raised until it runs at a profit. */
   budgetMargin: number;
 }
 
 /** At 1× a game day is 12 real minutes, so Day 5 is an hour of unpaused play. */
-export const DEFAULT_SCENARIO: ScenarioConfig = { size: 80, towns: 5, factories: 2, deadlineDay: 5, budgetMargin: 1.5 };
+export const DEFAULT_SCENARIO: ScenarioConfig = { size: 80, towns: 5, factories: 2, deadlineDay: 5, budgetMargin: 1.15 };
+/** The starting margin over the reference network's cost rises by this until it survives to the deadline, up to the most. */
+const BUDGET_MARGIN_STEP = 0.1;
+const MAX_BUDGET_MARGIN = 2;
 
 const TOWN_NAMES = [
   "Ashford", "Brookvale", "Cedar Hill", "Dunmore", "Elmstead", "Fairhaven", "Glenrock", "Harrowgate",
@@ -51,6 +55,8 @@ const MAIN_LINE_TRIES = 6;
 const SIDE_NAMES = ["North", "East", "South", "West"] as const;
 /** Minutes the Main Line train stands at its depot to unload. */
 const DEPOT_DWELL = 10;
+/** Cars on a showcase's passenger train: towns there grow big, and one train serves them all. */
+const SHOWCASE_CARS = 3;
 /** Minutes a showcase freight train stands at its town's freight station to unload. */
 const SHOWCASE_DWELL = 5;
 
@@ -413,17 +419,17 @@ function sideOfMainLine(world: World, start: number): Uint8Array {
 
 /**
  * A plain solution any player could build: one station per town, a single line visiting them in
- * nearest-neighbour order, and one train calling at each in turn. The generator prices the budget
- * from it and replays it to prove the map is winnable before handing it to the player.
+ * nearest-neighbour order, and one train calling at each in turn there and back. The generator
+ * prices the budget from it and replays it to prove the map is winnable before handing it to the
+ * player; showcases run it with `cars` cars.
  *
- * With `avoidMainLine` its stations and track stay off the main line and cross it just once: it
- * visits every town on one side of the main line before those on the other. With one crossing, no
- * route that turns onto the main line can be shorter than staying on this line, so its train never
- * meets the railway's head-on.
+ * Like any line of the player's, its stations and track stay off the main line and cross it just
+ * once: it visits every town on one side of the main line before those on the other. With one
+ * crossing, no route that turns onto the main line can be shorter than staying on this line.
  */
-export function buildReferenceNetwork(world: World, avoidMainLine = false): Result<{ trainId: number }> {
-  const firstSide = avoidMainLine ? sideOfMainLine(world, world.index(world.towns[0]!.x, world.towns[0]!.y)) : null;
-  const sideOf = (town: Town) => (firstSide ? firstSide[world.index(town.x, town.y)] === 1 : true);
+export function buildReferenceNetwork(world: World, cars = 1): Result<{ trainId: number }> {
+  const firstSide = sideOfMainLine(world, world.index(world.towns[0]!.x, world.towns[0]!.y));
+  const sideOf = (town: Town) => firstSide[world.index(town.x, town.y)] === 1;
   const order = [world.towns[0]!];
   const rest = world.towns.slice(1);
   while (rest.length > 0) {
@@ -449,7 +455,7 @@ export function buildReferenceNetwork(world: World, avoidMainLine = false): Resu
           const tiles = world.stationTiles(x, y, axis);
           if (!tiles || world.checkStation(x, y, axis) !== null) continue;
           // On the main line, or across it from the town, a station would add a crossing of its own.
-          if (firstSide && tiles.some((t) => world.mainLine.has(t) || (firstSide[t] === 1) !== sideOf(town))) continue;
+          if (tiles.some((t) => world.mainLine.has(t) || (firstSide[t] === 1) !== sideOf(town))) continue;
           if (world.townNear(tiles)?.id !== town.id) continue;
           const score = Math.hypot(x - toward.x, y - toward.y);
           if (!best || score < best.score) best = { x, y, axis, score };
@@ -469,7 +475,7 @@ export function buildReferenceNetwork(world: World, avoidMainLine = false): Resu
     options.sort((p, q) => p.gap - q.gap);
     let joined = false;
     for (const { a, b } of options) {
-      const middle = walk(world, a.beyond, b.beyond, avoidMainLine);
+      const middle = walk(world, a.beyond, b.beyond, true);
       if (!middle) continue;
       const xy = (t: number): [number, number] => [t % world.width, Math.floor(t / world.width)];
       const laid = world.layTrack([xy(a.end), ...middle, xy(b.end)]);
@@ -480,19 +486,18 @@ export function buildReferenceNetwork(world: World, avoidMainLine = false): Resu
     if (!joined) return { ok: false, reason: `cannot reach ${stations[i + 1]!.name}` };
   }
 
-  const train = world.addTrain(stations[0]!.id, 1);
+  const train = world.addTrain(stations[0]!.id, cars);
   if (!train.ok) return train;
-  const timetable = world.setTimetable(
-    train.value.id,
-    stations.map((s) => ({ stationId: s.id, dwell: 0, departures: [] })),
-  );
+  // Out along the line and back, calling everywhere both ways.
+  const there = stations.map((s) => ({ stationId: s.id, dwell: 0, departures: [] }));
+  const timetable = world.setTimetable(train.value.id, [...there, ...there.slice(1, -1).reverse()]);
   if (!timetable.ok) return timetable;
   return { ok: true, value: { trainId: train.value.id } };
 }
 
 function startGoal(world: World, config: ScenarioConfig, funds: number): void {
   world.money = funds;
-  world.goal = { deadlineDay: config.deadlineDay, startingFunds: funds, status: "playing", connected: [], endedAt: null };
+  world.goal = { deadlineDay: config.deadlineDay, startingFunds: funds, status: "playing", connected: [], endedAt: null, bankrupt: false };
 }
 
 /**
@@ -508,15 +513,25 @@ export function createScenario(seed: number, config: ScenarioConfig = DEFAULT_SC
     if (!probe) continue;
     startGoal(probe, config, probeFunds);
     // Kept off the main line, as the player's own lines must be.
-    if (!buildReferenceNetwork(probe, true).ok) continue;
+    if (!buildReferenceNetwork(probe).ok) continue;
     const cost = probeFunds - probe.money!;
     const end = config.deadlineDay * MINUTES_PER_DAY;
     while (probe.goal!.status === "playing" && probe.time < end) probe.step(0.25);
     if (probe.goal!.status !== "won") continue;
 
-    const world = layOut(mapSeed, config)!;
-    startGoal(world, config, Math.ceil((cost * config.budgetMargin) / FUNDS_ROUNDING) * FUNDS_ROUNDING);
-    return world;
+    // Enough to build the reference network and keep it running, fares and all, to the deadline
+    // without ending in the red: the least margin that does it, so money stays tight.
+    for (let margin = config.budgetMargin; margin <= MAX_BUDGET_MARGIN + 1e-9; margin += BUDGET_MARGIN_STEP) {
+      const funds = Math.ceil((cost * margin) / FUNDS_ROUNDING) * FUNDS_ROUNDING;
+      const trial = layOut(mapSeed, config)!;
+      startGoal(trial, config, funds);
+      if (!buildReferenceNetwork(trial).ok) break;
+      while (trial.time < end) trial.step(0.25);
+      if (trial.goal!.status !== "won" || trial.money! < 0) continue;
+      const world = layOut(mapSeed, config)!;
+      startGoal(world, config, funds);
+      return world;
+    }
   }
   throw new Error(`could not generate a winnable map from seed ${seed}`);
 }
@@ -850,7 +865,7 @@ export function createShowcase(
     const world = createScenario(seed + attempt * 104_729, config);
     world.money = null;
     world.goal = null;
-    if (!buildReferenceNetwork(world, true).ok) continue;
+    if (!buildReferenceNetwork(world, SHOWCASE_CARS).ok) continue;
     const freight = startFreight(world);
     const unserved = freight.unserved.map((t) => t.name);
     if (best && unserved.length >= best.unserved.length) continue;
@@ -859,7 +874,11 @@ export function createShowcase(
   }
   if (!best) throw new Error(`could not lay out a showcase from seed ${seed}`);
   // Grown after the lines are laid, so the towns build round the track and stations.
-  if (developed) developTowns(best.world, seed);
+  if (developed) {
+    developTowns(best.world, seed);
+    // A grown town keeps its size however its trains do; it can only stall.
+    for (const town of best.world.towns) town.minStoreys = best.world.population(town) / PEOPLE_PER_STOREY;
+  }
   return best;
 }
 

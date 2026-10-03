@@ -1,4 +1,28 @@
 import { type Dir, DIRS, E, N, S, W, bit, dirBetween, dx, dy, edgesOf, opposite } from "./dir";
+import {
+  FREIGHT_PAY_PER_TONNE,
+  LOAN_INTEREST_PER_DAY,
+  LOAN_LIMIT,
+  LOAN_STEP,
+  type Ledger,
+  MAX_WAITING,
+  PATIENCE,
+  PEOPLE_PER_STOREY,
+  RATING_SHRINK,
+  RATING_SMOOTHING,
+  RATING_START,
+  RED_MIDNIGHTS_TO_BANKRUPTCY,
+  RIDERS_PER_PERSON_HOUR,
+  SEATS_PER_CAR,
+  SHRINK_AFTER,
+  SHRINK_EVERY,
+  UPKEEP_PER_STATION,
+  UPKEEP_PER_TRACK_TILE,
+  emptyLedger,
+  fare,
+  runningCost,
+  serviceOf,
+} from "./economy";
 import { BUILD_INTERVAL, GROWTH_RADIUS, STOREY_COST, maxLevelAt } from "./growth";
 import {
   FACTORY_CATCHMENT,
@@ -88,6 +112,8 @@ export interface Station {
   factoryId: number | null;
   /** Tonnes of materials in the station's yard, at most STOCKPILE_CAPACITY. Only ever non-zero on freight stations. */
   stock: number;
+  /** Riders waiting on a passenger station's platform, oldest first, by the time they arrived. */
+  waiting: Array<{ count: number; since: number }>;
   /**
    * Set exactly on exits (kind "exit"), the stations where a line runs off the map: the direction it
    * leaves by. Trains that berth here leave the map and come back OFF_MAP_MINUTES later, freight
@@ -107,6 +133,19 @@ export interface Town {
   y: number;
   /** Tiles covered by the town's buildings, in the order they were built; their heights are in World.buildingLevel. */
   buildings: number[];
+  /** Storeys in all the town started with: it never shrinks below this many. */
+  minStoreys: number;
+  /** Service rating from 0 to 1, or null while it has no passenger station (see economy.ts). */
+  rating: number | null;
+  /** This hour so far: riders who boarded, the minutes they had waited in all, and riders who gave up. */
+  served: number;
+  waited: number;
+  lost: number;
+  /** Today: riders who boarded and riders who gave up. */
+  servedToday: number;
+  lostToday: number;
+  /** When its rating last fell below RATING_SHRINK, while it stays there. */
+  poorSince: number | null;
 }
 
 /** The railway's own trains are a sober grey, so they stand apart from the player's. */
@@ -123,9 +162,15 @@ export interface Goal {
   connected: number[];
   /** Game time the goal was won or lost. */
   endedAt: number | null;
+  /** Lost by going bankrupt rather than by running out of time. */
+  bankrupt: boolean;
 }
 
 const TRAIN_COLORS = [0xd8433b, 0x2f7fd8, 0xe8a33a, 0x3aa865, 0x9b59b6, 0x1abc9c, 0xe67e22, 0xecf0f1];
+
+function formatDollars(amount: number): string {
+  return `${amount < 0 ? "-" : ""}$${Math.abs(amount).toLocaleString("en-US")}`;
+}
 
 function ok<T>(value: T): Result<T> {
   return { ok: true, value };
@@ -162,8 +207,14 @@ export class World implements TrainWorld {
   /** Tiles of the railway's main line; their track cannot be bulldozed, though it can be built onto. */
   readonly mainLine = new Set<number>();
   time = 6 * 60;
-  /** Cash in hand. null: building is free (sandbox and tests). */
+  /** Cash in hand. null: building is free and nothing earns or costs money (showcases and tests). */
   money: number | null = null;
+  /** Borrowed and not yet repaid. */
+  loan = 0;
+  /** Takings and spending today, and all of yesterday's. */
+  ledger: { today: Ledger; yesterday: Ledger } = { today: emptyLedger(), yesterday: emptyLedger() };
+  /** Midnights in a row the company has been in the red. */
+  redMidnights = 0;
   goal: Goal | null = null;
   /**
    * Bumped on every change views draw from cached layers (terrain, track, stations, towns, factories,
@@ -202,18 +253,67 @@ export class World implements TrainWorld {
   /** Why `cost` cannot be paid, or null if it can. */
   private unaffordable(cost: number): string | null {
     if (this.money === null || cost <= this.money) return null;
-    return `Not enough money: that costs $${cost.toLocaleString("en-US")}, you have $${this.money.toLocaleString("en-US")}`;
+    return `Not enough money: that costs ${formatDollars(cost)}, you have ${formatDollars(this.money)}`;
   }
 
   private spend(cost: number): void {
-    if (this.money !== null) this.money -= cost;
+    if (this.money === null) return;
+    this.money -= cost;
+    this.ledger.today.building += cost;
+  }
+
+  /** Borrows another LOAN_STEP, up to LOAN_LIMIT. */
+  takeLoan(): Result<number> {
+    if (this.money === null) return fail("There is no money to borrow here");
+    if (this.loan + LOAN_STEP > LOAN_LIMIT) return fail(`You can borrow at most ${formatDollars(LOAN_LIMIT)}`);
+    this.loan += LOAN_STEP;
+    this.money += LOAN_STEP;
+    this.version++;
+    return ok(LOAN_STEP);
+  }
+
+  /** Pays back LOAN_STEP, or what is left of the loan if less. */
+  repayLoan(): Result<number> {
+    if (this.money === null || this.loan === 0) return fail("You have no loan to repay");
+    const amount = Math.min(LOAN_STEP, this.loan);
+    if (this.money < amount) return fail(`Repaying ${formatDollars(amount)} needs that much in hand`);
+    this.loan -= amount;
+    this.money -= amount;
+    this.version++;
+    return ok(amount);
+  }
+
+  private earn(kind: "fares" | "freight", amount: number): void {
+    if (this.money === null || amount === 0) return;
+    this.money += amount;
+    this.ledger.today[kind] += amount;
+  }
+
+  private charge(kind: "running" | "upkeep" | "interest", amount: number): void {
+    if (this.money === null || amount === 0) return;
+    this.money -= amount;
+    this.ledger.today[kind] += amount;
   }
 
   // ---- towns ----
 
   addTown(name: string, x: number, y: number, buildings: number[]): Town {
     if (this.index(x, y) < 0) throw new Error(`town ${name} is off the map`);
-    const town: Town = { id: this.towns.length + 1, name, x, y, buildings: [...buildings] };
+    const town: Town = {
+      id: this.towns.length + 1,
+      name,
+      x,
+      y,
+      buildings: [...buildings],
+      minStoreys: buildings.length,
+      rating: null,
+      served: 0,
+      waited: 0,
+      lost: 0,
+      servedToday: 0,
+      lostToday: 0,
+      poorSince: null,
+    };
     for (const tile of town.buildings) {
       if (tile < 0 || tile >= this.buildingOf.length || this.buildingOf[tile] !== -1) {
         throw new Error(`town ${name} has a bad building tile ${tile}`);
@@ -532,7 +632,7 @@ export class World implements TrainWorld {
   ): Station {
     const along = axis === "x" ? E : S;
     for (let i = 0; i + 1 < tiles.length; i++) this.connect(tiles[i]!, tiles[i + 1]!, along);
-    const station: Station = { id: this.nextStationId++, axis, tiles, stock: 0, ...props };
+    const station: Station = { id: this.nextStationId++, axis, tiles, stock: 0, waiting: [], ...props };
     for (const tile of tiles) this.stationOf[tile] = station.id;
     for (const tile of station.yard) {
       this.yardOf[tile] = station.id;
@@ -685,27 +785,6 @@ export class World implements TrainWorld {
     return station.tiles.some((t) => this.mainLine.has(t));
   }
 
-  /**
-   * Trains of the player's that the main line can no longer take: any standing on it or off the map
-   * at one of its ends are sold, at the usual refund, and stops at stations on it come off every
-   * timetable. Only games saved before the main line became the railway's alone have any.
-   * Returns the names of the trains sold.
-   */
-  clearMainLine(): string[] {
-    const sold: string[] = [];
-    for (const train of [...this.trains]) {
-      if (train.railway) continue;
-      if (train.status === "away" || train.path.some((s) => this.mainLine.has(s.tile) && this.track[s.tile] !== 0b1111)) {
-        sold.push(train.name);
-        this.removeTrain(train.id);
-        continue;
-      }
-      const stops = train.stops.filter((s) => !this.onMainLine(this.stations.get(s.stationId)!));
-      if (stops.length !== train.stops.length) this.applyTimetable(train, stops);
-    }
-    return sold;
-  }
-
   private applyTimetable(train: Train, stops: readonly StopInput[]): Result {
     for (const stop of stops) {
       const station = this.stations.get(stop.stationId);
@@ -784,13 +863,19 @@ export class World implements TrainWorld {
   step(dt: number): void {
     const before = this.time;
     this.time += dt;
-    for (let hour = Math.floor(before / 60) + 1; hour <= Math.floor(this.time / 60); hour++) this.produce();
+    for (let hour = Math.floor(before / 60) + 1; hour <= Math.floor(this.time / 60); hour++) {
+      this.produce();
+      this.closeHour(hour * 60);
+      if ((hour * 60) % MINUTES_PER_DAY === 0) this.closeDay();
+    }
     for (let q = Math.floor(before / BUILD_INTERVAL) + 1; q <= Math.floor(this.time / BUILD_INTERVAL); q++) {
-      this.growTowns();
+      this.growTowns(q);
     }
     this.bringBackTrains();
     // Before trains move, so a train that arrived last step works its stop even if it leaves this step.
+    this.giveUp();
     this.handleFreight();
+    this.handlePassengers();
     this.transferFromDepots();
     for (const train of this.trains) stepTrain(this, train, dt);
     const goal = this.goal;
@@ -799,6 +884,163 @@ export class World implements TrainWorld {
       goal.endedAt = this.time;
       this.version++;
     }
+  }
+
+  // ---- passengers ----
+
+  /** People living in a town: so many to each storey of its buildings. */
+  population(town: Town): number {
+    return town.buildings.reduce((sum, t) => sum + this.buildingLevel[t]!, 0) * PEOPLE_PER_STOREY;
+  }
+
+  private passengerStations(town: Town): Station[] {
+    return [...this.stations.values()].filter((s) => s.kind === "passenger" && s.townId === town.id);
+  }
+
+  /** Riders waiting at a station. */
+  waitingAt(station: Station): number {
+    return station.waiting.reduce((sum, g) => sum + g.count, 0);
+  }
+
+  /** Riders aboard a train, and how many it seats. */
+  ridersAboard(train: Train): number {
+    return train.passengers.reduce((sum, g) => sum + g.count, 0);
+  }
+
+  seats(train: Train): number {
+    return train.kind === "passenger" ? train.cars * SEATS_PER_CAR : 0;
+  }
+
+  /** New riders at each town's passenger stations, shared between them; the overflow goes home at once. */
+  private newRiders(at: number): void {
+    for (const town of this.towns) {
+      const stations = this.passengerStations(town);
+      if (stations.length === 0) continue;
+      let riders = Math.ceil(this.population(town) * RIDERS_PER_PERSON_HOUR);
+      for (const [i, station] of stations.entries()) {
+        const share = Math.ceil(riders / (stations.length - i));
+        riders -= share;
+        const room = Math.max(0, MAX_WAITING - this.waitingAt(station));
+        if (Math.min(share, room) > 0) station.waiting.push({ count: Math.min(share, room), since: at });
+        town.lost += share - Math.min(share, room);
+        town.lostToday += share - Math.min(share, room);
+      }
+    }
+  }
+
+  /** Riders who have waited longer than PATIENCE go home, and count against their town. */
+  private giveUp(): void {
+    for (const station of this.stations.values()) {
+      while (station.waiting.length > 0 && this.time - station.waiting[0]!.since > PATIENCE) {
+        const group = station.waiting.shift()!;
+        const town = this.towns.find((t) => t.id === station.townId);
+        if (town) {
+          town.lost += group.count;
+          town.lostToday += group.count;
+        }
+      }
+    }
+  }
+
+  /**
+   * Passenger trains standing at a stop let off the riders bound for this town, who pay their fares,
+   * then take on the longest-waiting riders as far as seats allow, if the train goes on to another town.
+   */
+  private handlePassengers(): void {
+    for (const train of this.trains) {
+      if (train.kind !== "passenger" || train.status !== "dwelling") continue;
+      const stop = train.stops[train.stopIndex];
+      const station = stop ? this.stations.get(stop.stationId) : undefined;
+      if (!station || station.townId === null) continue;
+      const here = station.townId;
+      for (const group of train.passengers.filter((g) => this.stations.get(g.from)?.townId !== here)) {
+        const from = this.stations.get(group.from);
+        const distance = from ? this.stationDistance(from, station) : 0;
+        this.earn("fares", group.count * fare(distance));
+      }
+      train.passengers = train.passengers.filter((g) => this.stations.get(g.from)?.townId === here);
+      const goesOn = train.stops.some((s) => {
+        const other = this.stations.get(s.stationId)?.townId;
+        return other != null && other !== here;
+      });
+      if (!goesOn) continue;
+      let free = this.seats(train) - this.ridersAboard(train);
+      const town = this.towns.find((t) => t.id === here)!;
+      while (free > 0 && station.waiting.length > 0) {
+        const group = station.waiting[0]!;
+        const boarding = Math.min(free, group.count);
+        group.count -= boarding;
+        free -= boarding;
+        if (group.count === 0) station.waiting.shift();
+        const aboard = train.passengers.find((g) => g.from === station.id);
+        if (aboard) aboard.count += boarding;
+        else train.passengers.push({ count: boarding, from: station.id });
+        town.served += boarding;
+        town.servedToday += boarding;
+        town.waited += boarding * (this.time - group.since);
+      }
+    }
+  }
+
+  /** Straight-line distance in tiles between the middles of two stations' platforms. */
+  private stationDistance(a: Station, b: Station): number {
+    const mid = (s: Station) => s.tiles[Math.floor(s.tiles.length / 2)]!;
+    const [pa, pb] = [mid(a), mid(b)];
+    return Math.hypot((pa % this.width) - (pb % this.width), Math.floor(pa / this.width) - Math.floor(pb / this.width));
+  }
+
+  // ---- the hourly and daily close ----
+
+  /** On the hour: new riders, running costs, and each town's service rating moves and may shrink it. */
+  private closeHour(at: number): void {
+    for (const train of this.trains) if (!train.railway && train.status !== "idle") this.charge("running", runningCost(train.cars));
+    for (const town of this.towns) {
+      const served = this.passengerStations(town).length > 0;
+      if (!served) {
+        town.rating = null;
+      } else {
+        if (town.rating === null) town.rating = RATING_START;
+        const riders = town.served + town.lost;
+        if (riders > 0) {
+          const meanWait = town.served > 0 ? town.waited / town.served : PATIENCE;
+          const score = (town.served / riders) * (1 - 0.5 * Math.min(1, meanWait / PATIENCE));
+          town.rating += RATING_SMOOTHING * (score - town.rating);
+        }
+      }
+      town.served = 0;
+      town.waited = 0;
+      town.lost = 0;
+      if (town.rating !== null && town.rating < RATING_SHRINK) {
+        town.poorSince ??= at;
+        if (at - town.poorSince >= SHRINK_AFTER && (at - town.poorSince - SHRINK_AFTER) % SHRINK_EVERY === 0) this.shrinkTown(town);
+      } else {
+        town.poorSince = null;
+      }
+    }
+    this.newRiders(at);
+  }
+
+  /** At midnight: upkeep and interest are paid, the day's books close, and a company in the red too long goes bankrupt. */
+  private closeDay(): void {
+    for (const town of this.towns) {
+      town.servedToday = 0;
+      town.lostToday = 0;
+    }
+    if (this.money === null) return;
+    let trackTiles = 0;
+    for (let t = 0; t < this.track.length; t++) if (this.track[t] !== 0 && !this.mainLine.has(t)) trackTiles++;
+    const stations = [...this.stations.values()].filter((s) => !this.onMainLine(s)).length;
+    this.charge("upkeep", trackTiles * UPKEEP_PER_TRACK_TILE + stations * UPKEEP_PER_STATION);
+    this.charge("interest", Math.ceil(this.loan * LOAN_INTEREST_PER_DAY));
+    this.ledger = { today: emptyLedger(), yesterday: this.ledger.today };
+    this.redMidnights = this.money < 0 ? this.redMidnights + 1 : 0;
+    const goal = this.goal;
+    if (goal?.status === "playing" && this.redMidnights >= RED_MIDNIGHTS_TO_BANKRUPTCY) {
+      goal.status = "lost";
+      goal.bankrupt = true;
+      goal.endedAt = this.time;
+    }
+    this.version++;
   }
 
   /**
@@ -856,6 +1098,8 @@ export class World implements TrainWorld {
         const moved = Math.min(train.cargo, STOCKPILE_CAPACITY - station.stock);
         train.cargo -= moved;
         station.stock += moved;
+        // Towns pay for what the player's trains bring them.
+        if (!train.railway && station.townId !== null) this.earn("freight", moved * FREIGHT_PAY_PER_TONNE);
       }
     }
   }
@@ -866,8 +1110,11 @@ export class World implements TrainWorld {
    * One building job per town, paid for with the materials in the yards of the freight stations
    * serving it: the cheapest-scoring new house or extra storey the stock covers, nearest the centre first.
    */
-  private growTowns(): void {
+  private growTowns(quarter: number): void {
     for (const town of this.towns) {
+      // Good service builds every time; fair service, or none at all, every other time; poor not at all.
+      const service = serviceOf(town.rating);
+      if (service === "poor" || (service !== "good" && quarter % 2 !== 0)) continue;
       const suppliers = [...this.stations.values()].filter((s) => s.kind === "freight" && s.townId === town.id);
       const budget = suppliers.reduce((sum, s) => sum + s.stock, 0);
       if (budget === 0) continue;
@@ -929,6 +1176,26 @@ export class World implements TrainWorld {
       this.buildingLevel[job.tile] = 1;
       town.buildings.push(job.tile);
       if (this.terrain[job.tile] === "forest") this.terrain[job.tile] = "grass";
+    }
+    this.buildingsVersion++;
+  }
+
+  /**
+   * A town under poor service loses a storey: from its tallest building, the one farthest from the
+   * centre first, and once all are one storey high, its outermost house, down to the size it started.
+   */
+  private shrinkTown(town: Town): void {
+    if (this.population(town) / PEOPLE_PER_STOREY <= town.minStoreys) return;
+    const dist = (t: number) => Math.max(Math.abs((t % this.width) - town.x), Math.abs(Math.floor(t / this.width) - town.y));
+    const tallest = [...town.buildings].sort((a, b) => this.buildingLevel[b]! - this.buildingLevel[a]! || dist(b) - dist(a))[0];
+    if (tallest === undefined) return;
+    if (this.buildingLevel[tallest]! > 1) {
+      this.buildingLevel[tallest]!--;
+    } else {
+      const outermost = [...town.buildings].sort((a, b) => dist(b) - dist(a))[0]!;
+      town.buildings.splice(town.buildings.indexOf(outermost), 1);
+      this.buildingOf[outermost] = -1;
+      this.buildingLevel[outermost] = 0;
     }
     this.buildingsVersion++;
   }

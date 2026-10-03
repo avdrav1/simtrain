@@ -12,7 +12,7 @@ import { type Result, STATION_LENGTH, type Station, World, axisOf, yardSides } f
  * with a clear message rather than half-loaded, because a misread save silently corrupts a game.
  */
 export const SAVE_FORMAT = "simtrain-save";
-export const SAVE_VERSION = 5;
+export const SAVE_VERSION = 6;
 
 const TERRAIN_CODE: Record<Terrain, string> = { grass: "g", water: "w", forest: "f" };
 const TERRAIN_BY_CODE: Record<string, Terrain> = { g: "grass", w: "water", f: "forest" };
@@ -23,6 +23,9 @@ const seg = z.tuple([tile, dir, dir]);
 const minutes = z.number().finite().nonnegative();
 const tonnes = z.number().int().nonnegative();
 const name = z.string().min(1).max(80);
+const count = z.number().int().nonnegative();
+const money = z.number().int();
+const ledger = z.object({ fares: money, freight: money, running: money, upkeep: money, interest: money, building: money });
 
 const saveSchema = z.object({
   format: z.literal(SAVE_FORMAT),
@@ -36,6 +39,9 @@ const saveSchema = z.object({
   nextStationId: z.number().int().positive(),
   nextTrainId: z.number().int().positive(),
   money: z.number().int().nullable(),
+  loan: count,
+  ledger: z.object({ today: ledger, yesterday: ledger }),
+  redMidnights: count,
   towns: z.array(
     z.object({
       id: z.number().int().positive(),
@@ -44,6 +50,14 @@ const saveSchema = z.object({
       y: z.number().int().nonnegative(),
       /** Building tiles with their storeys, in the order they were built. */
       buildings: z.array(z.tuple([tile, z.number().int().min(1).max(MAX_LEVEL)])),
+      minStoreys: count,
+      rating: z.number().min(0).max(1).nullable(),
+      served: count,
+      waited: z.number().finite().nonnegative(),
+      lost: count,
+      servedToday: count,
+      lostToday: count,
+      poorSince: minutes.nullable(),
     }),
   ),
   factories: z.array(
@@ -61,6 +75,7 @@ const saveSchema = z.object({
       status: z.enum(["playing", "won", "lost"]),
       connected: z.array(z.number().int().positive()),
       endedAt: minutes.nullable(),
+      bankrupt: z.boolean(),
     })
     .nullable(),
   stations: z.array(
@@ -74,6 +89,7 @@ const saveSchema = z.object({
       townId: z.number().int().positive().nullable(),
       factoryId: z.number().int().positive().nullable(),
       stock: tonnes.max(STOCKPILE_CAPACITY),
+      waiting: z.array(z.object({ count, since: minutes })),
       exit: dir.nullable(),
     }),
   ),
@@ -85,6 +101,7 @@ const saveSchema = z.object({
       cars: z.number().int().min(1).max(MAX_CARS),
       kind: z.enum(["passenger", "freight"]),
       cargo: tonnes,
+      passengers: z.array(z.object({ count, from: z.number().int().positive() })),
       path: z.array(seg).min(1),
       progress: z.number().min(0).max(1),
       stops: z.array(
@@ -132,12 +149,23 @@ export function serializeWorld(world: World): SaveData {
     nextStationId: world.nextStationId,
     nextTrainId: world.nextTrainId,
     money: world.money,
+    loan: world.loan,
+    ledger: { today: { ...world.ledger.today }, yesterday: { ...world.ledger.yesterday } },
+    redMidnights: world.redMidnights,
     towns: world.towns.map((t) => ({
       id: t.id,
       name: t.name,
       x: t.x,
       y: t.y,
       buildings: t.buildings.map((b): [number, number] => [b, world.buildingLevel[b]!]),
+      minStoreys: t.minStoreys,
+      rating: t.rating,
+      served: t.served,
+      waited: t.waited,
+      lost: t.lost,
+      servedToday: t.servedToday,
+      lostToday: t.lostToday,
+      poorSince: t.poorSince,
     })),
     factories: world.factories.map((f) => ({ id: f.id, name: f.name, x: f.x, y: f.y })),
     goal: world.goal ? { ...world.goal, connected: [...world.goal.connected] } : null,
@@ -151,6 +179,7 @@ export function serializeWorld(world: World): SaveData {
       townId: s.townId,
       factoryId: s.factoryId,
       stock: s.stock,
+      waiting: s.waiting.map((g) => ({ ...g })),
       exit: s.exit,
     })),
     trains: world.trains.map((t) => ({
@@ -160,6 +189,7 @@ export function serializeWorld(world: World): SaveData {
       cars: t.cars,
       kind: t.kind,
       cargo: t.cargo,
+      passengers: t.passengers.map((g) => ({ ...g })),
       path: t.path.map(segToTuple),
       progress: t.progress,
       stops: t.stops.map((s) => ({ ...s, departures: [...s.departures] })),
@@ -225,6 +255,15 @@ export function deserializeWorld(json: unknown): Result<World> {
       return damaged(`${t.name} has overlapping houses`);
     }
     for (const [b, level] of t.buildings) world.buildingLevel[b] = level;
+    const town = world.towns[i]!;
+    town.minStoreys = t.minStoreys;
+    town.rating = t.rating;
+    town.served = t.served;
+    town.waited = t.waited;
+    town.lost = t.lost;
+    town.servedToday = t.servedToday;
+    town.lostToday = t.lostToday;
+    town.poorSince = t.poorSince;
   }
   const townExists = (id: number | null) => id === null || world.towns.some((t) => t.id === id);
 
@@ -269,7 +308,8 @@ export function deserializeWorld(json: unknown): Result<World> {
       const outer = s.exit === E || s.exit === S ? s.tiles[s.tiles.length - 1]! : s.tiles[0]!;
       if (axisOf(s.exit) !== s.axis || world.neighbor(outer, s.exit) >= 0) return damaged(`${s.name} does not reach the map edge`);
     }
-    const station: Station = { ...s, tiles: [...s.tiles], yard: [...s.yard] };
+    if (s.kind !== "passenger" && s.waiting.length > 0) return damaged(`${s.name} has riders but is not a passenger station`);
+    const station: Station = { ...s, tiles: [...s.tiles], yard: [...s.yard], waiting: s.waiting.map((g) => ({ ...g })) };
     for (const t of station.tiles) {
       if (world.stationOf[t] !== -1 || world.yardOf[t] !== -1) return damaged(`${s.name} overlaps another station`);
       if (edgesOf(world.track[t]!).some((d) => axisOf(d) !== s.axis)) return damaged(`${s.name} has track branching off it`);
@@ -295,6 +335,8 @@ export function deserializeWorld(json: unknown): Result<World> {
     if (t.stops.length > 0 ? t.stopIndex >= t.stops.length : t.stopIndex !== 0) return damaged(`${t.name} timetable`);
     if (!townExists(t.lastTownId)) return damaged(`${t.name} came from a missing town`);
     if (t.cargo > cargoCapacity(t)) return damaged(`${t.name} carries more than it holds`);
+    if (t.kind !== "passenger" && t.passengers.length > 0) return damaged(`${t.name} has riders but is not a passenger train`);
+    if (t.passengers.some((g) => !data.stations.some((s) => s.id === g.from))) return damaged(`${t.name}'s riders came from a missing station`);
     if (t.kind !== "freight" && t.stops.some((s) => s.freight !== "none")) return damaged(`${t.name} is not a freight train`);
     if (t.stops.some((s) => s.freight !== "none" && world.stations.get(s.stationId)!.exit !== null)) {
       return damaged(`${t.name} loads or unloads at a map exit`);
@@ -306,6 +348,7 @@ export function deserializeWorld(json: unknown): Result<World> {
       cars: t.cars,
       kind: t.kind,
       cargo: t.cargo,
+      passengers: t.passengers.map((g) => ({ ...g })),
       path: t.path.map(tupleToSeg),
       progress: t.progress,
       stops: t.stops.map((s) => ({ ...s, departures: [...s.departures] })),
@@ -326,11 +369,12 @@ export function deserializeWorld(json: unknown): Result<World> {
   if (data.goal && !data.goal.connected.every((id) => townExists(id))) return damaged("goal names a missing town");
   world.time = data.time;
   world.money = data.money;
+  world.loan = data.loan;
+  world.ledger = { today: { ...data.ledger.today }, yesterday: { ...data.ledger.yesterday } };
+  world.redMidnights = data.redMidnights;
   world.goal = data.goal ? { ...data.goal, connected: [...data.goal.connected] } : null;
   world.nextStationId = data.nextStationId;
   world.nextTrainId = data.nextTrainId;
-  // Games saved while the player's trains could use the main line: take them off it.
-  world.clearMainLine();
   world.version++;
   return { ok: true, value: world };
 }

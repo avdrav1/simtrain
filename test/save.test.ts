@@ -25,7 +25,7 @@ function busyWorld(): World {
   world.addTown("Westby", 2, 6, [world.index(2, 6), world.index(3, 6)]);
   world.addTown("Eastby", 27, 6, [world.index(27, 6)]);
   world.money = 5_000_000;
-  world.goal = { deadlineDay: 3, startingFunds: 5_000_000, status: "playing", connected: [], endedAt: null };
+  world.goal = { deadlineDay: 3, startingFunds: 5_000_000, status: "playing", connected: [], endedAt: null, bankrupt: false };
   world.addFactory("Southby Quarry", 20, 13);
   unwrap(world.layTrack(World.trackPath(1, 10, 28, 10)));
   unwrap(world.layTrack(World.trackPath(14, 10, 14, 4)));
@@ -102,30 +102,6 @@ describe("save and load", () => {
   it("round-trips generated terrain", () => {
     const world = new World(40, 40, generateTerrain(40, 40, 7));
     expect(reload(world).terrain).toEqual(world.terrain);
-  });
-});
-
-describe("games saved when your trains could use the main line", () => {
-  it("sell your trains standing on the main line and drop your stops there when loaded", () => {
-    const world = busyWorld();
-    const south = [...world.stations.values()].find((s) => s.exit !== null)!;
-    const west = [...world.stations.values()].find((s) => s.name === "Westby")!;
-    // Built the way older games allowed: a passenger train put on the depot's line, and the exit in another's timetable.
-    world.mainLine.clear();
-    const depot = [...world.stations.values()].find((s) => s.tiles.includes(world.index(5, 14)))!;
-    world.stations.get(depot.id)!.kind = "passenger";
-    const stray = unwrap(world.addTrain(depot.id, 1));
-    const regular = world.trains.find((t) => !t.railway && t.kind === "passenger" && t.stops.some((s) => s.stationId === west.id))!;
-    unwrap(world.setTimetable(regular.id, [...regular.stops, { stationId: south.id, dwell: 0, departures: [] }]));
-    world.stations.get(depot.id)!.kind = "freight";
-    for (let y = 11; y < 20; y++) world.mainLine.add(world.index(5, y));
-    const money = world.money!;
-    const loaded = reload(world);
-    expect(loaded.trains.some((t) => t.id === stray.id)).toBe(false);
-    expect(loaded.money).toBe(money + 30_000 + 20_000);
-    const kept = loaded.trains.find((t) => t.id === regular.id)!;
-    expect(kept.stops.some((s) => s.stationId === south.id)).toBe(false);
-    expect(kept.stops.length).toBe(regular.stops.length - 1);
   });
 });
 

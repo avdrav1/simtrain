@@ -39,6 +39,8 @@ export interface Train {
   kind: TrainKind;
   /** Tonnes of materials aboard; always 0 for passenger trains. */
   cargo: number;
+  /** Riders aboard, by the station they boarded at; always empty on freight trains. */
+  passengers: RiderGroup[];
   /** Segments under the train, head first. Covers exactly the train's length. */
   path: Seg[];
   /** Head position along path[0], 0 = entry edge, 1 = exit edge. */
@@ -58,6 +60,12 @@ export interface Train {
   lastTownId: number | null;
   /** Run by the railway, not the player: it cannot be sold and its timetable cannot be changed. */
   railway: boolean;
+}
+
+/** Riders who boarded together at station `from`. */
+export interface RiderGroup {
+  count: number;
+  from: number;
 }
 
 /** What train stepping needs from the world beyond track topology. */
@@ -263,6 +271,7 @@ export function createTrainAt(
     cars,
     kind,
     cargo: 0,
+    passengers: [],
     path,
     progress: 1,
     stops: [],
