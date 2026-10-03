@@ -21,6 +21,7 @@ import {
 } from "../sim/economy";
 import { SHOWCASE_FUNDS } from "../sim/scenario";
 import { Coach, type Target, type TourStop } from "./coach";
+import { type LineReport, formatMinutes, lineReport } from "./lines";
 import { type Objectives, type Step, type StepAction, objectives, playerStations } from "./objectives";
 import { MAX_SEED, MONEY_PRESETS, type ScenarioChoice, type ScenarioMode, parseMoney, parseSeed, scenarioQuery } from "./scenario";
 
@@ -244,6 +245,7 @@ export class Hud {
       menuItem("New game", "Start again on a new map", () => actions.newGame()),
       menuItem("New scenario…", "Pick a game or showcase, a map and the money to start with", () => this.showScenario()),
       menuItem("Finances", "Takings, costs and loans", () => controller.select({ kind: "finances", id: 0 })),
+      menuItem("Lines", "How each train's line is doing", () => controller.select({ kind: "lines", id: 0 })),
       menuItem("Take the tour", "A quick look round the controls", () => this.startTour(true)),
       menuItem("How to play", "The goal, controls and rules", () => this.showIntro()),
     );
@@ -817,6 +819,7 @@ export class Hud {
       if (current?.kind === "factory") this.buildFactoryPanel(current.id);
       if (current?.kind === "town") this.buildTownPanel(current.id);
       if (current?.kind === "finances") this.buildFinancesPanel();
+      if (current?.kind === "lines") this.buildLinesPanel();
       if (current) {
         this.panel.prepend(el("button", { className: "close", title: "Close (Esc)", onclick: () => this.controller.select(null) }, ["✕"]));
       }
@@ -832,7 +835,9 @@ export class Hud {
     const stations = [...this.world.stations.values()].filter((s) => s.kind === train.kind && !this.world.onMainLine(s));
     const status = el("div", { className: "status" });
     const cargo = el("div", { className: "meta" });
+    const performance = this.linePerformance(train);
     this.live = () => {
+      performance.refresh();
       status.textContent = describeTrain(this.world, train);
       cargo.textContent = freight
         ? `Carrying ${train.cargo} of ${cargoCapacity(train)} t of materials`
@@ -994,6 +999,7 @@ export class Hud {
       ]),
       status,
       cargo,
+      performance.element,
       el("h3", {}, ["Timetable"]),
       el("p", { className: "hint" }, ["Stops run in order and repeat. The train leaves at the first listed time after its dwell, or straight away if none are listed."]),
       ...(freight
@@ -1166,7 +1172,162 @@ export class Hud {
         el("button", { onclick: act(() => world.repayLoan()) }, [`Repay ${formatMoney(LOAN_STEP)}`]),
       ]),
       el("p", { className: "hint" }, [`Loans cost ${LOAN_INTEREST_PER_DAY * 100}% interest a day.`]),
+      el("button", { className: "link", onclick: () => this.controller.select({ kind: "lines", id: 0 }) }, ["See how each line is doing →"]),
     );
+  }
+
+  /** Every line at a glance: what it carried, how full and how long riders waited, what it made, and a verdict. */
+  private buildLinesPanel(): void {
+    const world = this.world;
+    let which: "today" | "yesterday" = "today";
+    const body = el("tbody");
+    const money = world.money !== null;
+    const head = el("tr", {}, [
+      el("th", {}, ["Line"]),
+      el("th", {}, ["Carried"]),
+      el("th", {}, ["Full"]),
+      el("th", {}, ["Wait"]),
+      ...(money ? [el("th", {}, ["Profit"])] : []),
+      el("th", {}, ["Health"]),
+    ]);
+    const tabs = el("div", { className: "segmented" });
+    const tab = (label: string, value: typeof which) => {
+      const b = el("button", { onclick: () => ((which = value), (last = -1)) }, [label]);
+      tabs.append(b);
+      return () => b.classList.toggle("active", which === value);
+    };
+    const tabStates = [tab("Today", "today"), tab("Yesterday", "yesterday")];
+    const summary = el("p", { className: "meta" });
+    let last = -1;
+    let rowsFor = "";
+    const rows = new Map<number, Record<"route" | "carried" | "load" | "wait" | "profit" | "health", HTMLElement>>();
+    this.live = () => {
+      // Figures move every step; a twice-a-second refresh is plenty and keeps taps on rows reliable.
+      const now = performance.now();
+      if (now - last < 500) return;
+      last = now;
+      for (const f of tabStates) f();
+      const trains = world.trains.filter((t) => !t.railway);
+      // Rows are made once per set of trains and then only their text changes, so a tap always lands.
+      const ids = trains.map((t) => t.id).join(",");
+      if (ids !== rowsFor) {
+        rowsFor = ids;
+        rows.clear();
+        body.replaceChildren(
+          ...trains.map((train) => {
+            const swatch = el("span", { className: "swatch" });
+            swatch.style.background = `#${train.color.toString(16).padStart(6, "0")}`;
+            const cells = { route: el("div", { className: "route" }), carried: el("td"), load: el("td"), wait: el("td"), profit: el("td"), health: el("td") };
+            rows.set(train.id, cells);
+            return el("tr", { className: "line-row", onclick: () => this.controller.select({ kind: "train", id: train.id }) }, [
+              el("td", {}, [swatch, ` ${train.name}`, cells.route]),
+              cells.carried,
+              cells.load,
+              cells.wait,
+              ...(money ? [cells.profit] : []),
+              cells.health,
+            ]);
+          }),
+        );
+      }
+      for (const train of trains) {
+        const r = lineReport(world, train, which);
+        const c = rows.get(train.id)!;
+        c.route.textContent = this.routeText(train);
+        c.carried.textContent = `${r.carried.toLocaleString("en-US")}${r.unit === "t" ? " t" : ""}`;
+        c.load.textContent = r.load === null ? "–" : `${Math.round(r.load * 100)}%`;
+        c.wait.textContent = r.wait === null ? "–" : formatMinutes(r.wait);
+        c.profit.textContent = r.profit === null ? "–" : formatMoney(r.profit);
+        c.profit.className = r.profit !== null && r.profit < 0 ? "neg" : "";
+        c.health.textContent = r.health.label;
+        c.health.className = `health ${r.health.tone}`;
+        c.health.title = r.health.advice;
+      }
+      const bad = trains.filter((t) => lineReport(world, t, which).health.tone === "bad").length;
+      summary.textContent = trains.length === 0 ? "No trains yet." : `${trains.length} line${trains.length === 1 ? "" : "s"}${bad ? `, ${bad} needing attention` : ""}. Tap a line for its stops and advice.`;
+    };
+    this.panel.append(
+      el("h2", {}, ["Lines"]),
+      tabs,
+      summary,
+      el("table", { className: "lines" }, [el("thead", {}, [head]), body]),
+      el("p", { className: "hint" }, [
+        "Carried: riders taken to their town, or tonnes delivered. Full: how full it left its stops (freight: its Load stops). Wait: how long its riders had waited for it.",
+      ]),
+    );
+  }
+
+  /** A train's stops in order, with repeats squeezed out: "Ashford ⇄ Brookvale ⇄ Cedar Hill". */
+  private routeText(train: Train): string {
+    const names: string[] = [];
+    for (const s of train.stops) {
+      const name = this.world.stations.get(s.stationId)?.name ?? "?";
+      if (names.at(-1) !== name && !(names.length > 1 && names.includes(name))) names.push(name);
+    }
+    return names.join(" ⇄ ") || "No stops";
+  }
+
+  /** A train's own figures for today and yesterday, its verdict, and what happened at each stop. */
+  private linePerformance(train: Train): { element: HTMLElement; refresh: () => void } {
+    const world = this.world;
+    const passenger = train.kind === "passenger";
+    const verdict = el("p", { className: "health-line" });
+    const advice = el("p", { className: "hint" });
+    const rows: Array<[string, (r: LineReport) => string]> = [
+      ["Trips", (r) => String(r.day.trips)],
+      [passenger ? "Riders carried" : "Delivered", (r) => (passenger ? r.day.riders.toLocaleString("en-US") : `${r.day.delivered.toLocaleString("en-US")} t`)],
+      ...(passenger
+        ? ([
+            ["Full", (r) => (r.load === null ? "–" : `${Math.round(r.load * 100)}%`)],
+            ["Waited", (r) => (r.wait === null ? "–" : formatMinutes(r.wait))],
+            ["Left behind", (r) => r.day.leftBehind.toLocaleString("en-US")],
+          ] as Array<[string, (r: LineReport) => string]>)
+        : ([
+            ["Loaded", (r) => `${r.day.loaded.toLocaleString("en-US")} t`],
+            ["Full leaving Load stops", (r) => (r.load === null ? "–" : `${Math.round(r.load * 100)}%`)],
+          ] as Array<[string, (r: LineReport) => string]>)),
+      ...(world.money === null
+        ? []
+        : ([
+            [passenger ? "Fares" : "Freight pay", (r) => formatMoney(r.day.earned)],
+            ["Running", (r) => formatMoney(-r.day.running)],
+            ["Profit", (r) => formatMoney(r.profit ?? 0)],
+          ] as Array<[string, (r: LineReport) => string]>)),
+    ];
+    const cells = rows.map(([label]) => [el("td", {}, [label]), el("td"), el("td")] as const);
+    const stops = el("ul", { className: "stop-tallies" });
+    const refresh = () => {
+      const today = lineReport(world, train, "today");
+      const yesterday = lineReport(world, train, "yesterday");
+      rows.forEach(([, of], i) => {
+        cells[i]![1].textContent = of(today);
+        cells[i]![2].textContent = of(yesterday);
+      });
+      verdict.textContent = today.health.label;
+      verdict.className = `health-line ${today.health.tone}`;
+      advice.textContent = today.health.advice;
+      const tallies = Object.entries(today.day.stops);
+      stops.replaceChildren(
+        ...tallies.map(([id, t]) =>
+          el("li", {}, [
+            `${world.stations.get(Number(id))?.name ?? "?"}: `,
+            passenger ? `${t.on} on, ${t.off} off` : `${t.on} t loaded, ${t.off} t unloaded`,
+          ]),
+        ),
+      );
+    };
+    const element = el("div", { className: "performance" }, [
+      el("h3", {}, ["How it's doing"]),
+      verdict,
+      advice,
+      el("table", { className: "ledger" }, [
+        el("thead", {}, [el("tr", {}, [el("th"), el("th", {}, ["Today"]), el("th", {}, ["Yesterday"])])]),
+        el("tbody", {}, cells.map((c) => el("tr", {}, [...c]))),
+      ]),
+      el("div", { className: "meta" }, ["At each stop today:"]),
+      stops,
+    ]);
+    return { element, refresh };
   }
 
   private buildTownPanel(id: number): void {

@@ -87,3 +87,53 @@ export function emptyLedger(): Ledger {
 export function operatingProfit(l: Ledger): number {
   return l.fares + l.freight - l.running - l.upkeep - l.interest;
 }
+
+/** What a train did at one of its stops in a day: riders (or tonnes, for freight) on and off. */
+export interface StopTally {
+  on: number;
+  off: number;
+}
+
+/**
+ * One day of a train's work, for judging its line. Departures count every time it leaves a stop;
+ * a trip is a full round of its timetable. Seats are summed over departures, so `seatsFilled /
+ * seatsRun` is how full it ran on average (for freight trains, tonnes and capacity leaving Load stops).
+ */
+export interface TrainDay {
+  trips: number;
+  departures: number;
+  /** Riders carried to their town, and those who boarded and the minutes they had waited in all. */
+  riders: number;
+  boarded: number;
+  waited: number;
+  /** Riders still waiting at a stop when the train left it full. */
+  leftBehind: number;
+  /** Tonnes loaded and delivered. */
+  loaded: number;
+  delivered: number;
+  seatsFilled: number;
+  seatsRun: number;
+  /** Money: fares or freight pay earned, and running costs. Zero where there is no money. */
+  earned: number;
+  running: number;
+  /** By station id. */
+  stops: Record<string, StopTally>;
+}
+
+export function emptyTrainDay(): TrainDay {
+  return {
+    trips: 0,
+    departures: 0,
+    riders: 0,
+    boarded: 0,
+    waited: 0,
+    leftBehind: 0,
+    loaded: 0,
+    delivered: 0,
+    seatsFilled: 0,
+    seatsRun: 0,
+    earned: 0,
+    running: 0,
+    stops: {},
+  };
+}

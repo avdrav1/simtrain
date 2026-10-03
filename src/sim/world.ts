@@ -19,7 +19,9 @@ import {
   UPKEEP_PER_STATION,
   UPKEEP_PER_TRACK_TILE,
   emptyLedger,
+  emptyTrainDay,
   fare,
+  type TrainDay,
   runningCost,
   serviceOf,
 } from "./economy";
@@ -168,6 +170,11 @@ export interface Goal {
 
 const TRAIN_COLORS = [0xd8433b, 0x2f7fd8, 0xe8a33a, 0x3aa865, 0x9b59b6, 0x1abc9c, 0xe67e22, 0xecf0f1];
 
+/** The day's tally for a station, made on first use. */
+function tally(day: TrainDay, stationId: number) {
+  return (day.stops[stationId] ??= { on: 0, off: 0 });
+}
+
 function formatDollars(amount: number): string {
   return `${amount < 0 ? "-" : ""}$${Math.abs(amount).toLocaleString("en-US")}`;
 }
@@ -285,10 +292,12 @@ export class World implements TrainWorld {
     return ok(amount);
   }
 
-  private earn(kind: "fares" | "freight", amount: number): void {
-    if (this.money === null || amount === 0) return;
+  /** Credits takings; returns what was credited, nothing where there is no money. */
+  private earn(kind: "fares" | "freight", amount: number): number {
+    if (this.money === null || amount === 0) return 0;
     this.money += amount;
     this.ledger.today[kind] += amount;
+    return amount;
   }
 
   private charge(kind: "running" | "upkeep" | "interest", amount: number): void {
@@ -879,7 +888,11 @@ export class World implements TrainWorld {
     this.handleFreight();
     this.handlePassengers();
     this.transferFromDepots();
-    for (const train of this.trains) stepTrain(this, train, dt);
+    for (const train of this.trains) {
+      const stopIndex = train.stopIndex;
+      stepTrain(this, train, dt);
+      if (train.stopIndex !== stopIndex) this.recordDeparture(train, stopIndex);
+    }
     const goal = this.goal;
     if (goal?.status === "playing" && this.time >= this.deadline!) {
       goal.status = "lost";
@@ -958,7 +971,10 @@ export class World implements TrainWorld {
       for (const group of train.passengers.filter((g) => this.stations.get(g.from)?.townId !== here)) {
         const from = this.stations.get(group.from);
         const distance = from ? this.stationDistance(from, station) : 0;
-        this.earn("fares", group.count * fare(distance));
+        const day = train.stats.today;
+        day.earned += this.earn("fares", group.count * fare(distance));
+        day.riders += group.count;
+        tally(day, station.id).off += group.count;
       }
       train.passengers = train.passengers.filter((g) => this.stations.get(g.from)?.townId === here);
       const goesOn = train.stops.some((s) => {
@@ -980,8 +996,30 @@ export class World implements TrainWorld {
         town.served += boarding;
         town.servedToday += boarding;
         town.waited += boarding * (this.time - group.since);
+        train.stats.today.boarded += boarding;
+        train.stats.today.waited += boarding * (this.time - group.since);
+        tally(train.stats.today, station.id).on += boarding;
       }
     }
+  }
+
+  /**
+   * A train has just left stop `from` of its timetable: how full it left (a freight train: only
+   * from a Load stop), who it had to leave
+   * behind for want of seats, and a trip when it starts its timetable over.
+   */
+  private recordDeparture(train: Train, from: number): void {
+    const day = train.stats.today;
+    const passenger = train.kind === "passenger";
+    day.departures++;
+    // A freight train's fullness counts where it loads; leaving its drops empty is the point.
+    if (passenger || train.stops[from]?.freight === "load") {
+      day.seatsFilled += passenger ? this.ridersAboard(train) : train.cargo;
+      day.seatsRun += passenger ? this.seats(train) : cargoCapacity(train);
+    }
+    const station = this.stations.get(train.stops[from]?.stationId ?? -1);
+    if (passenger && station && this.ridersAboard(train) >= this.seats(train)) day.leftBehind += this.waitingAt(station);
+    if (train.stopIndex === 0) day.trips++;
   }
 
   /** Straight-line distance in tiles between the middles of two stations' platforms. */
@@ -995,7 +1033,11 @@ export class World implements TrainWorld {
 
   /** On the hour: new riders, running costs, and each town's service rating moves and may shrink it. */
   private closeHour(at: number): void {
-    for (const train of this.trains) if (!train.railway && train.status !== "idle") this.charge("running", runningCost(train.cars));
+    for (const train of this.trains) {
+      if (train.railway || train.status === "idle" || this.money === null) continue;
+      this.charge("running", runningCost(train.cars));
+      train.stats.today.running += runningCost(train.cars);
+    }
     for (const town of this.towns) {
       const service = serviceOf(town.rating);
       const served = this.passengerStations(town).length > 0;
@@ -1031,6 +1073,7 @@ export class World implements TrainWorld {
       town.servedToday = 0;
       town.lostToday = 0;
     }
+    for (const train of this.trains) train.stats = { today: emptyTrainDay(), yesterday: train.stats.today };
     if (this.money === null) return;
     let trackTiles = 0;
     for (let t = 0; t < this.track.length; t++) if (this.track[t] !== 0 && !this.mainLine.has(t)) trackTiles++;
@@ -1102,12 +1145,16 @@ export class World implements TrainWorld {
         const moved = Math.min(station.stock, cargoCapacity(train) - train.cargo);
         station.stock -= moved;
         train.cargo += moved;
+        train.stats.today.loaded += moved;
+        if (moved > 0) tally(train.stats.today, station.id).on += moved;
       } else if (stop.freight === "unload") {
         const moved = Math.min(train.cargo, STOCKPILE_CAPACITY - station.stock);
         train.cargo -= moved;
         station.stock += moved;
+        train.stats.today.delivered += moved;
+        if (moved > 0) tally(train.stats.today, station.id).off += moved;
         // Towns pay for what the player's trains bring them.
-        if (!train.railway && station.townId !== null) this.earn("freight", moved * FREIGHT_PAY_PER_TONNE);
+        if (!train.railway && station.townId !== null) train.stats.today.earned += this.earn("freight", moved * FREIGHT_PAY_PER_TONNE);
       }
     }
   }

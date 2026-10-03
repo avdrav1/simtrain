@@ -847,3 +847,78 @@ button.primary {
   word-break: break-all;
   color: #8fc1ff;
 }
+
+/* ---- lines report ---- */
+
+.panel table.lines {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 8px 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel table.lines th {
+  text-align: left;
+  font-weight: 600;
+  opacity: 0.7;
+  padding: 2px 6px;
+}
+
+.panel table.lines td {
+  padding: 6px;
+  border-top: 1px solid #2f3a44;
+  vertical-align: top;
+}
+
+.panel table.lines td.neg {
+  color: #ff8a80;
+}
+
+.panel .line-row {
+  cursor: pointer;
+}
+
+.panel .line-row:hover {
+  background: rgba(61, 110, 168, 0.18);
+}
+
+.panel table.lines .route {
+  font-size: 0.85em;
+  opacity: 0.65;
+}
+
+.panel table.lines .swatch {
+  display: inline-block;
+  vertical-align: -2px;
+}
+
+.health.good,
+.health-line.good {
+  color: #8fe08f;
+}
+
+.health.warn,
+.health-line.warn {
+  color: #ffd479;
+}
+
+.health.bad,
+.health-line.bad {
+  color: #ff8a80;
+}
+
+.health.idle,
+.health-line.idle {
+  color: #c3c8cd;
+}
+
+.panel .health-line {
+  margin: 4px 0 0;
+  font-weight: 700;
+}
+
+.panel .stop-tallies {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  opacity: 0.85;
+}

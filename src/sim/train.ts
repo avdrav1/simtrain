@@ -1,4 +1,5 @@
 import { type Dir, opposite } from "./dir";
+import { type TrainDay, emptyTrainDay } from "./economy";
 import { type RouteStep, type Seg, type TrackView, findRoute, flip, isBerth, segIsValid } from "./route";
 import { nextDeparture } from "./time";
 
@@ -41,6 +42,8 @@ export interface Train {
   cargo: number;
   /** Riders aboard, by the station they boarded at; always empty on freight trains. */
   passengers: RiderGroup[];
+  /** What it has done today and did yesterday, for the Lines report. */
+  stats: { today: TrainDay; yesterday: TrainDay };
   /** Segments under the train, head first. Covers exactly the train's length. */
   path: Seg[];
   /** Head position along path[0], 0 = entry edge, 1 = exit edge. */
@@ -272,6 +275,7 @@ export function createTrainAt(
     kind,
     cargo: 0,
     passengers: [],
+    stats: { today: emptyTrainDay(), yesterday: emptyTrainDay() },
     path,
     progress: 1,
     stops: [],

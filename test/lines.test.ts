@@ -1,0 +1,103 @@
+import { describe, expect, it } from "vitest";
+import { N, S } from "../src/sim/dir";
+import { SEATS_PER_CAR } from "../src/sim/economy";
+import { MINUTES_PER_DAY } from "../src/sim/time";
+import { World } from "../src/sim/world";
+import { lineReport } from "../src/ui/lines";
+
+function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
+  if (!result.ok) throw new Error(result.reason);
+  return result.value;
+}
+
+function run(world: World, minutes: number): void {
+  for (let t = 0; t < minutes; t += 0.25) world.step(0.25);
+}
+
+/** Two towns 30 tiles apart on a line along row 10, a passenger station in each. */
+function line() {
+  const world = new World(40, 16);
+  world.addTown("Westby", 4, 6, [world.index(4, 6)]);
+  world.addTown("Eastby", 34, 6, [world.index(34, 6)]);
+  unwrap(world.layTrack(World.trackPath(2, 10, 36, 10)));
+  const a = unwrap(world.placeStation(4, 10, "x"));
+  const b = unwrap(world.placeStation(34, 10, "x"));
+  world.money = 1_000_000;
+  const train = unwrap(world.addTrain(a.id, 1));
+  unwrap(
+    world.setTimetable(train.id, [
+      { stationId: a.id, dwell: 1, departures: [] },
+      { stationId: b.id, dwell: 1, departures: [] },
+    ]),
+  );
+  return { world, a, b, train };
+}
+
+describe("a line's day", () => {
+  it("counts trips, riders on and off at each stop, fares and running costs", () => {
+    const { world, a, b, train } = line();
+    a.waiting.push({ count: 10, since: world.time - 30 });
+    run(world, 3 * 60);
+    const day = train.stats.today;
+    expect(day.trips).toBeGreaterThan(0);
+    expect(day.departures).toBeGreaterThanOrEqual(2 * day.trips);
+    expect(day.boarded).toBeGreaterThanOrEqual(10);
+    expect(day.stops[a.id]!.on).toBeGreaterThanOrEqual(10);
+    expect(day.stops[b.id]!.off).toBeGreaterThanOrEqual(10);
+    expect(day.earned).toBe(world.ledger.today.fares);
+    expect(day.running).toBe(world.ledger.today.running);
+    const report = lineReport(world, train, "today");
+    expect(report.carried).toBe(day.riders);
+    expect(report.profit).toBe(day.earned - day.running);
+    expect(report.wait).toBeGreaterThan(0);
+  });
+
+  it("moves to yesterday at midnight", () => {
+    const { world, train } = line();
+    run(world, 120);
+    const trips = train.stats.today.trips;
+    world.time = MINUTES_PER_DAY - 0.25;
+    run(world, 0.25);
+    expect(train.stats.yesterday.trips).toBe(trips);
+    expect(train.stats.today.trips).toBe(0);
+  });
+
+  it("calls a line full when it leaves riders behind, and says to add seats", () => {
+    const { world, a, train } = line();
+    a.waiting.push({ count: SEATS_PER_CAR + 25, since: world.time });
+    run(world, 2);
+    const report = lineReport(world, train, "today");
+    expect(train.stats.today.leftBehind).toBeGreaterThan(0);
+    expect(report.health.tone).toBe("bad");
+    expect(report.health.advice).toMatch(/add cars/i);
+  });
+
+  it("says when a train has no timetable or no route", () => {
+    const { world, a } = line();
+    const idle = unwrap(world.addTrain(unwrap(world.placeStation(20, 3, "x")).id, 1));
+    expect(lineReport(world, idle, "today").health.label).toBe("No timetable");
+    unwrap(world.setTimetable(idle.id, [{ stationId: a.id, dwell: 0, departures: [] }]));
+    expect(lineReport(world, idle, "today").health.label).toBe("No route");
+  });
+
+  it("measures a freight train's load where it loads, not where it drops", () => {
+    const world = new World(40, 16);
+    world.addTown("Westby", 4, 6, [world.index(4, 6)]);
+    unwrap(world.layTrack(World.trackPath(2, 10, 36, 10)));
+    const drop = unwrap(world.placeStation(4, 10, "x", N));
+    const pick = unwrap(world.placeStation(34, 10, "x", S));
+    pick.stock = 200;
+    const train = unwrap(world.addTrain(pick.id, 1, "freight"));
+    unwrap(
+      world.setTimetable(train.id, [
+        { stationId: pick.id, dwell: 1, departures: [], freight: "load" },
+        { stationId: drop.id, dwell: 1, departures: [], freight: "unload" },
+      ]),
+    );
+    run(world, 3 * 60);
+    const report = lineReport(world, train, "today");
+    expect(report.load).toBe(1);
+    expect(report.carried).toBeGreaterThan(0);
+    expect(report.health.tone).toBe("good");
+  });
+});

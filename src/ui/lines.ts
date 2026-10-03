@@ -1,0 +1,88 @@
+import { PATIENCE, type TrainDay } from "../sim/economy";
+import type { Train } from "../sim/train";
+import type { World } from "../sim/world";
+
+/** How a line is doing, from a day of its train's work. */
+export interface LineReport {
+  day: TrainDay;
+  /** Riders carried to their town, or tonnes delivered. */
+  carried: number;
+  unit: "riders" | "t";
+  /** How full it ran on average when leaving its stops, 0–1; null before it has left one. */
+  load: number | null;
+  /** Average minutes its riders had waited when they boarded; null for freight or before anyone boarded. */
+  wait: number | null;
+  /** Earnings less running costs; null where there is no money. */
+  profit: number | null;
+  health: Health;
+}
+
+export type Tone = "good" | "warn" | "bad" | "idle";
+
+export interface Health {
+  tone: Tone;
+  label: string;
+  /** What to try, when something is wrong. */
+  advice: string;
+}
+
+/** Riders left more full than this are a busy line; less than this an empty one. */
+const BUSY = 0.85;
+const EMPTY = 0.25;
+/** A freight train leaving its Load stops less full than this on average is running light. */
+const LIGHT = 0.3;
+/** Average waits beyond this share of riders' patience are long. */
+const LONG_WAIT = 0.6;
+
+export function lineReport(world: World, train: Train, which: "today" | "yesterday"): LineReport {
+  const day = train.stats[which];
+  const passenger = train.kind === "passenger";
+  const load = day.seatsRun > 0 ? day.seatsFilled / day.seatsRun : null;
+  const wait = passenger && day.boarded > 0 ? day.waited / day.boarded : null;
+  const profit = world.money === null ? null : day.earned - day.running;
+  const report = { day, carried: passenger ? day.riders : day.delivered, unit: passenger ? "riders" : "t", load, wait, profit } as const;
+  return { ...report, health: judge(train, report) };
+}
+
+function judge(train: Train, r: Omit<LineReport, "health">): Health {
+  const passenger = train.kind === "passenger";
+  if (train.stops.length === 0) return { tone: "idle", label: "No timetable", advice: "Give it stops, or sell it: it costs nothing while idle." };
+  if (train.status === "noRoute") return { tone: "bad", label: "No route", advice: "Track doesn't join its stops: lay the missing track." };
+  if (train.status === "blocked" && train.blockedBy !== null) {
+    return { tone: "bad", label: "Held up", advice: "Another train is in its way. Two meeting head-on on single track never get past: add a passing loop or change a timetable." };
+  }
+  if (r.day.departures === 0) return { tone: "idle", label: "No runs yet", advice: "" };
+  if (passenger) {
+    if (r.day.leftBehind > 0) {
+      return { tone: "bad", label: "Full: riders left behind", advice: "More riders than seats: add cars (up to 3) or another train on a line of its own." };
+    }
+    if (r.wait !== null && r.wait >= PATIENCE * LONG_WAIT) {
+      return { tone: "warn", label: "Long waits", advice: "Riders wait a long time between trains: a shorter line, or more lines, means more frequent trains." };
+    }
+  }
+  if (r.profit !== null && r.profit < 0) {
+    return {
+      tone: "warn",
+      label: "Losing money",
+      advice: passenger
+        ? "Too few riders for what it costs to run: fewer cars, or a route through bigger towns."
+        : "Too little to deliver for what it costs to run: fewer cars, or a busier source.",
+    };
+  }
+  if (passenger && r.load !== null && r.load < EMPTY) {
+    return { tone: "warn", label: "Mostly empty", advice: "Plenty of spare seats: fewer cars would cost less." };
+  }
+  if (!passenger && r.day.delivered === 0) {
+    return { tone: "warn", label: "Nothing delivered", advice: "Check it has a Load stop with materials and an Unload stop at a town." };
+  }
+  if (!passenger && r.load !== null && r.load < LIGHT) {
+    return { tone: "warn", label: "Running light", advice: "It leaves stops mostly empty: a longer dwell at its Load stop, or fewer cars." };
+  }
+  if (passenger && r.load !== null && r.load >= BUSY) return { tone: "good", label: "Busy", advice: "Nearly full: watch for riders being left behind as towns grow." };
+  return { tone: "good", label: "Healthy", advice: "" };
+}
+
+export function formatMinutes(m: number): string {
+  const whole = Math.round(m);
+  return whole < 60 ? `${whole} min` : `${Math.floor(whole / 60)} h ${whole % 60} min`;
+}

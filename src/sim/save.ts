@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DIRS, E, S, bit, edgesOf, opposite } from "./dir";
+import { emptyTrainDay } from "./economy";
 import { MAX_LEVEL } from "./growth";
 import { STOCKPILE_CAPACITY } from "./industry";
 import type { RouteStep, Seg } from "./route";
@@ -25,6 +26,21 @@ const tonnes = z.number().int().nonnegative();
 const name = z.string().min(1).max(80);
 const count = z.number().int().nonnegative();
 const money = z.number().int();
+const trainDay = z.object({
+  trips: count,
+  departures: count,
+  riders: count,
+  boarded: count,
+  waited: z.number().finite().nonnegative(),
+  leftBehind: count,
+  loaded: count,
+  delivered: count,
+  seatsFilled: count,
+  seatsRun: count,
+  earned: money,
+  running: money,
+  stops: z.record(z.string(), z.object({ on: count, off: count })),
+});
 const ledger = z.object({ fares: money, freight: money, running: money, upkeep: money, interest: money, building: money });
 
 const saveSchema = z.object({
@@ -103,6 +119,8 @@ const saveSchema = z.object({
       kind: z.enum(["passenger", "freight"]),
       cargo: tonnes,
       passengers: z.array(z.object({ count, from: z.number().int().positive() })),
+      // Missing from games saved before the Lines report; they start it from nothing.
+      stats: z.object({ today: trainDay, yesterday: trainDay }).default(() => ({ today: emptyTrainDay(), yesterday: emptyTrainDay() })),
       path: z.array(seg).min(1),
       progress: z.number().min(0).max(1),
       stops: z.array(
@@ -192,6 +210,7 @@ export function serializeWorld(world: World): SaveData {
       kind: t.kind,
       cargo: t.cargo,
       passengers: t.passengers.map((g) => ({ ...g })),
+      stats: structuredClone(t.stats),
       path: t.path.map(segToTuple),
       progress: t.progress,
       stops: t.stops.map((s) => ({ ...s, departures: [...s.departures] })),
@@ -351,6 +370,7 @@ export function deserializeWorld(json: unknown): Result<World> {
       kind: t.kind,
       cargo: t.cargo,
       passengers: t.passengers.map((g) => ({ ...g })),
+      stats: structuredClone(t.stats),
       path: t.path.map(tupleToSeg),
       progress: t.progress,
       stops: t.stops.map((s) => ({ ...s, departures: [...s.departures] })),
