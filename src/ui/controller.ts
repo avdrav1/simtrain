@@ -33,6 +33,8 @@ const MAX_ZOOM = 2.5;
 const PAN_SPEED = 700;
 /** Grid distance within which a click picks a train car. */
 const PICK_RADIUS = 0.7;
+/** Screen pixels a finger may wander and still count as a tap rather than a drag. */
+const TAP_SLOP = 10;
 
 export const TOOL_KEYS: Record<string, Tool> = { q: "select", t: "track", s: "station", b: "bulldoze", n: "train" };
 
@@ -52,6 +54,16 @@ export class Controller {
   private lastBulldozed = -1;
   private pan: { x: number; y: number } | null = null;
   private readonly keys = new Set<string>();
+  /** Fingers (or pens) on the canvas, by pointer id, at their latest screen position. */
+  private readonly touches = new Map<number, { x: number; y: number }>();
+  /**
+   * The one finger working the current tool. Nothing is built until it lifts, so putting a second
+   * finger down to pan or zoom cancels it. `panning` is a one-finger drag with the Select tool.
+   */
+  private touch: { id: number; x: number; y: number; tile: { x: number; y: number } | null; panning: boolean } | null =
+    null;
+  /** Two-finger pan and pinch: the fingers' last midpoint and spread. */
+  private pinch: { x: number; y: number; spread: number } | null = null;
 
   constructor(
     private readonly world: World,
@@ -63,6 +75,7 @@ export class Controller {
     canvas.addEventListener("pointerdown", (e) => this.onDown(e));
     canvas.addEventListener("pointermove", (e) => this.onMove(e));
     canvas.addEventListener("pointerup", (e) => this.onUp(e));
+    canvas.addEventListener("pointercancel", (e) => this.onCancel(e));
     canvas.addEventListener("pointerleave", () => {
       this.hover = null;
     });
@@ -178,6 +191,10 @@ export class Controller {
 
   private onDown(e: PointerEvent): void {
     this.canvas.setPointerCapture(e.pointerId);
+    if (e.pointerType !== "mouse") {
+      this.touchDown(e);
+      return;
+    }
     if (e.button === 1 || e.button === 2) {
       this.pan = { x: e.clientX, y: e.clientY };
       return;
@@ -191,39 +208,171 @@ export class Controller {
       case "track":
         this.trackStart = tile;
         return;
-      case "station": {
-        if (!tile) return;
-        const { axis, yard } = STATION_TURNS[this.ui.stationTurn]!;
-        const result = this.world.placeStation(tile.x, tile.y, axis, this.ui.stationKind === "freight" ? yard : null);
-        if (result.ok) this.say(`Built ${result.value.name}`);
-        else this.say(result.reason);
+      case "station":
+        this.placeStation(tile);
         return;
-      }
       case "bulldoze":
         this.bulldozing = true;
         this.lastBulldozed = -1;
         this.bulldozeAt(tile);
         return;
-      case "train": {
-        const stationId = tile ? this.world.stationOf[this.world.index(tile.x, tile.y)]! : -1;
-        if (stationId < 0) {
-          this.say("Click a station to place a train");
-          return;
-        }
-        const result = this.world.addTrain(stationId, this.ui.cars, this.ui.trainKind);
-        if (!result.ok) {
-          this.say(result.reason);
-          return;
-        }
-        this.setTool("select");
-        this.select({ kind: "train", id: result.value.id });
-        this.say(`${result.value.name} placed — add stops to its timetable`);
+      case "train":
+        this.placeTrain(tile);
         return;
-      }
     }
   }
 
+  private placeStation(tile: { x: number; y: number } | null): void {
+    if (!tile) return;
+    const { axis, yard } = STATION_TURNS[this.ui.stationTurn]!;
+    const result = this.world.placeStation(tile.x, tile.y, axis, this.ui.stationKind === "freight" ? yard : null);
+    if (result.ok) this.say(`Built ${result.value.name}`);
+    else this.say(result.reason);
+  }
+
+  private placeTrain(tile: { x: number; y: number } | null): void {
+    const stationId = tile ? this.world.stationOf[this.world.index(tile.x, tile.y)]! : -1;
+    if (stationId < 0) {
+      this.say("Tap a station to place a train");
+      return;
+    }
+    const result = this.world.addTrain(stationId, this.ui.cars, this.ui.trainKind);
+    if (!result.ok) {
+      this.say(result.reason);
+      return;
+    }
+    this.setTool("select");
+    this.select({ kind: "train", id: result.value.id });
+    this.say(`${result.value.name} placed — add stops to its timetable`);
+  }
+
+  private finishTrack(end: { x: number; y: number } | null): void {
+    const start = this.trackStart;
+    this.trackStart = null;
+    if (!start || !end) return;
+    const path = World.trackPath(start.x, start.y, end.x, end.y);
+    if (path.length < 2) return;
+    const result = this.world.layTrack(path);
+    if (!result.ok) this.say(result.reason);
+  }
+
+  // ---- touch: one finger works the tool on release, two fingers pan and pinch-zoom ----
+
+  private touchDown(e: PointerEvent): void {
+    this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.touches.size >= 2) {
+      // A second finger means the player wants to move the map, not build.
+      this.cancelTouch();
+      this.pinch = this.pinchNow();
+      return;
+    }
+    const tile = this.tileAt(e);
+    this.touch = { id: e.pointerId, x: e.clientX, y: e.clientY, tile, panning: false };
+    this.hover = tile;
+    if (this.ui.tool === "track") this.trackStart = tile;
+  }
+
+  private touchMove(e: PointerEvent): void {
+    const last = this.touches.get(e.pointerId);
+    if (!last) return;
+    const prev = { ...last };
+    last.x = e.clientX;
+    last.y = e.clientY;
+    if (this.pinch) {
+      const now = this.pinchNow();
+      if (!now) return;
+      const cam = this.renderer.camera.position;
+      cam.x += now.x - this.pinch.x;
+      cam.y += now.y - this.pinch.y;
+      if (this.pinch.spread > 0) this.zoomAt(now.x, now.y, now.spread / this.pinch.spread);
+      this.pinch = now;
+      return;
+    }
+    const touch = this.touch;
+    if (!touch || touch.id !== e.pointerId) return;
+    const far = Math.hypot(e.clientX - touch.x, e.clientY - touch.y) > TAP_SLOP;
+    if (this.ui.tool === "select") {
+      // Select has nothing to drag, so one finger moves the map.
+      if (far) touch.panning = true;
+      if (touch.panning) {
+        const cam = this.renderer.camera.position;
+        cam.x += e.clientX - prev.x;
+        cam.y += e.clientY - prev.y;
+      }
+      return;
+    }
+    this.hover = this.tileAt(e) ?? this.hover;
+    if (this.ui.tool === "bulldoze" && (this.bulldozing || far)) {
+      if (!this.bulldozing) {
+        this.bulldozing = true;
+        this.lastBulldozed = -1;
+        this.bulldozeAt(touch.tile);
+      }
+      this.bulldozeAt(this.hover);
+    }
+  }
+
+  private touchUp(e: PointerEvent): void {
+    this.touches.delete(e.pointerId);
+    if (this.touches.size < 2) this.pinch = null;
+    const touch = this.touch;
+    if (!touch || touch.id !== e.pointerId) return;
+    this.touch = null;
+    const tile = this.tileAt(e) ?? this.hover;
+    switch (this.ui.tool) {
+      case "select":
+        if (!touch.panning) this.pick(e);
+        break;
+      case "track":
+        this.finishTrack(tile);
+        break;
+      case "station":
+        this.placeStation(tile);
+        break;
+      case "train":
+        this.placeTrain(tile);
+        break;
+      case "bulldoze":
+        if (!this.bulldozing) this.bulldozeAt(touch.tile);
+        break;
+    }
+    this.bulldozing = false;
+    // There is no hover without a finger down, so leave no cursor behind.
+    this.hover = null;
+  }
+
+  /** Drops whatever the tool finger was about to do. */
+  private cancelTouch(): void {
+    this.touch = null;
+    this.trackStart = null;
+    this.bulldozing = false;
+    this.hover = null;
+  }
+
+  private onCancel(e: PointerEvent): void {
+    if (e.pointerType === "mouse") {
+      this.pan = null;
+      this.bulldozing = false;
+      this.trackStart = null;
+      return;
+    }
+    this.touches.delete(e.pointerId);
+    if (this.touches.size < 2) this.pinch = null;
+    if (this.touch?.id === e.pointerId) this.cancelTouch();
+  }
+
+  /** Midpoint and spread of the first two fingers down. */
+  private pinchNow(): { x: number; y: number; spread: number } | null {
+    const [a, b] = this.touches.values();
+    if (!a || !b) return null;
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, spread: Math.hypot(a.x - b.x, a.y - b.y) };
+  }
+
   private onMove(e: PointerEvent): void {
+    if (e.pointerType !== "mouse") {
+      this.touchMove(e);
+      return;
+    }
     if (this.pan) {
       const cam = this.renderer.camera.position;
       cam.x += e.clientX - this.pan.x;
@@ -236,17 +385,14 @@ export class Controller {
   }
 
   private onUp(e: PointerEvent): void {
+    if (e.pointerType !== "mouse") {
+      this.touchUp(e);
+      return;
+    }
     this.pan = null;
     this.bulldozing = false;
     if (e.button !== 0 || this.ui.tool !== "track" || !this.trackStart) return;
-    const end = this.tileAt(e) ?? this.hover;
-    const start = this.trackStart;
-    this.trackStart = null;
-    if (!end) return;
-    const path = World.trackPath(start.x, start.y, end.x, end.y);
-    if (path.length < 2) return;
-    const result = this.world.layTrack(path);
-    if (!result.ok) this.say(result.reason);
+    this.finishTrack(this.tileAt(e) ?? this.hover);
   }
 
   private bulldozeAt(tile: { x: number; y: number } | null): void {

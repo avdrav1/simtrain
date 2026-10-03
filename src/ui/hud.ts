@@ -6,6 +6,7 @@ import { type FreightAction, MAX_CARS, type Train, type TrainKind, cargoCapacity
 import { COSTS, type GoalStatus, type StopInput, type World, trainCost, trainRefund } from "../sim/world";
 import { type Controller, STATION_TURNS, type Tool, type UiState } from "./controller";
 import { formatMoney } from "./format";
+import { type Objectives, type Step, type StepAction, objectives } from "./objectives";
 
 const TOOLS: Array<{ tool: Tool; label: string; key: string }> = [
   { tool: "select", label: "Select", key: "Q" },
@@ -19,6 +20,10 @@ const MESSAGE_MS = 4000;
 const FREIGHT_LABELS: Record<FreightAction, string> = { none: "—", load: "Load", unload: "Unload" };
 /** Screen direction of each grid direction (N, E, S, W) in the isometric view. */
 const YARD_ARROWS: Readonly<Record<Dir, string>> = ["↗", "↘", "↙", "↖"];
+/** Remembers whether the player folded the goal checklist away. */
+const GUIDE_FOLDED_KEY = "simtrain.guide.folded";
+/** True on a device driven by fingers rather than a mouse. */
+const TOUCH = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -81,6 +86,16 @@ export class Hud {
   private readonly message: HTMLDivElement;
   private readonly panel: HTMLDivElement;
   private readonly modal: HTMLDivElement;
+  private readonly root: HTMLElement;
+  /** The goal checklist under the toolbar. */
+  private readonly guide: HTMLDivElement;
+  private guideFolded: boolean;
+  /** World.version the checklist was last built for, or -1 to rebuild. */
+  private guideVersion = -1;
+  /** Refreshes the parts of the checklist that change every frame (time left, a train's progress). */
+  private guideLive: (() => void) | null = null;
+  /** Steps already ticked, so finishing one is announced once. Null until the first look. */
+  private doneSteps: Set<string> | null = null;
   /** Refreshes the parts of the open panel that change without World.version moving (status, cargo, stock). */
   private live: (() => void) | null = null;
   /** What the panel was last built for; rebuilt when this changes. */
@@ -151,8 +166,12 @@ export class Hud {
     }
     this.clock = el("span", { className: "clock" });
     this.funds = el("span", { className: "funds", title: "Cash in hand. There is no income yet." });
-    this.goalChip = el("button", { className: "goal", title: "Show the goal", onclick: () => this.showIntro() });
-    toolbar.append(this.clock, this.funds, this.goalChip, el("span", { className: "sep" }));
+    this.goalChip = el("button", {
+      className: "goal",
+      title: "Show or hide the goal checklist",
+      onclick: () => this.foldGuide(!this.guideFolded),
+    });
+    toolbar.append(this.clock, this.funds, this.goalChip);
 
     const fileInput = el("input", {
       type: "file",
@@ -164,20 +183,161 @@ export class Hud {
         if (file) actions.importFile(file);
       },
     });
-    toolbar.append(
-      el("button", { title: "Save now (the game also saves itself every 30 seconds)", onclick: () => actions.save() }, ["Save"]),
-      el("button", { title: "Download this game as a file", onclick: () => actions.exportFile() }, ["Export"]),
-      el("button", { title: "Load a game from a file", onclick: () => fileInput.click() }, ["Import"]),
-      el("button", { title: "Start again on a new map", onclick: () => actions.newGame() }, ["New game"]),
-      fileInput,
+    const menu = el("div", { className: "menu", hidden: true });
+    const menuItem = (label: string, title: string, run: () => void) =>
+      el("button", {
+        title,
+        onclick: () => {
+          menu.hidden = true;
+          run();
+        },
+      }, [label]);
+    menu.append(
+      menuItem("Save", "Save now (the game also saves itself every 30 seconds)", () => actions.save()),
+      menuItem("Export", "Download this game as a file", () => actions.exportFile()),
+      menuItem("Import", "Load a game from a file", () => fileInput.click()),
+      menuItem("New game", "Start again on a new map", () => actions.newGame()),
+      menuItem("How to play", "The goal, controls and rules", () => this.showIntro()),
     );
+    const menuButton = el("button", { title: "Save, load, new game", onclick: () => (menu.hidden = !menu.hidden) }, ["Game ▾"]);
+    toolbar.append(el("span", { className: "menu-anchor" }, [menuButton, menu]), fileInput);
+    document.addEventListener("pointerdown", (e) => {
+      if (!menu.hidden && !(e.target instanceof Node && menuButton.parentElement!.contains(e.target))) menu.hidden = true;
+    });
 
     this.hint = el("div", { className: "hint-bar" });
     this.message = el("div", { className: "message" });
     this.panel = el("div", { className: "panel", hidden: true });
     this.modal = el("div", { className: "modal-backdrop", hidden: true });
-    root.append(toolbar, this.hint, this.message, this.panel, this.modal);
+    this.guide = el("div", { className: "guide" });
+    this.guideFolded = readFolded();
+    this.root = root;
+    root.append(toolbar, el("div", { className: "main" }, [this.guide, this.panel]), this.hint, this.message, this.modal);
     this.seenGoalStatus = world.goal?.status ?? null;
+  }
+
+  private foldGuide(folded: boolean): void {
+    this.guideFolded = folded;
+    this.guideVersion = -1;
+    try {
+      localStorage.setItem(GUIDE_FOLDED_KEY, folded ? "1" : "0");
+    } catch {
+      // Only a convenience; the checklist simply opens again next time.
+    }
+  }
+
+  private runStep(action: StepAction): void {
+    if (action.kind === "train") {
+      this.controller.select({ kind: "train", id: action.trainId });
+      return;
+    }
+    this.controller.setTool(action.tool);
+    if (action.tool === "station") this.ui.stationKind = action.stationKind;
+    if (action.tool === "train") this.ui.trainKind = action.trainKind;
+  }
+
+  /** The goal checklist: ticks off the steps to a first line, then counts the towns. */
+  private syncGuide(): void {
+    const goal = this.world.goal;
+    this.guide.hidden = goal === null;
+    if (!goal) return;
+    if (this.guideVersion !== this.world.version) {
+      this.guideVersion = this.world.version;
+      const obj = objectives(this.world);
+      this.announce(obj);
+      this.buildGuide(obj);
+    }
+    this.guideLive?.();
+  }
+
+  /** Says so when a step is ticked off in play (not when the game is first loaded). */
+  private announce(obj: Objectives): void {
+    const done = new Set([...obj.steps, obj.bonus].filter((s) => s.done).map((s) => s.id));
+    const before = this.doneSteps;
+    this.doneSteps = done;
+    if (!before) return;
+    const fresh = [...obj.steps, obj.bonus].filter((s) => s.done && !before.has(s.id));
+    // The walkthrough steps can tick together when the first train runs; name only the last.
+    const last = fresh.at(-1);
+    if (!last) return;
+    const next = obj.steps.find((s) => !s.done);
+    this.controller.say(next ? `✓ ${last.title}. Next: ${next.title.toLowerCase()}` : `✓ ${last.title}`);
+  }
+
+  private buildGuide(obj: Objectives): void {
+    const goal = this.world.goal!;
+    const fold = el("button", {
+      className: "fold",
+      title: this.guideFolded ? "Show the checklist" : "Hide the checklist",
+      onclick: () => this.foldGuide(!this.guideFolded),
+    }, [this.guideFolded ? "▸" : "▾"]);
+    const header = el("div", { className: "guide-head" }, [fold, el("strong", {}, ["Goal: connect the towns"])]);
+    this.guideLive = null;
+    this.guide.replaceChildren(header);
+    this.guide.classList.toggle("folded", this.guideFolded);
+    if (this.guideFolded) return;
+
+    const walkthrough = obj.steps.slice(0, -1);
+    const all = obj.steps.at(-1)!;
+    const list = el("ol", { className: "steps" });
+    const current = obj.steps.find((s) => !s.done);
+    const liveTrains: Array<() => void> = [];
+    if (walkthrough.every((s) => s.done)) {
+      list.append(el("li", { className: "done" }, ["First line running"]));
+    } else {
+      for (const step of walkthrough) list.append(this.stepItem(step, step === current, liveTrains));
+    }
+    const allItem = this.stepItem(all, all === current, liveTrains);
+    allItem.append(this.townList(goal.connected));
+    list.append(allItem);
+    if (goal.status === "won") list.append(el("li", { className: "done won" }, ["You won! Keep building, or start a new game from the Game menu."]));
+    if (goal.status === "lost") list.append(el("li", { className: "lost" }, ["Time ran out. You can keep playing this map without a goal."]));
+    if (walkthrough.every((s) => s.done)) list.append(this.stepItem(obj.bonus, !obj.bonus.done, liveTrains, true));
+
+    const help = el("button", { className: "link", onclick: () => this.showIntro() }, ["How to play"]);
+    this.guide.append(list, el("div", { className: "guide-foot" }, [help]));
+    this.guideLive = () => {
+      for (const f of liveTrains) f();
+    };
+  }
+
+  private stepItem(step: Step, current: boolean, live: Array<() => void>, bonus = false): HTMLLIElement {
+    const item = el("li", { className: [step.done ? "done" : current ? "current" : "todo", bonus ? "bonus" : ""].join(" ") }, [
+      el("span", { className: "title" }, [step.title]),
+    ]);
+    if (!current || step.done) return item;
+    item.append(el("p", {}, [step.detail]));
+    const train = this.world.trains.find((t) => t.id === step.trainId);
+    if (train) {
+      const status = el("p", { className: "train-status" });
+      live.push(() => {
+        status.textContent = `${train.name}: ${describeTrain(this.world, train)}`;
+      });
+      item.append(status);
+    }
+    if (step.action) {
+      const { label, do: action } = step.action;
+      item.append(el("button", { className: "primary", onclick: () => this.runStep(action) }, [label]));
+    }
+    return item;
+  }
+
+  /** Every town, ticked once connected; tapping one brings it into view. */
+  private townList(connected: readonly number[]): HTMLUListElement {
+    return el(
+      "ul",
+      { className: "towns" },
+      this.world.towns.map((town) => {
+        const done = connected.includes(town.id);
+        return el("li", { className: done ? "done" : "todo" }, [
+          el("button", {
+            className: "link",
+            title: `Look at ${town.name}`,
+            onclick: () => this.controller.centerOn(town.x + 0.5, town.y + 0.5),
+          }, [town.name]),
+        ]);
+      }),
+    );
   }
 
   private openModal(title: string, paragraphs: Array<string | Node>, buttons: HTMLButtonElement[]): void {
@@ -206,14 +366,26 @@ export class Hud {
     const railway = this.world.trains.find((t) => t.railway);
     const depotStop = railway?.stops.find((s) => s.freight === "unload");
     const depot = depotStop ? this.world.stations.get(depotStop.stationId) : undefined;
+    const more = (summary: string, paragraphs: string[]) =>
+      el("details", {}, [el("summary", {}, [summary]), ...paragraphs.map((p) => el("p", {}, [p]))]);
     this.openModal(
       "Connect the towns",
       [
         `Link ${list} by rail before the end of Day ${goal.deadlineDay}.`,
-        "A town counts as connected once one of your trains runs between it and another town. A station serves a town when it is within the outlined area around it (shown while the Station tool is selected).",
-        `Stations are for passengers or freight; choose which with the Station tool. Freight stations have a yard where materials stockpile. Factories make ${FACTORY_OUTPUT} t of materials an hour into any freight station within their orange outline. Freight trains carry them to a town's freight station, and the town uses them straight away to put up new and taller buildings.`,
-        `The main line runs off the map at both ends. The railway's ${railway?.name ?? "Main Line"} train brings materials in and unloads them at ${depot?.name ?? "its depot"}; carry them on from there with your own freight trains. Your trains can also stop at either end of the line: they leave the map and come back ${OFF_MAP_MINUTES} minutes later, freight trains full of materials.`,
-        `You have ${formatMoney(goal.startingFunds)} and no income yet. Track costs ${formatMoney(COSTS.track)} a tile (+${formatMoney(COSTS.clearing)} to clear woods), passenger stations ${formatMoney(COSTS.station)}, freight stations ${formatMoney(COSTS.freightStation)}, a 1-car train ${formatMoney(trainCost(1))}. Removing a train refunds half its price; demolition refunds nothing.`,
+        "The checklist on the left takes you through your first line one step at a time; its buttons pick the tool you need. Tap a town's name there to find it on the map.",
+        TOUCH
+          ? "Tap to build and to select. Drag with one finger to lay track or bulldoze, or to move the map with the Select tool. Drag with two fingers to move the map and pinch to zoom. Nothing is built until you lift your finger, so put a second finger down to call it off."
+          : "Click to build and to select; drag to lay track. Right-drag or the arrow keys move the map, the wheel zooms. Each tool's key is shown on its button.",
+        more("Stations and towns", [
+          "A town counts as connected once one of your trains runs between it and another town. A station serves a town when it is within the outlined area around it (shown while the Station tool is selected).",
+          `Stations are for passengers or freight. Freight stations have a yard where materials stockpile. Factories make ${FACTORY_OUTPUT} t of materials an hour into any freight station within their orange outline. Freight trains carry them to a town's freight station, and the town uses them straight away to put up new and taller buildings.`,
+        ]),
+        more("The main line", [
+          `The main line runs off the map at both ends. The railway's ${railway?.name ?? "Main Line"} train brings materials in and unloads them at ${depot?.name ?? "its depot"}; carry them on from there with your own freight trains. Your trains can also stop at either end of the line: they leave the map and come back ${OFF_MAP_MINUTES} minutes later, freight trains full of materials.`,
+        ]),
+        more("Money", [
+          `You have ${formatMoney(goal.startingFunds)} and no income yet. Track costs ${formatMoney(COSTS.track)} a tile (+${formatMoney(COSTS.clearing)} to clear woods), passenger stations ${formatMoney(COSTS.station)}, freight stations ${formatMoney(COSTS.freightStation)}, a 1-car train ${formatMoney(trainCost(1))}. Removing a train refunds half its price; demolition refunds nothing.`,
+        ]),
         "The clock is stopped while this is open. You can build while paused.",
       ],
       [el("button", { className: "primary", onclick: () => this.closeModal(goal.status === "playing") }, ["Start"])],
@@ -259,6 +431,8 @@ export class Hud {
       this.ui.stationKind === "freight" ? `Station ${axisArrow}, yard ${YARD_ARROWS[yard]} (R)` : `Station ${axisArrow} (R)`;
     this.turnButton.hidden = this.ui.tool !== "station";
     this.stationKindSelect.hidden = this.ui.tool !== "station";
+    if (this.stationKindSelect.value !== this.ui.stationKind) this.stationKindSelect.value = this.ui.stationKind;
+    if (this.kindSelect.value !== this.ui.trainKind) this.kindSelect.value = this.ui.trainKind;
     this.carsSelect.hidden = this.ui.tool !== "train";
     this.kindSelect.hidden = this.ui.tool !== "train";
     this.clock.textContent = formatDateTime(this.world.time);
@@ -281,6 +455,8 @@ export class Hud {
     this.message.hidden = !visible;
 
     this.syncPanel();
+    this.syncGuide();
+    this.root.classList.toggle("panel-open", !this.panel.hidden);
   }
 
   private syncPanel(): void {
@@ -298,6 +474,9 @@ export class Hud {
       if (current?.kind === "train") this.buildTrainPanel(current.id);
       if (current?.kind === "station") this.buildStationPanel(current.id);
       if (current?.kind === "factory") this.buildFactoryPanel(current.id);
+      if (current) {
+        this.panel.prepend(el("button", { className: "close", title: "Close (Esc)", onclick: () => this.controller.select(null) }, ["✕"]));
+      }
     }
     this.live?.();
   }
@@ -590,5 +769,13 @@ export class Hud {
             "No freight station yet. Build one with any platform tile inside the orange outline (shown while the Station tool is selected); until then its output is lost.",
           ]),
     );
+  }
+}
+
+function readFolded(): boolean {
+  try {
+    return localStorage.getItem(GUIDE_FOLDED_KEY) === "1";
+  } catch {
+    return false;
   }
 }

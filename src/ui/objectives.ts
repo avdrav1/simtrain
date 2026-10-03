@@ -1,0 +1,165 @@
+import { DIRS, bit } from "../sim/dir";
+import type { TrainKind } from "../sim/train";
+import type { Station, World } from "../sim/world";
+
+/** What a checklist step's button does; the HUD carries it out. */
+export type StepAction =
+  | { kind: "tool"; tool: "station"; stationKind: "passenger" | "freight" }
+  | { kind: "tool"; tool: "track" }
+  | { kind: "tool"; tool: "train"; trainKind: TrainKind }
+  | { kind: "train"; trainId: number };
+
+export interface Step {
+  id: string;
+  title: string;
+  /** How to do it, shown while this is the step to work on. */
+  detail: string;
+  done: boolean;
+  action: { label: string; do: StepAction } | null;
+  /** The train this step is about, so the HUD can say what it is doing. */
+  trainId?: number | undefined;
+}
+
+export interface Objectives {
+  /** Steps that lead to the first two towns being connected, then the rest. */
+  steps: Step[];
+  /** An optional step about freight and town growth. */
+  bonus: Step;
+}
+
+/** Stations the player built, not the railway's depot or the map exits. */
+function playerStations(world: World): Station[] {
+  const railway = new Set(world.trains.filter((t) => t.railway).flatMap((t) => t.stops.map((s) => s.stationId)));
+  return [...world.stations.values()].filter((s) => s.kind !== "exit" && !railway.has(s.id));
+}
+
+/** Labels each track tile with the id of the piece of joined-up track it belongs to; -1 off track. */
+function trackPieces(world: World): Int32Array {
+  const piece = new Int32Array(world.track.length).fill(-1);
+  let next = 0;
+  for (let start = 0; start < piece.length; start++) {
+    if (world.track[start] === 0 || piece[start]! >= 0) continue;
+    const stack = [start];
+    piece[start] = next;
+    while (stack.length > 0) {
+      const tile = stack.pop()!;
+      for (const d of DIRS) {
+        if ((world.track[tile]! & bit(d)) === 0) continue;
+        const n = world.neighbor(tile, d);
+        if (n >= 0 && piece[n]! < 0) {
+          piece[n] = next;
+          stack.push(n);
+        }
+      }
+    }
+    next++;
+  }
+  return piece;
+}
+
+/** Two stations of one kind serving different towns, joined by track, if there are any. */
+function joinedPair(world: World, stations: Station[]): [Station, Station] | null {
+  const piece = trackPieces(world);
+  for (const a of stations) {
+    for (const b of stations) {
+      if (a.id >= b.id || a.kind !== b.kind || a.townId === null || b.townId === null || a.townId === b.townId) continue;
+      if (piece[a.tiles[0]!] === piece[b.tiles[0]!]) return [a, b];
+    }
+  }
+  return null;
+}
+
+/**
+ * The goal as a checklist: the first steps walk a new player through connecting two towns, and the
+ * last one counts every town. Each step is worked out from the world as it stands, so building,
+ * demolishing or loading a game moves the checklist with it. Once two towns are connected the
+ * walkthrough steps stay ticked.
+ */
+export function objectives(world: World): Objectives {
+  const goal = world.goal;
+  const total = world.towns.length;
+  const connected = goal?.connected.length ?? 0;
+  const started = connected >= 2;
+  const stations = playerStations(world);
+  const townStations = stations.filter((s) => s.townId !== null);
+  const servedTowns = new Set(townStations.map((s) => s.townId));
+  const pair = joinedPair(world, townStations);
+  const trains = world.trains.filter((t) => !t.railway);
+  const townOf = (stationId: number) => world.stations.get(stationId)?.townId ?? null;
+  const townsCalledAt = (stops: ReadonlyArray<{ stationId: number }>) =>
+    new Set(stops.map((s) => townOf(s.stationId)).filter((id) => id !== null)).size;
+  const runner = trains.find((t) => townsCalledAt(t.stops) >= 2);
+  const kind = pair?.[0].kind === "freight" ? "freight" : "passenger";
+
+  const steps: Step[] = [
+    {
+      id: "station",
+      title: "Build a station in a town",
+      detail: "Pick Station, then tap inside the outline round a town to put down a 3-tile platform.",
+      done: started || servedTowns.size >= 1,
+      action: { label: "Station tool", do: { kind: "tool", tool: "station", stationKind: "passenger" } },
+    },
+    {
+      id: "second",
+      title: "Build a station in a second town",
+      detail: "A short hop is cheapest: pick a town near the first one.",
+      done: started || servedTowns.size >= 2,
+      action: { label: "Station tool", do: { kind: "tool", tool: "station", stationKind: "passenger" } },
+    },
+    {
+      id: "track",
+      title: "Lay track between the two stations",
+      detail:
+        "Pick Track and drag from one station to the other. Track runs along one axis, then the other; lay it in a few drags to steer round houses and woods. Trains only turn back at the ends of a platform or track.",
+      done: started || pair !== null,
+      action: { label: "Track tool", do: { kind: "tool", tool: "track" } },
+    },
+    {
+      id: "train",
+      title: "Put a train on a station",
+      detail: `Pick Train and tap one of the stations. A ${kind} train suits ${kind} stations; one car is enough for the goal.`,
+      done: started || trains.length > 0,
+      action: { label: "Train tool", do: { kind: "tool", tool: "train", trainKind: kind } },
+    },
+    {
+      id: "timetable",
+      title: "Give it stops in both towns",
+      detail: "Tap the train to open its timetable, then use + Add stop until it calls at both stations.",
+      done: started || runner !== undefined,
+      action: trains[0] ? { label: `Open ${trains[0].name}`, do: { kind: "train", trainId: trains[0].id } } : null,
+      trainId: trains[0]?.id,
+    },
+    {
+      id: "run",
+      title: "Run it from one town to the other",
+      detail: "Two towns count as connected when the train arrives at one having last called at the other.",
+      done: started,
+      action: runner ? { label: `Open ${runner.name}`, do: { kind: "train", trainId: runner.id } } : null,
+      trainId: runner?.id,
+    },
+    {
+      id: "all",
+      title: `Connect every town (${connected}/${total})`,
+      detail: goal
+        ? `Get all ${total} towns on a train's route before the end of Day ${goal.deadlineDay}. Tap a town below to look at it.`
+        : "",
+      done: total > 0 && connected === total,
+      action: null,
+    },
+  ];
+
+  const growing = trains.some(
+    (t) =>
+      t.kind === "freight" &&
+      t.stops.some((s) => s.freight === "unload" && world.stations.get(s.stationId)?.kind === "freight" && townOf(s.stationId) !== null),
+  );
+  const bonus: Step = {
+    id: "grow",
+    title: "Bonus: grow a town",
+    detail:
+      "Build a freight station in a town, then run a freight train that loads at the depot, a factory's station or a map exit and unloads at the town. Towns build with what you bring.",
+    done: growing,
+    action: { label: "Freight station", do: { kind: "tool", tool: "station", stationKind: "freight" } },
+  };
+  return { steps, bonus };
+}

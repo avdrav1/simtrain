@@ -55,8 +55,12 @@ const app = new Application();
 await app.init({ resizeTo: window, background: "#1a2229", antialias: true, autoDensity: true, resolution: devicePixelRatio });
 document.getElementById("game")!.append(app.canvas);
 
+// Safari zooms the whole page on a pinch unless told not to; the game does its own zooming.
+for (const type of ["gesturestart", "gesturechange"]) document.addEventListener(type, (e) => e.preventDefault());
+
 const ui: UiState = {
-  tool: "track",
+  // A finger dragging the map with Track picked would lay track, so touch starts on Select.
+  tool: matchMedia("(pointer: coarse)").matches ? "select" : "track",
   stationKind: "passenger",
   stationTurn: 0,
   cars: 1,

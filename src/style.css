@@ -14,16 +14,48 @@ body {
 
 #game canvas {
   display: block;
+  /* The game handles every touch itself: no page scrolling, zooming or callouts. */
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+
+body {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+input,
+textarea {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 #hud {
   position: fixed;
   inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 8px max(8px, env(safe-area-inset-left));
   pointer-events: none;
+  touch-action: manipulation;
 }
 
-#hud > * {
+#hud > *,
+#hud .main > * {
   pointer-events: auto;
+}
+
+/* Below the toolbar: the goal checklist on the left, the selection panel on the right. */
+#hud .main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  pointer-events: none;
 }
 
 button,
@@ -70,10 +102,8 @@ kbd {
 }
 
 .toolbar {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  max-width: calc(100% - 16px);
+  align-self: flex-start;
+  max-width: 100%;
   display: flex;
   gap: 6px;
   align-items: center;
@@ -180,15 +210,20 @@ button.primary {
 }
 
 .panel {
-  position: absolute;
-  top: 64px;
-  right: 8px;
-  width: 600px;
-  max-height: calc(100% - 80px);
+  position: relative;
+  margin-left: auto;
+  width: min(600px, 100%);
+  max-height: 100%;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   padding: 10px 12px;
   background: rgba(20, 27, 33, 0.92);
   border-radius: 6px;
+}
+
+.panel .close {
+  float: right;
+  margin: -2px -4px 0 8px;
 }
 
 .panel h2 {
@@ -274,4 +309,274 @@ button.primary {
 
 .panel .field input {
   width: 220px;
+}
+
+.panel[hidden],
+.guide[hidden] {
+  display: none;
+}
+
+.menu-anchor {
+  position: relative;
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 140px;
+  padding: 6px;
+  background: #1f2830;
+  border: 1px solid #45535e;
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.menu[hidden] {
+  display: none;
+}
+
+.menu button {
+  text-align: left;
+}
+
+.modal {
+  max-height: calc(100% - 32px);
+  overflow-y: auto;
+}
+
+.modal details {
+  margin: 0 0 8px;
+}
+
+.modal summary {
+  cursor: pointer;
+  color: #8fc1ff;
+  margin-bottom: 6px;
+}
+
+/* ---- goal checklist ---- */
+
+.guide {
+  width: 300px;
+  max-width: 100%;
+  max-height: 100%;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 8px 10px;
+  background: rgba(20, 27, 33, 0.92);
+  border: 1px solid #3a4650;
+  border-radius: 6px;
+}
+
+.guide-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #fff2c4;
+}
+
+
+.guide .fold {
+  padding: 0 6px;
+  background: none;
+  border: none;
+}
+
+.guide .steps {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.guide .steps > li {
+  position: relative;
+  padding: 4px 6px 4px 26px;
+  border-radius: 4px;
+}
+
+.guide .steps > li::before {
+  position: absolute;
+  left: 6px;
+  top: 4px;
+  width: 16px;
+  text-align: center;
+}
+
+.guide .steps > li.done::before {
+  content: "✓";
+  color: #9de0a0;
+}
+
+.guide .steps > li.done {
+  opacity: 0.65;
+}
+
+.guide .steps > li.todo::before {
+  content: "○";
+  opacity: 0.5;
+}
+
+.guide .steps > li.todo {
+  opacity: 0.55;
+}
+
+.guide .steps > li.current::before {
+  content: "▶";
+  color: #ffd479;
+}
+
+.guide .steps > li.current {
+  background: rgba(61, 110, 168, 0.25);
+  border: 1px solid rgba(91, 143, 206, 0.6);
+}
+
+.guide .steps > li.current .title {
+  font-weight: 600;
+}
+
+.guide .steps > li.won {
+  opacity: 1;
+  color: #9de0a0;
+}
+
+.guide .steps > li.lost::before {
+  content: "✗";
+  color: #ffb05e;
+}
+
+.guide .steps > li.bonus .title {
+  font-style: italic;
+}
+
+.guide .steps p {
+  margin: 4px 0 6px;
+  opacity: 0.85;
+}
+
+.guide .steps .train-status {
+  color: #ffd479;
+  opacity: 1;
+}
+
+.guide .towns {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.guide .towns li::before {
+  margin-right: 4px;
+}
+
+.guide .towns li.done::before {
+  content: "✓";
+  color: #9de0a0;
+}
+
+.guide .towns li.todo::before {
+  content: "○";
+  opacity: 0.5;
+}
+
+/* The li's opacity already dims a step that isn't current; keep the town links readable. */
+.guide .steps > li.done .towns,
+.guide .steps > li.todo .towns {
+  opacity: 1;
+}
+
+.guide-foot {
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+/* ---- touchscreens: bigger targets, no keyboard hints ---- */
+
+@media (pointer: coarse) {
+  body {
+    font-size: 15px;
+  }
+
+  button,
+  select,
+  input {
+    min-height: 40px;
+    padding: 8px 10px;
+  }
+
+  .toolbar {
+    gap: 4px;
+  }
+
+  .toolbar .clock {
+    min-width: 0;
+  }
+
+  .toolbar .funds {
+    min-width: 0;
+  }
+
+  button.link {
+    min-height: 32px;
+    padding: 4px 0;
+  }
+
+  .guide .fold {
+    min-height: 32px;
+    padding: 0 8px;
+  }
+
+  kbd {
+    display: none;
+  }
+
+  .panel .stop {
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+
+  .panel .stop input[type="number"] {
+    width: 64px;
+  }
+
+  .hint-bar {
+    bottom: 64px;
+    font-size: 14px;
+  }
+}
+
+/* Narrow screens (an iPad held upright): the panel takes the width, the checklist folds to its header. */
+@media (max-width: 900px) {
+  #hud .main {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .guide {
+    width: 100%;
+    flex-shrink: 0;
+    max-height: 40%;
+  }
+
+  .panel {
+    width: 100%;
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: 60%;
+  }
+
+  .panel-open .guide .steps,
+  .panel-open .guide .guide-foot {
+    display: none;
+  }
 }
