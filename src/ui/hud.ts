@@ -3,7 +3,7 @@ import { BUILD_INTERVAL } from "../sim/growth";
 import { FACTORY_OUTPUT, OFF_MAP_MINUTES, STOCKPILE_CAPACITY } from "../sim/industry";
 import { MINUTES_PER_DAY, formatClock, formatDateTime, parseDepartures } from "../sim/time";
 import { type FreightAction, MAX_CARS, type Train, type TrainKind, cargoCapacity } from "../sim/train";
-import { COSTS, type GoalStatus, type StopInput, type World, trainCost, trainRefund } from "../sim/world";
+import { COSTS, type GoalStatus, type Station, type StopInput, type World, trainCost, trainRefund } from "../sim/world";
 import { type Controller, STATION_TURNS, type Tool, type UiState } from "./controller";
 import { formatMoney } from "./format";
 import { Coach, type Target, type TourStop } from "./coach";
@@ -413,7 +413,7 @@ export class Hud {
           `Stations are for passengers or freight. Freight stations have a yard where materials stockpile. Factories make ${FACTORY_OUTPUT} t of materials an hour into any freight station within their orange outline. Freight trains carry them to a town's freight station, and the town uses them straight away to put up new and taller buildings.`,
         ]),
         more("The main line", [
-          `The main line runs off the map at both ends and belongs to the railway. Its ${railway?.name ?? "Main Line"} train brings materials in from off the map and unloads them at ${depot?.name ?? "its depot"}, where they build up the nearest town if the depot is close enough to serve it. Your trains can't run on the main line or call at its stations; your track can cross it, straight across, but can't join it.`,
+          `The main line runs off the map at both ends and belongs to the railway. Its ${railway?.name ?? "Main Line"} train brings materials in from off the map and unloads them at ${depot?.name ?? "its depot"}, from where they go on to any freight station of yours within 3 tiles of it: an interchange, outlined in blue while the Station tool is selected. Your trains can't run on the main line or call at its stations; your track can cross it, straight across, but can't join it.`,
         ]),
         more("Money", [
           `You have ${formatMoney(goal.startingFunds)} and no income yet. Track costs ${formatMoney(COSTS.track)} a tile (+${formatMoney(COSTS.clearing)} to clear woods), passenger stations ${formatMoney(COSTS.station)}, freight stations ${formatMoney(COSTS.freightStation)}, a 1-car train ${formatMoney(trainCost(1))}. Removing a train refunds half its price; demolition refunds nothing.`,
@@ -876,6 +876,7 @@ export class Hud {
       ...this.world.trains
         .filter((t) => t.railway && t.stops.some((s) => s.stationId === id && s.freight === "unload"))
         .map((t) => el("p", { className: "hint" }, [`${t.name} unloads materials from off the map here; it cannot be removed.`])),
+      ...this.interchangeNotes(station),
       factory
         ? el("p", { className: "hint" }, [
             "Collects materials from ",
@@ -905,6 +906,27 @@ export class Hud {
               : "None yet. Use the Train tool (N) on this station, then add stops.",
           ]),
     );
+  }
+
+  /** For the depot, where its materials go; for an interchange, where its come from. */
+  private interchangeNotes(station: Station): HTMLElement[] {
+    const link = (s: Station) =>
+      el("button", { className: "link", onclick: () => this.controller.select({ kind: "station", id: s.id }) }, [s.name]);
+    if (this.world.depots().some((d) => d.id === station.id)) {
+      const out = this.world.interchangesOf(station);
+      return [
+        el("p", { className: "hint" }, [
+          out.length
+            ? "Its materials go on to "
+            : "Build a freight station within 3 tiles of it (outlined in blue while the Station tool is selected) and its materials go on there.",
+          ...out.flatMap((s, i) => [i === 0 ? "" : i === out.length - 1 ? " and " : ", ", link(s)]),
+          out.length ? "." : "",
+        ]),
+      ];
+    }
+    const depot = this.world.depotNear(station.tiles);
+    if (station.kind !== "freight" || !depot) return [];
+    return [el("p", { className: "hint" }, ["Takes the materials the railway unloads at ", link(depot), "."])];
   }
 
   private buildFactoryPanel(id: number): void {

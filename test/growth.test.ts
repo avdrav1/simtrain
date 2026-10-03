@@ -87,7 +87,7 @@ describe("showcase maps", () => {
 });
 
 describe("showcase freight", () => {
-  it.each([1, 2, 9, 298_190])("seed %i brings materials from the factories only, on track a player could lay", (seed) => {
+  it.each([1, 2, 9, 298_190])("seed %i brings materials from the factories and the depot's interchange, on track a player could lay", (seed) => {
     const { world, unserved } = createShowcase(seed);
     expect(unserved).toEqual([]);
     // No lines off the map but the main line's two ends.
@@ -99,8 +99,8 @@ describe("showcase freight", () => {
       for (const stop of train.stops) {
         const station = world.stations.get(stop.stationId)!;
         expect(station.id).not.toBe(depot);
-        // Loads at a factory's station, unloads at a town's.
-        if (stop.freight === "load") expect(station.factoryId).not.toBeNull();
+        // Loads at a factory's station or the depot's interchange, unloads at a town's.
+        if (stop.freight === "load") expect(station.factoryId !== null || world.depotNear(station.tiles) !== undefined).toBe(true);
         else expect([stop.freight, station.townId !== null]).toEqual(["unload", true]);
       }
     }

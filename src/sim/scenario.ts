@@ -8,6 +8,7 @@ import { MAX_CARS } from "./train";
 import {
   type Axis,
   CATCHMENT,
+  INTERCHANGE_REACH,
   type Result,
   STATION_LENGTH,
   type Station,
@@ -220,10 +221,12 @@ function startMainLineService(world: World, line: MainLine): boolean {
     const [nx, ny] = line.path[i + 1]!;
     const axis = py === y && ny === y ? "x" : px === x && nx === x ? "y" : null;
     if (!axis) continue;
-    const yard = yardSides(axis).find((d) => world.checkStation(x, y, axis, d, true) === null);
-    if (yard === undefined) continue;
     const dist = Math.hypot(x - cx, y - cy);
-    if (!best || dist < best.dist) best = { x, y, axis, yard, dist };
+    if (best && dist >= best.dist) continue;
+    // The player collects from the depot at an interchange beside it, so there must be room for one.
+    const yard = yardSides(axis).find((d) => world.checkStation(x, y, axis, d, true) === null && hasInterchangeSite(world, x, y, axis, d));
+    if (yard === undefined) continue;
+    best = { x, y, axis, yard, dist };
   }
   if (!best) return false;
   const depot = built(world.placeStation(best.x, best.y, best.axis, best.yard, true));
@@ -238,6 +241,33 @@ function startMainLineService(world: World, line: MainLine): boolean {
     ]),
   );
   return true;
+}
+
+/**
+ * Whether a freight station of the player's could go within reach of a depot at (x, y) on `axis`
+ * with its yard on side `yard`, clear of the depot, its yard and the main line.
+ */
+function hasInterchangeSite(world: World, x: number, y: number, axis: Axis, yard: Dir): boolean {
+  const depot = world.stationTiles(x, y, axis)!;
+  const taken = new Set([...depot, ...depot.map((t) => world.neighbor(t, yard))]);
+  const reach = INTERCHANGE_REACH + 1;
+  for (let gy = y - reach; gy <= y + reach; gy++) {
+    for (let gx = x - reach; gx <= x + reach; gx++) {
+      for (const a of ["x", "y"] as const) {
+        const tiles = world.stationTiles(gx, gy, a);
+        if (!tiles || tiles.some((t) => taken.has(t))) continue;
+        const near = tiles.some((t) =>
+          depot.some((d) => Math.max(Math.abs((t % world.width) - (d % world.width)), Math.abs(Math.floor(t / world.width) - Math.floor(d / world.width))) <= INTERCHANGE_REACH),
+        );
+        if (!near) continue;
+        for (const side of yardSides(a)) {
+          if (tiles.some((t) => taken.has(world.neighbor(t, side)))) continue;
+          if (world.checkStation(gx, gy, a, side) === null) return true;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 /** Whether a freight station could go somewhere within the catchment of a factory at (x, y), clear of its footprint. */
@@ -646,16 +676,38 @@ function factoryStation(world: World, factory: Factory, toward: { x: number; y: 
 
 /** Minutes a showcase freight train waits to load at a factory, which makes 10 t an hour. */
 const FACTORY_LOAD_DWELL = 30;
+/** Minutes it waits at an interchange, which fills in bursts as the Main Line train unloads. */
+const INTERCHANGE_LOAD_DWELL = 10;
+
+/** A freight station taking materials from `depot`, as near `toward` as it can be, serving no town. */
+function interchangeStation(world: World, depot: Station, toward: { x: number; y: number }): Station | null {
+  let best: { x: number; y: number; axis: Axis; yard: Dir; dist: number } | null = null;
+  const [cx, cy] = xy(world, depot.tiles[1]!);
+  const reach = INTERCHANGE_REACH + 1;
+  for (let y = cy - reach; y <= cy + reach; y++) {
+    for (let x = cx - reach; x <= cx + reach; x++) {
+      for (const axis of ["x", "y"] as const) {
+        const tiles = world.stationTiles(x, y, axis);
+        if (!tiles || tiles.some((t) => world.track[t] !== 0) || world.depotNear(tiles)?.id !== depot.id || world.townNear(tiles)) continue;
+        for (const yard of yardSides(axis)) {
+          if (world.checkStation(x, y, axis, yard) !== null) continue;
+          const dist = Math.hypot(x - toward.x, y - toward.y);
+          if (!best || dist < best.dist) best = { x, y, axis, yard, dist };
+        }
+      }
+    }
+  }
+  return best ? built(world.placeStation(best.x, best.y, best.axis, best.yard)) : null;
+}
 
 /**
- * Freight for a showcase, using only what a player could build: each factory gets a freight
- * station and a branch line out to the towns nearest it, with a freight train that loads at the
- * factory and takes the load to each of those towns in turn. Branches never share track with
- * another line, and cross the passenger line only square on.
+ * Freight for a showcase, using only what a player could build: each factory, and the railway's
+ * depot by way of an interchange beside it, gets a freight station and a branch line out to the
+ * towns nearest it, with a freight train that loads there and takes the load to each of those towns
+ * in turn. Branches never share track with another line, cross the passenger line only square on,
+ * and never touch the main line, which is the railway's.
  *
- * The railway's depot is left alone: like the rest of the main line, it is the railway's.
- *
- * Returns the towns no factory could reach, and the passenger line's tiles (for runsCleanly).
+ * Returns the towns no source could reach, and the passenger line's tiles (for runsCleanly).
  */
 function startFreight(world: World): { unserved: Town[]; passenger: Set<number> } {
   const passenger = new Set<number>();
@@ -663,9 +715,14 @@ function startFreight(world: World): { unserved: Town[]; passenger: Set<number> 
   const towns = world.towns;
   const centre = (s: Station) => xy(world, s.tiles[1]!);
   const sources: Station[] = [];
+  const nearestTown = (x: number, y: number) => [...towns].sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0]!;
   for (const factory of world.factories) {
-    const near = [...towns].sort((a, b) => Math.hypot(a.x - factory.x, a.y - factory.y) - Math.hypot(b.x - factory.x, b.y - factory.y))[0]!;
-    const station = factoryStation(world, factory, near);
+    const station = factoryStation(world, factory, nearestTown(factory.x, factory.y));
+    if (station) sources.push(station);
+  }
+  for (const depot of world.depots()) {
+    const [dx, dy] = xy(world, depot.tiles[1]!);
+    const station = interchangeStation(world, depot, nearestTown(dx, dy));
     if (station) sources.push(station);
   }
   // Each town goes to its nearest factory; a town no branch reaches from there tries the next.
@@ -694,7 +751,7 @@ function startFreight(world: World): { unserved: Town[]; passenger: Set<number> 
       world.setTimetable(
         train.id,
         stations.flatMap((s) => [
-          { stationId: src.id, dwell: FACTORY_LOAD_DWELL, departures: [], freight: "load" as const },
+          { stationId: src.id, dwell: src.factoryId !== null ? FACTORY_LOAD_DWELL : INTERCHANGE_LOAD_DWELL, departures: [], freight: "load" as const },
           { stationId: s.id, dwell: SHOWCASE_DWELL, departures: [], freight: "unload" as const },
         ]),
       ),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { E, N, W } from "../src/sim/dir";
+import { E, N, S, W } from "../src/sim/dir";
 import { FACTORY_OUTPUT, OFF_MAP_MINUTES, STOCKPILE_CAPACITY } from "../src/sim/industry";
 import { type Train, WAGON_CAPACITY } from "../src/sim/train";
 import { World } from "../src/sim/world";
@@ -267,6 +267,60 @@ describe("the main line belongs to the railway", () => {
     const train = unwrap(world.addTrain(a.id, 1));
     unwrap(world.setTimetable(train.id, [{ stationId: b.id, dwell: 0, departures: [] }]));
     expect(train.status).toBe("noRoute");
+  });
+});
+
+describe("the depot's interchange", () => {
+  /** The main line along row 6 with the depot at x 17–19 (yard to the north), as above. */
+  function depotLine() {
+    const world = new World(30, 14);
+    unwrap(world.layTrack(World.trackPath(2, 6, 20, 6)));
+    const exit = unwrap(world.placeExit(1, 6, W, "West line"));
+    for (let x = 0; x <= 20; x++) world.mainLine.add(world.index(x, 6));
+    const depot = unwrap(world.placeStation(18, 6, "x", N, true));
+    unwrap(world.renameStation(depot.id, "Main Line Depot"));
+    return { world, exit, depot };
+  }
+
+  it("names a freight station beside the depot after it, and passes on what the railway unloads", () => {
+    const { world, exit, depot } = depotLine();
+    // Platform x 17–19 on row 9: three tiles south of the depot.
+    const interchange = unwrap(world.placeStation(18, 9, "x", S));
+    expect(interchange.name).toBe("Main Line Interchange");
+    expect(world.interchangesOf(depot).map((s) => s.id)).toEqual([interchange.id]);
+    // One row further out is out of reach.
+    const far = unwrap(world.placeStation(18, 12, "x", N));
+    expect(world.depotNear(far.tiles)).toBeUndefined();
+    const train = unwrap(
+      world.addRailwayTrain(depot.id, 2, "Main Line", [
+        { stationId: exit.id, dwell: 0, departures: [] },
+        { stationId: depot.id, dwell: 1, departures: [], freight: "unload" },
+      ]),
+    );
+    runUntil(world, () => train.status === "away");
+    runUntil(world, () => interchange.stock > 0, 4 * 60);
+    run(world, 2);
+    expect(interchange.stock).toBe(2 * WAGON_CAPACITY);
+    expect(depot.stock).toBe(0);
+    expect(far.stock).toBe(0);
+  });
+
+  it("shares the depot's materials between interchanges, and keeps them when there are none or no room", () => {
+    const { world, depot } = depotLine();
+    depot.stock = 50;
+    run(world, 0.25);
+    expect(depot.stock).toBe(50);
+    const a = unwrap(world.placeStation(18, 9, "x", S));
+    const b = unwrap(world.placeStation(15, 3, "x", N));
+    run(world, 0.25);
+    expect(depot.stock).toBe(0);
+    expect([a.stock, b.stock].sort()).toEqual([25, 25]);
+    a.stock = STOCKPILE_CAPACITY;
+    b.stock = STOCKPILE_CAPACITY - 5;
+    depot.stock = 30;
+    run(world, 0.25);
+    expect(b.stock).toBe(STOCKPILE_CAPACITY);
+    expect(depot.stock).toBe(25);
   });
 });
 

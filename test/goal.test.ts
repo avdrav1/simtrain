@@ -177,6 +177,21 @@ describe("generated scenarios", () => {
     expect(depot.kind).toBe("freight");
     expect(depot.yard).toHaveLength(3);
     expect(depot.tiles.every((t) => world.mainLine.has(t))).toBe(true);
+    // There is room beside it for an interchange of the player's.
+    let interchange = false;
+    for (const t of depot.tiles) {
+      for (let oy = -4; oy <= 4 && !interchange; oy++) {
+        for (let ox = -4; ox <= 4 && !interchange; ox++) {
+          const [x, y] = [(t % world.width) + ox, Math.floor(t / world.width) + oy];
+          for (const axis of ["x", "y"] as const) {
+            const tiles = world.stationTiles(x, y, axis);
+            if (!tiles || world.depotNear(tiles)?.id !== depot.id) continue;
+            if (yardSides(axis).some((d) => world.checkStation(x, y, axis, d) === null)) interchange = true;
+          }
+        }
+      }
+    }
+    expect(interchange).toBe(true);
     for (let t = 0; t < MINUTES_PER_DAY && depot.stock === 0; t += 0.25) world.step(0.25);
     expect(depot.stock).toBeGreaterThan(0);
   });

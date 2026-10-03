@@ -2,7 +2,7 @@ import { Container, Graphics, Text } from "pixi.js";
 import { type Dir, edgesOf, opposite } from "../sim/dir";
 import { FACTORY_CATCHMENT, FACTORY_SIZE, type Factory } from "../sim/industry";
 import { CAR_LENGTH, type Train, WAGON_CAPACITY, pointBehindHead, segPoint } from "../sim/train";
-import { CATCHMENT, type Station, type World } from "../sim/world";
+import { CATCHMENT, INTERCHANGE_REACH, type Station, type World } from "../sim/world";
 import { drawBuilding } from "./buildings";
 import { toScreen } from "./iso";
 
@@ -57,6 +57,7 @@ const CUBE_SLOTS: ReadonlyArray<readonly [number, number]> = [
 const STATION_LABEL_RISE = 50;
 const TOWN_OUTLINE = 0xfff2c4;
 const FACTORY_OUTLINE = 0xffb562;
+const DEPOT_OUTLINE = 0x9ecbff;
 const LABEL_FONT = "system-ui, sans-serif";
 /** Pixel height of a car body above the rails. */
 const CAR_HEIGHT = 7;
@@ -260,6 +261,8 @@ export class Renderer {
       label.position.set(anchor.x, anchor.y - 34);
       this.labelLayer.addChild(label);
     }
+    /** Screen boxes of the station names placed so far. */
+    const placed: Array<{ x0: number; x1: number; y0: number; y1: number }> = [];
     for (const station of this.world.stations.values()) {
       const selected = station.id === selectedId;
       for (const tile of station.tiles) {
@@ -284,8 +287,18 @@ export class Renderer {
         style: { fontFamily: LABEL_FONT, fontSize: 13, fontWeight: "600", fill: 0xffffff, stroke: { color: 0x1b1f24, width: 4 } },
       });
       label.anchor.set(0.5, 1);
-      // High enough to clear a full stockpile stacked behind the platform.
-      label.position.set(anchor.x, anchor.y - STATION_LABEL_RISE);
+      // High enough to clear a full stockpile stacked behind the platform, and higher still if
+      // that would cover the name of a station alongside (an interchange next to its depot).
+      const half = Math.max(label.width, 60) / 2;
+      const tall = station.kind === "freight" ? 32 : 16;
+      let rise = STATION_LABEL_RISE;
+      const clash = () =>
+        placed.some(
+          (b) => anchor.x - half < b.x1 && anchor.x + half > b.x0 && anchor.y - rise - tall < b.y1 && anchor.y - rise > b.y0,
+        );
+      while (clash()) rise += 16;
+      placed.push({ x0: anchor.x - half, x1: anchor.x + half, y0: anchor.y - rise - tall, y1: anchor.y - rise });
+      label.position.set(anchor.x, anchor.y - rise);
       this.labelLayer.addChild(label);
       if (station.kind !== "freight") continue;
       const stock = new Text({
@@ -294,7 +307,7 @@ export class Renderer {
       });
       // Above the name: below the platform it would run into factory labels.
       stock.anchor.set(0.5, 1);
-      stock.position.set(anchor.x, anchor.y - STATION_LABEL_RISE - 16);
+      stock.position.set(anchor.x, anchor.y - rise - 16);
       this.labelLayer.addChild(stock);
       this.stockLabels.push({ station, label: stock });
     }
@@ -396,6 +409,13 @@ export class Renderer {
         outline(town.x - CATCHMENT, town.y - CATCHMENT, town.x + CATCHMENT + 1, town.y + CATCHMENT + 1, TOWN_OUTLINE);
       }
       for (const factory of this.world.factories) factoryCatchment(factory);
+      // Where a freight station takes materials from the railway's depot.
+      for (const depot of this.world.depots()) {
+        const xs = depot.tiles.map((t) => t % this.world.width);
+        const ys = depot.tiles.map((t) => Math.floor(t / this.world.width));
+        const r = INTERCHANGE_REACH;
+        outline(Math.min(...xs) - r, Math.min(...ys) - r, Math.max(...xs) + 1 + r, Math.max(...ys) + 1 + r, DEPOT_OUTLINE);
+      }
     }
     // A selected factory shows its catchment even when the Station tool is not drawing them all.
     const selected = this.world.factories.find((f) => f.id === overlay.selectedFactoryId);

@@ -162,8 +162,11 @@ export class Controller {
         previewValid = reason === null;
         const town = world.townNear(tiles);
         const factory = freight ? world.factoryNear(tiles) : undefined;
-        const serves = [town && `serves ${town.name}`, factory && `collects from ${factory.name}`].filter(Boolean).join(", ");
-        hint = reason ?? `${hint}: ${serves || (freight ? "not near any town or factory" : "not near any town")}`;
+        const depot = freight ? world.depotNear(tiles) : undefined;
+        const serves = [town && `serves ${town.name}`, factory && `collects from ${factory.name}`, depot && `takes from ${depot.name}`]
+          .filter(Boolean)
+          .join(", ");
+        hint = reason ?? `${hint}: ${serves || (freight ? "not near any town, factory or depot" : "not near any town")}`;
         break;
       }
       case "train": {

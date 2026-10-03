@@ -24,6 +24,9 @@ import {
   stepTrain,
 } from "./train";
 
+/** A freight station with a platform tile within this many tiles of a depot's platform takes its materials. */
+export const INTERCHANGE_REACH = 3;
+
 const MAIN_LINE_TRACK = "The main line belongs to the railway: your track can only cross it, straight across";
 const MAIN_LINE_STATION = "The main line belongs to the railway: build your stations off it";
 const MAIN_LINE_STOP = "belongs to the railway: your trains can't use the main line";
@@ -273,6 +276,51 @@ export class World implements TrainWorld {
     return best?.factory;
   }
 
+  /** The railway's depots: its freight stations on the main line, where the Main Line train unloads. */
+  depots(): Station[] {
+    return [...this.stations.values()].filter((s) => s.kind === "freight" && this.onMainLine(s));
+  }
+
+  /** The depot a freight station on `tiles` would take materials from: the nearest within reach, if any. */
+  depotNear(tiles: readonly number[]): Station | undefined {
+    if (tiles.some((t) => this.mainLine.has(t))) return undefined;
+    let best: { depot: Station; dist: number } | undefined;
+    for (const depot of this.depots()) {
+      for (const tile of tiles) {
+        for (const d of depot.tiles) {
+          const dist = Math.max(Math.abs((tile % this.width) - (d % this.width)), Math.abs(Math.floor(tile / this.width) - Math.floor(d / this.width)));
+          if (dist <= INTERCHANGE_REACH && (!best || dist < best.dist)) best = { depot, dist };
+        }
+      }
+    }
+    return best?.depot;
+  }
+
+  /** The player's freight stations that take materials from `depot`. */
+  interchangesOf(depot: Station): Station[] {
+    return [...this.stations.values()].filter((s) => s.kind === "freight" && this.depotNear(s.tiles)?.id === depot.id);
+  }
+
+  /**
+   * Materials the railway has unloaded at a depot go on to the player's freight stations beside it,
+   * shared out evenly as far as their yards have room. A depot with none keeps them.
+   */
+  private transferFromDepots(): void {
+    for (const depot of this.depots()) {
+      if (depot.stock === 0) continue;
+      let open = this.interchangesOf(depot).filter((s) => s.stock < STOCKPILE_CAPACITY);
+      while (depot.stock > 0 && open.length > 0) {
+        const share = Math.ceil(depot.stock / open.length);
+        for (const s of open) {
+          const moved = Math.min(share, STOCKPILE_CAPACITY - s.stock, depot.stock);
+          s.stock += moved;
+          depot.stock -= moved;
+        }
+        open = open.filter((s) => s.stock < STOCKPILE_CAPACITY);
+      }
+    }
+  }
+
   private buildingReason(tile: number): string | null {
     const townId = this.buildingOf[tile]!;
     if (townId >= 0) return `Cannot build over houses in ${this.towns.find((t) => t.id === townId)?.name ?? "town"}`;
@@ -438,12 +486,18 @@ export class World implements TrainWorld {
     const kind: StationKind = yard === null ? "passenger" : "freight";
     const town = this.townNear(tiles);
     const factory = kind === "freight" ? this.factoryNear(tiles) : undefined;
-    // Named after the town it serves, else the factory it collects from; later ones of the same kind get a number.
-    const namesake = town ? (kind === "freight" ? `${town.name} Freight` : town.name) : factory?.name;
+    const depot = kind === "freight" && !railway && !town && !factory ? this.depotNear(tiles) : undefined;
+    // Named after the town it serves, else the factory it collects from, else the depot it takes from;
+    // later ones of the same kind get a number.
+    const namesake = town
+      ? kind === "freight" ? `${town.name} Freight` : town.name
+      : (factory?.name ?? (depot && `${depot.name.replace(/ Depot$/, "")} Interchange`));
     const earlier = [...this.stations.values()].filter((s) =>
       town
         ? s.townId === town.id && s.kind === kind
-        : factory !== undefined && s.townId === null && s.factoryId === factory.id,
+        : factory
+          ? s.townId === null && s.factoryId === factory.id
+          : depot !== undefined && s.townId === null && s.factoryId === null && this.depotNear(s.tiles)?.id === depot.id,
     ).length;
     const name =
       namesake === undefined ? `Station ${this.nextStationId}` : earlier === 0 ? namesake : `${namesake} ${earlier + 1}`;
@@ -737,6 +791,7 @@ export class World implements TrainWorld {
     this.bringBackTrains();
     // Before trains move, so a train that arrived last step works its stop even if it leaves this step.
     this.handleFreight();
+    this.transferFromDepots();
     for (const train of this.trains) stepTrain(this, train, dt);
     const goal = this.goal;
     if (goal?.status === "playing" && this.time >= this.deadline!) {
