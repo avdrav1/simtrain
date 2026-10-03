@@ -104,6 +104,10 @@ describe("showcase freight", () => {
         else expect([stop.freight, station.townId !== null]).toEqual(["unload", true]);
       }
     }
+    // The depot's interchange is one of the sources, and its train waits for a delivery each time.
+    const interchange = freight.find((t) => t.stops.some((s) => world.depotNear(world.stations.get(s.stationId)!.tiles)));
+    expect(interchange).toBeDefined();
+    for (const stop of interchange!.stops) if (stop.freight === "load") expect(stop.dwell).toBeGreaterThan(60);
     // Every town is on some freight train's round.
     const fed = new Set(freight.flatMap((t) => t.stops.map((s) => world.stations.get(s.stationId)!.townId)));
     for (const town of world.towns) expect(fed.has(town.id)).toBe(true);
