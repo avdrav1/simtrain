@@ -28,7 +28,7 @@ export interface Objectives {
 }
 
 /** Stations the player built, not the railway's depot or the map exits. */
-function playerStations(world: World): Station[] {
+export function playerStations(world: World): Station[] {
   const railway = new Set(world.trains.filter((t) => t.railway).flatMap((t) => t.stops.map((s) => s.stationId)));
   return [...world.stations.values()].filter((s) => s.kind !== "exit" && !railway.has(s.id));
 }

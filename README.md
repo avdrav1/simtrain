@@ -76,11 +76,13 @@ The game saves to the browser every 30 seconds, when the tab is hidden or closed
 | `Space` | Pause; speed buttons run at 1×–8× (1× = 2 game minutes per second, so a game day is 12 real minutes) |
 | `Esc` or ✕ | Close the panel |
 
-The **Game** menu holds Save, Export, Import, New game and How to play.
+The **Game** menu holds Save, Export, Import, New game, Take the tour and How to play.
 
 **Touchscreens (iPad):** tap to build and select; drag one finger to lay track or bulldoze, or to move the map with Select (the starting tool on touch). Two fingers pan and pinch to zoom. Nothing is built until the finger lifts, and a second finger down cancels it. Buttons get larger on touch.
 
-**Goal checklist:** the panel on the left walks a new player through a first line (a station in a town, a second, track between them, a train, its timetable, a run), each step with a button that picks the right tool. Then it counts every town (tap one to look at it) and offers a bonus freight step. Steps are worked out from the map as it stands (`src/ui/objectives.ts`); the panel folds away and remembers that.
+**Goal checklist:** the panel on the left walks a new player through a first line (a station in a town, a second, track between them, a train, its timetable, a run), each step with a button that picks the right tool. Then it counts every town (tap one to look at it) and offers a bonus freight step. Steps are worked out from the map as it stands (`src/ui/objectives.ts`); the panel folds away and remembers that. While it is open, a glowing pointer shows where the step at hand happens: the tool to pick, then the town, station or button to tap.
+
+**Tour:** a new game opens with a seven-stop tour that highlights one part of the screen at a time (a town, the checklist, the tools, money and time, the clock, the Game menu). Once seen or skipped, later new games open with a one-card welcome instead. The game stays paused until the player starts the clock. Pointers and the tour live in `src/ui/coach.ts`.
 
 You can build while the game is paused.
 

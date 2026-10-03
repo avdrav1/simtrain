@@ -580,3 +580,159 @@ button.primary {
     display: none;
   }
 }
+
+/* ---- tour and pointers ---- */
+
+.coach {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+}
+
+.coach[hidden],
+.coach-hint[hidden],
+.coach-ring[hidden] {
+  display: none;
+}
+
+/* A hole in a dark veil: the shadow darkens everything outside the target's box. */
+.coach-spot {
+  position: fixed;
+  border-radius: 8px;
+  box-shadow: 0 0 0 200vmax rgba(8, 12, 16, 0.6);
+  outline: 2px solid #ffd479;
+  outline-offset: 0;
+  transition: left 0.25s, top 0.25s, width 0.25s, height 0.25s;
+  pointer-events: none;
+}
+
+.coach-spot.round {
+  border-radius: 50%;
+}
+
+.coach-card {
+  position: fixed;
+  width: min(340px, calc(100% - 16px));
+  padding: 14px 16px 12px;
+  background: #1f2830;
+  border: 1px solid #ffd479;
+  border-radius: 10px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+
+.coach-card.centred {
+  left: 50% !important;
+  top: 50% !important;
+  transform: translate(-50%, -50%);
+}
+
+.coach-card.centred .coach-arrow {
+  display: none;
+}
+
+.coach-card h2 {
+  margin: 0 0 6px;
+  font-size: 17px;
+  color: #fff2c4;
+}
+
+.coach-card p {
+  margin: 0 0 12px;
+}
+
+.coach-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.coach-count {
+  margin-right: auto;
+  font-size: 12px;
+  opacity: 0.6;
+}
+
+/* The little triangle on a bubble's edge, turned to face what it points at. */
+.coach-arrow {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  background: inherit;
+  border: inherit;
+  transform: rotate(45deg);
+}
+
+.below > .coach-arrow {
+  top: -7px;
+  border-right: none;
+  border-bottom: none;
+}
+
+.above > .coach-arrow {
+  bottom: -7px;
+  border-left: none;
+  border-top: none;
+}
+
+#hud .coach-hint,
+#hud .coach-ring {
+  pointer-events: none;
+}
+
+.coach-hint {
+  position: fixed;
+  z-index: 5;
+  max-width: min(260px, calc(100% - 16px));
+  padding: 6px 10px;
+  background: #ffd479;
+  color: #1b1f24;
+  font-weight: 600;
+  border: 1px solid #ffd479;
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+  animation: coach-bob 1.6s ease-in-out infinite;
+}
+
+.coach-ring {
+  position: fixed;
+  z-index: 5;
+  border: 3px solid #ffd479;
+  border-radius: 8px;
+  animation: coach-pulse 1.6s ease-out infinite;
+}
+
+.coach-ring.round {
+  border-radius: 50%;
+}
+
+@keyframes coach-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 212, 121, 0.7);
+  }
+  100% {
+    box-shadow: 0 0 0 14px rgba(255, 212, 121, 0);
+  }
+}
+
+@keyframes coach-bob {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  50% {
+    translate: 0 3px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .coach-hint,
+  .coach-ring {
+    animation: none;
+  }
+
+  .coach-spot {
+    transition: none;
+  }
+}

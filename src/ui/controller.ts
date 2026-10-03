@@ -90,6 +90,13 @@ export class Controller {
     this.renderer.camera.position.set(this.canvas.clientWidth / 2 - p.x * s, this.canvas.clientHeight / 2 - p.y * s);
   }
 
+  /** Where a grid point is on screen, in client pixels. */
+  screenPoint(gx: number, gy: number): { x: number; y: number } {
+    const rect = this.canvas.getBoundingClientRect();
+    const p = this.renderer.camera.toGlobal(toScreen(gx, gy));
+    return { x: rect.left + p.x, y: rect.top + p.y };
+  }
+
   setTool(tool: Tool): void {
     this.ui.tool = tool;
     this.trackStart = null;

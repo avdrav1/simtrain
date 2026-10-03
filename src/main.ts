@@ -113,7 +113,7 @@ const hud = new Hud(world, ui, controller, {
   },
 }, document.getElementById("hud")!);
 if (notice) controller.say(notice);
-if (fresh) hud.showIntro();
+if (fresh) hud.startTour();
 // Persist straight away: a fresh ?seed game must replace the old save before any refresh can resume it.
 autosave();
 

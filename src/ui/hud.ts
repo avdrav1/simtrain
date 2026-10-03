@@ -6,7 +6,8 @@ import { type FreightAction, MAX_CARS, type Train, type TrainKind, cargoCapacity
 import { COSTS, type GoalStatus, type StopInput, type World, trainCost, trainRefund } from "../sim/world";
 import { type Controller, STATION_TURNS, type Tool, type UiState } from "./controller";
 import { formatMoney } from "./format";
-import { type Objectives, type Step, type StepAction, objectives } from "./objectives";
+import { Coach, type Target, type TourStop } from "./coach";
+import { type Objectives, type Step, type StepAction, objectives, playerStations } from "./objectives";
 
 const TOOLS: Array<{ tool: Tool; label: string; key: string }> = [
   { tool: "select", label: "Select", key: "Q" },
@@ -22,6 +23,8 @@ const FREIGHT_LABELS: Record<FreightAction, string> = { none: "—", load: "Load
 const YARD_ARROWS: Readonly<Record<Dir, string>> = ["↗", "↘", "↙", "↖"];
 /** Remembers whether the player folded the goal checklist away. */
 const GUIDE_FOLDED_KEY = "simtrain.guide.folded";
+/** Set once the player has finished or skipped the tour, so later new games only get a short welcome. */
+const TOUR_SEEN_KEY = "simtrain.tour.seen";
 /** True on a device driven by fingers rather than a mouse. */
 const TOUCH = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 
@@ -96,6 +99,13 @@ export class Hud {
   private guideLive: (() => void) | null = null;
   /** Steps already ticked, so finishing one is announced once. Null until the first look. */
   private doneSteps: Set<string> | null = null;
+  /** The checklist as last worked out, for the in-play pointer. */
+  private obj: Objectives | null = null;
+  /** The current step's button in the checklist, and the open train's "+ Add stop". */
+  private stepButton: HTMLButtonElement | null = null;
+  private addStopButton: HTMLButtonElement | null = null;
+  private readonly menuButton: HTMLButtonElement;
+  private readonly coach: Coach;
   /** Refreshes the parts of the open panel that change without World.version moving (status, cargo, stock). */
   private live: (() => void) | null = null;
   /** What the panel was last built for; rebuilt when this changes. */
@@ -197,9 +207,11 @@ export class Hud {
       menuItem("Export", "Download this game as a file", () => actions.exportFile()),
       menuItem("Import", "Load a game from a file", () => fileInput.click()),
       menuItem("New game", "Start again on a new map", () => actions.newGame()),
+      menuItem("Take the tour", "A quick look round the controls", () => this.startTour(true)),
       menuItem("How to play", "The goal, controls and rules", () => this.showIntro()),
     );
     const menuButton = el("button", { title: "Save, load, new game", onclick: () => (menu.hidden = !menu.hidden) }, ["Game ▾"]);
+    this.menuButton = menuButton;
     toolbar.append(el("span", { className: "menu-anchor" }, [menuButton, menu]), fileInput);
     document.addEventListener("pointerdown", (e) => {
       if (!menu.hidden && !(e.target instanceof Node && menuButton.parentElement!.contains(e.target))) menu.hidden = true;
@@ -213,6 +225,7 @@ export class Hud {
     this.guideFolded = readFolded();
     this.root = root;
     root.append(toolbar, el("div", { className: "main" }, [this.guide, this.panel]), this.hint, this.message, this.modal);
+    this.coach = new Coach(root);
     this.seenGoalStatus = world.goal?.status ?? null;
   }
 
@@ -244,6 +257,7 @@ export class Hud {
     if (this.guideVersion !== this.world.version) {
       this.guideVersion = this.world.version;
       const obj = objectives(this.world);
+      this.obj = obj;
       this.announce(obj);
       this.buildGuide(obj);
     }
@@ -274,6 +288,7 @@ export class Hud {
     const header = el("div", { className: "guide-head" }, [fold, el("strong", {}, ["Goal: connect the towns"])]);
     this.guideLive = null;
     this.guide.replaceChildren(header);
+    this.stepButton = null;
     this.guide.classList.toggle("folded", this.guideFolded);
     if (this.guideFolded) return;
 
@@ -317,7 +332,9 @@ export class Hud {
     }
     if (step.action) {
       const { label, do: action } = step.action;
-      item.append(el("button", { className: "primary", onclick: () => this.runStep(action) }, [label]));
+      const button = el("button", { className: "primary", onclick: () => this.runStep(action) }, [label]);
+      if (!bonus) this.stepButton = button;
+      item.append(button);
     }
     return item;
   }
@@ -369,10 +386,10 @@ export class Hud {
     const more = (summary: string, paragraphs: string[]) =>
       el("details", {}, [el("summary", {}, [summary]), ...paragraphs.map((p) => el("p", {}, [p]))]);
     this.openModal(
-      "Connect the towns",
+      "How to play",
       [
         `Link ${list} by rail before the end of Day ${goal.deadlineDay}.`,
-        "The checklist on the left takes you through your first line one step at a time; its buttons pick the tool you need. Tap a town's name there to find it on the map.",
+        "The checklist on the left takes you through your first line one step at a time; its buttons pick the tool you need, and a pointer shows where to go next. Tap a town's name there to find it on the map.",
         TOUCH
           ? "Tap to build and to select. Drag with one finger to lay track or bulldoze, or to move the map with the Select tool. Drag with two fingers to move the map and pinch to zoom. Nothing is built until you lift your finger, so put a second finger down to call it off."
           : "Click to build and to select; drag to lay track. Right-drag or the arrow keys move the map, the wheel zooms. Each tool's key is shown on its button.",
@@ -388,8 +405,138 @@ export class Hud {
         ]),
         "The clock is stopped while this is open. You can build while paused.",
       ],
-      [el("button", { className: "primary", onclick: () => this.closeModal(goal.status === "playing") }, ["Start"])],
+      [el("button", { className: "primary", onclick: () => this.closeModal(false) }, ["Close"])],
     );
+  }
+
+  /**
+   * A new game starts with a tour that points at the controls one at a time. Someone who has seen
+   * it gets a one-card welcome instead, unless they asked for the tour from the Game menu.
+   */
+  startTour(full = !readFlag(TOUR_SEEN_KEY)): void {
+    const goal = this.world.goal;
+    if (!goal) return;
+    this.ui.paused = true;
+    this.foldGuide(false);
+    const names = this.world.towns.map((t) => t.name);
+    const list = `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+    const welcome: TourStop = {
+      title: "Connect the towns",
+      text: full
+        ? `Link ${list} by rail before the end of Day ${goal.deadlineDay}. Here's a quick look round first.`
+        : `Link ${list} by rail before the end of Day ${goal.deadlineDay}. The checklist on the left shows what to do next; the tour is in the Game menu.`,
+      target: () => null,
+    };
+    const town = this.world.towns[0];
+    const tools = [...this.toolButtons.values()];
+    const stops: TourStop[] = !full
+      ? [welcome]
+      : [
+          welcome,
+          ...(town
+            ? [
+                {
+                  title: town.name,
+                  text: `One of your ${names.length} towns. A town counts as connected once one of your trains runs between it and another town. ${
+                    TOUCH
+                      ? "Drag with two fingers to move the map, and pinch to zoom."
+                      : "Right-drag or the arrow keys move the map; the wheel zooms."
+                  }`,
+                  enter: () => this.controller.centerOn(town.x + 0.5, town.y + 0.5),
+                  target: () => this.controller.screenPoint(town.x + 0.5, town.y + 0.5),
+                },
+              ]
+            : []),
+          {
+            title: "Your checklist",
+            text: "The next thing to do is always here, and its button picks the tool for it. A glowing pointer shows you where to go.",
+            target: () => [this.guide.querySelector<HTMLElement>("li.current") ?? this.guide],
+          },
+          {
+            title: "Tools",
+            text: `Lay track, build stations and buy trains here. The bar at the bottom of the screen shows what something will cost before it is built.`,
+            target: () => tools,
+          },
+          {
+            title: "Money and time",
+            text: `You have ${formatMoney(goal.startingFunds)} and no income yet. The yellow counter shows how many towns are connected and how long is left.`,
+            target: () => [this.funds, this.goalChip],
+          },
+          {
+            title: "The clock",
+            text: "Time is stopped, and you can build while it is. When your first train is ready, press 1× (or faster) to set it going.",
+            target: () => [this.pauseButton, ...this.speedButtons.values()],
+          },
+          {
+            title: "Game menu",
+            text: "The full rules, saving and a new map are in here. Now for your first station.",
+            target: () => [this.menuButton],
+          },
+        ];
+    this.coach.startTour(stops, () => setFlag(TOUR_SEEN_KEY));
+  }
+
+  /** Where the in-play pointer goes: the control or the spot on the map for the step at hand. */
+  private pointer(): { target: Target; text: string } | null {
+    const goal = this.world.goal;
+    if (goal?.status !== "playing" || this.guideFolded || !this.modal.hidden || !this.obj) return null;
+    const step = this.obj.steps.find((s) => !s.done);
+    if (!step) return null;
+    const tap = TOUCH ? "Tap" : "Click";
+    const pick = (tool: Tool, label: string) =>
+      this.ui.tool === tool ? null : { target: [this.toolButtons.get(tool)!], text: `Pick ${label}` };
+    const mine = playerStations(this.world).filter((s) => s.townId !== null);
+    const centre = (tile: number) => this.controller.screenPoint((tile % this.world.width) + 0.5, Math.floor(tile / this.world.width) + 0.5);
+    switch (step.id) {
+      case "station":
+      case "second": {
+        const town = this.nextTown(mine.map((s) => s.townId!));
+        if (!town) return null;
+        return (
+          pick("station", "Station") ?? {
+            target: this.controller.screenPoint(town.x + 0.5, town.y + 0.5),
+            text: `${tap} inside the outline round ${town.name}`,
+          }
+        );
+      }
+      case "track": {
+        const a = mine[0];
+        const b = mine.find((s) => s.townId !== a?.townId);
+        if (!a || !b) return null;
+        return pick("track", "Track") ?? { target: centre(a.tiles[1]!), text: `Drag from ${a.name} towards ${b.name}` };
+      }
+      case "train": {
+        const a = mine[0];
+        if (!a) return null;
+        return pick("train", "Train") ?? { target: centre(a.tiles[1]!), text: `${tap} ${a.name} to put a train there` };
+      }
+      case "timetable": {
+        const sel = this.ui.selection;
+        if (sel?.kind === "train" && sel.id === step.trainId && this.addStopButton?.isConnected) {
+          return { target: [this.addStopButton], text: "Add a stop in each town" };
+        }
+        return this.stepButton?.isConnected ? { target: [this.stepButton], text: "Open its timetable" } : null;
+      }
+      case "run":
+        return this.ui.paused ? { target: [this.speedButtons.get(1)!], text: "Press 1× to start the clock" } : null;
+      default:
+        return null;
+    }
+  }
+
+  /** The town to build in next: the one nearest a town already served, or nearest the middle of the screen. */
+  private nextTown(served: number[]) {
+    const from = this.world.towns.filter((t) => served.includes(t.id));
+    const open = this.world.towns.filter((t) => !served.includes(t.id));
+    const middle = from.length > 0 ? null : { x: innerWidth / 2, y: innerHeight / 2 };
+    const distance = (t: { x: number; y: number }) => {
+      if (middle) {
+        const p = this.controller.screenPoint(t.x, t.y);
+        return Math.hypot(p.x - middle.x, p.y - middle.y);
+      }
+      return Math.min(...from.map((f) => Math.hypot(f.x - t.x, f.y - t.y)));
+    };
+    return open.sort((a, b) => distance(a) - distance(b))[0];
   }
 
   private showEnd(status: GoalStatus): void {
@@ -457,6 +604,7 @@ export class Hud {
     this.syncPanel();
     this.syncGuide();
     this.root.classList.toggle("panel-open", !this.panel.hidden);
+    this.coach.update(this.pointer());
   }
 
   private syncPanel(): void {
@@ -624,7 +772,7 @@ export class Hud {
       );
     });
 
-    const addStop = el("button", {
+    const addStop = (this.addStopButton = el("button", {
       disabled: stations.length === 0,
       title: stations.length === 0 ? (freight ? "Build a freight station first" : "Build a passenger station first") : "",
       onclick: () => {
@@ -637,7 +785,7 @@ export class Hud {
         draft.push({ stationId: next.id, dwell: "1", departures: "", freight: action });
         apply();
       },
-    }, ["+ Add stop"]);
+    }, ["+ Add stop"]));
 
     const swatch = el("span", { className: "swatch" });
     swatch.style.background = `#${train.color.toString(16).padStart(6, "0")}`;
@@ -773,9 +921,21 @@ export class Hud {
 }
 
 function readFolded(): boolean {
+  return readFlag(GUIDE_FOLDED_KEY);
+}
+
+function readFlag(key: string): boolean {
   try {
-    return localStorage.getItem(GUIDE_FOLDED_KEY) === "1";
+    return localStorage.getItem(key) === "1";
   } catch {
     return false;
+  }
+}
+
+function setFlag(key: string): void {
+  try {
+    localStorage.setItem(key, "1");
+  } catch {
+    // Only a convenience: the tour shows again next time.
   }
 }
