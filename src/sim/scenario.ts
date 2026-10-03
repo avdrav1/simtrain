@@ -594,7 +594,11 @@ function startFreightLine(world: World, town: Town): boolean {
  * It is the map for `seed` when everything fits there, else the first of the next maps where it
  * does, or failing that the one that leaves fewest towns without freight; `unserved` names those.
  */
-export function createShowcase(seed: number, config: ScenarioConfig = DEFAULT_SCENARIO): { world: World; unserved: string[] } {
+export function createShowcase(
+  seed: number,
+  config: ScenarioConfig = DEFAULT_SCENARIO,
+  developed = false,
+): { world: World; unserved: string[] } {
   let best: { world: World; unserved: string[] } | null = null;
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const world = createScenario(seed + attempt * 104_729, config);
@@ -602,9 +606,26 @@ export function createShowcase(seed: number, config: ScenarioConfig = DEFAULT_SC
     world.goal = null;
     if (!buildReferenceNetwork(world, true).ok) continue;
     const unserved = world.towns.filter((town) => !startFreightLine(world, town)).map((t) => t.name);
-    if (unserved.length === 0) return { world, unserved };
-    if (!best || unserved.length < best.unserved.length) best = { world, unserved };
+    if (unserved.length === 0 || !best || unserved.length < best.unserved.length) best = { world, unserved };
+    if (unserved.length === 0) break;
   }
   if (!best) throw new Error(`could not lay out a showcase from seed ${seed}`);
+  // Grown after the lines are laid, so the towns build round the track and stations.
+  if (developed) developTowns(best.world, seed);
   return best;
+}
+
+/**
+ * Building jobs for each town of a developed showcase, largest first: a city, a couple of good-sized
+ * towns, and smaller ones. A town of radius 6 is full at roughly 300 jobs.
+ */
+const DEVELOPED_JOBS = [170, 120, 95, 75, 60];
+
+/** Grows the towns of a developed showcase, a different one into the city on each map. */
+export function developTowns(world: World, seed: number): void {
+  const rng = createRng(seed ^ 0x2f6b_1c3d);
+  shuffle([...world.towns], rng).forEach((town, i) => {
+    const base = DEVELOPED_JOBS[Math.min(i, DEVELOPED_JOBS.length - 1)]!;
+    world.developTown(town, Math.round(base * (0.85 + 0.3 * rng())));
+  });
 }

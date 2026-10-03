@@ -85,3 +85,44 @@ describe("showcase maps", () => {
     world.towns.forEach((town, i) => expect(town.buildings.length).toBeGreaterThan(before[i]!));
   });
 });
+
+describe("developed showcase maps", () => {
+  it("starts from the same lines, with every town grown and one of them a city", () => {
+    const plain = createShowcase(1);
+    const { world, unserved } = createShowcase(1, undefined, true);
+    expect(unserved).toEqual([]);
+    expect(world.trains.length).toBe(plain.world.trains.length);
+    expect([...world.track]).toEqual([...plain.world.track]);
+    world.towns.forEach((town, i) => expect(town.buildings.length).toBeGreaterThan(plain.world.towns[i]!.buildings.length + 15));
+    const tall = (town: (typeof world.towns)[number]) => town.buildings.filter((b) => world.buildingLevel[b]! >= 3).length;
+    expect(Math.max(...world.towns.map(tall))).toBeGreaterThanOrEqual(15);
+    // Grown round the lines, never over them.
+    for (const town of world.towns) {
+      for (const tile of town.buildings) {
+        expect(world.track[tile]).toBe(0);
+        expect(world.stationOf[tile]).toBe(-1);
+        expect(world.yardOf[tile]).toBe(-1);
+      }
+    }
+  });
+
+  it("is the same map every time for a seed", () => {
+    const a = createShowcase(7, undefined, true).world;
+    const b = createShowcase(7, undefined, true).world;
+    expect([...a.buildingLevel]).toEqual([...b.buildingLevel]);
+  });
+
+  it("keeps every train moving among the grown towns", () => {
+    const { world } = createShowcase(1, undefined, true);
+    const blockedSince = new Map<number, number>();
+    for (let i = 0; i < 12 * 60 * 4; i++) {
+      world.step(0.25);
+      for (const train of world.trains) {
+        if (train.status !== "blocked") blockedSince.delete(train.id);
+        else if (!blockedSince.has(train.id)) blockedSince.set(train.id, world.time);
+        else expect(world.time - blockedSince.get(train.id)!).toBeLessThan(120);
+      }
+      expect(world.trains.every((t) => t.status !== "noRoute")).toBe(true);
+    }
+  });
+});

@@ -22,7 +22,8 @@ function randomSeed(): number {
 
 /**
  * `?seed=N` starts a fresh game on that map; `?showcase` (optionally with a seed) starts one with the
- * towns already joined by rail and fed materials, to watch them grow. Otherwise the browser save is
+ * towns already joined by rail and fed materials, to watch them grow; `?showcase=developed` starts
+ * one whose towns have already grown. Otherwise the browser save is
  * resumed. The parameters are then dropped from the address so a refresh resumes the game rather
  * than starting it over.
  */
@@ -32,12 +33,15 @@ function startingWorld(): { world: World; fresh: boolean; notice: string | null 
   const seed = seedParam !== null && Number.isFinite(Number(seedParam)) ? Number(seedParam) : randomSeed();
   if (params.has("showcase")) {
     history.replaceState(null, "", location.pathname);
-    const { world, unserved } = createShowcase(seed);
+    const developed = params.get("showcase") === "developed";
+    const { world, unserved } = createShowcase(seed, undefined, developed);
     const missed = unserved.length > 0 ? ` (no room for a freight line to ${unserved.join(", ")})` : "";
     return {
       world,
       fresh: false,
-      notice: `Showcase: the towns are joined by rail and freight trains bring materials in from off the map${missed}. Building is free; press 8× to watch the towns grow.`,
+      notice: developed
+        ? `Showcase: the towns have grown up round their stations, joined by rail for passengers and freight${missed}. Building is free; press 8× to watch them keep growing.`
+        : `Showcase: the towns are joined by rail and freight trains bring materials in from off the map${missed}. Building is free; press 8× to watch the towns grow.`,
     };
   }
   if (seedParam !== null) {

@@ -752,39 +752,66 @@ export class World implements TrainWorld {
       const suppliers = [...this.stations.values()].filter((s) => s.kind === "freight" && s.townId === town.id);
       const budget = suppliers.reduce((sum, s) => sum + s.stock, 0);
       if (budget === 0) continue;
-      let best: { tile: number; cost: number; score: number; raise: boolean } | null = null;
-      for (let y = town.y - GROWTH_RADIUS; y <= town.y + GROWTH_RADIUS; y++) {
-        for (let x = town.x - GROWTH_RADIUS; x <= town.x + GROWTH_RADIUS; x++) {
-          const t = this.index(x, y);
-          if (t < 0) continue;
-          const dist = Math.max(Math.abs(x - town.x), Math.abs(y - town.y));
-          let job: { cost: number; score: number; raise: boolean } | null = null;
-          if (this.buildingOf[t] === town.id) {
-            const level = this.buildingLevel[t]!;
-            if (level < maxLevelAt(dist)) job = { cost: STOREY_COST * (level + 1), score: dist * 2 + level * 3, raise: true };
-          } else if (this.isOpen(t) && this.besideTown(x, y, town.id)) {
-            job = { cost: STOREY_COST, score: dist * 2, raise: false };
-          }
-          if (job && job.cost <= budget && (!best || job.score < best.score)) best = { tile: t, ...job };
-        }
-      }
-      if (!best) continue;
-      let owed = best.cost;
+      const job = this.nextBuildingJob(town, budget);
+      if (!job) continue;
+      let owed = job.cost;
       for (const s of suppliers) {
         const taken = Math.min(owed, s.stock);
         s.stock -= taken;
         owed -= taken;
       }
-      if (best.raise) {
-        this.buildingLevel[best.tile]!++;
-      } else {
-        this.buildingOf[best.tile] = town.id;
-        this.buildingLevel[best.tile] = 1;
-        town.buildings.push(best.tile);
-        if (this.terrain[best.tile] === "forest") this.terrain[best.tile] = "grass";
-      }
-      this.buildingsVersion++;
+      this.buildJob(town, job);
     }
+  }
+
+  /**
+   * Builds `jobs` of a town's next building jobs straight away, without materials: for maps that
+   * start with towns already grown. Stops early, returning how many it built, once the town is full.
+   */
+  developTown(town: Town, jobs: number): number {
+    for (let done = 0; done < jobs; done++) {
+      const job = this.nextBuildingJob(town, Infinity);
+      if (!job) return done;
+      this.buildJob(town, job);
+    }
+    return jobs;
+  }
+
+  /**
+   * The building job a town takes next with `budget` tonnes to spend: the lowest-scoring of a new
+   * house beside its others and a storey on one of its buildings, so it fills in near the centre
+   * before building up.
+   */
+  private nextBuildingJob(town: Town, budget: number): { tile: number; cost: number; raise: boolean } | null {
+    let best: { tile: number; cost: number; score: number; raise: boolean } | null = null;
+    for (let y = town.y - GROWTH_RADIUS; y <= town.y + GROWTH_RADIUS; y++) {
+      for (let x = town.x - GROWTH_RADIUS; x <= town.x + GROWTH_RADIUS; x++) {
+        const t = this.index(x, y);
+        if (t < 0) continue;
+        const dist = Math.max(Math.abs(x - town.x), Math.abs(y - town.y));
+        let job: { cost: number; score: number; raise: boolean } | null = null;
+        if (this.buildingOf[t] === town.id) {
+          const level = this.buildingLevel[t]!;
+          if (level < maxLevelAt(dist)) job = { cost: STOREY_COST * (level + 1), score: dist * 2 + level * 3, raise: true };
+        } else if (this.isOpen(t) && this.besideTown(x, y, town.id)) {
+          job = { cost: STOREY_COST, score: dist * 2, raise: false };
+        }
+        if (job && job.cost <= budget && (!best || job.score < best.score)) best = { tile: t, ...job };
+      }
+    }
+    return best;
+  }
+
+  private buildJob(town: Town, job: { tile: number; raise: boolean }): void {
+    if (job.raise) {
+      this.buildingLevel[job.tile]!++;
+    } else {
+      this.buildingOf[job.tile] = town.id;
+      this.buildingLevel[job.tile] = 1;
+      town.buildings.push(job.tile);
+      if (this.terrain[job.tile] === "forest") this.terrain[job.tile] = "grass";
+    }
+    this.buildingsVersion++;
   }
 
   /** Whether a town could put a new house on `tile`: dry land with nothing built on it. */

@@ -4,7 +4,7 @@ Isometric railway and city-growth sim. TypeScript + PixiJS, runs in the browser.
 
 ```bash
 pnpm install
-pnpm dev        # http://localhost:5173  (?seed=N starts a new game on map N; ?showcase, optionally with &seed=N, starts one to watch)
+pnpm dev        # http://localhost:5173  (?seed=N starts a new game on map N; ?showcase or ?showcase=developed, optionally with &seed=N, starts one to watch)
 pnpm test
 pnpm typecheck
 ```
@@ -61,6 +61,8 @@ The game saves to the browser every 30 seconds, when the tab is hidden or closed
 ## Showcase
 
 `?showcase` (optionally with `&seed=N`) starts a map that is already running, for watching the towns grow rather than playing the goal. A passenger line joins every town and crosses the main line just once. Each town also has its own freight line to an exit at the map edge, and a 3-car freight train on it brings materials in from off the map and unloads them at the town's freight station. None of these lines shares running track with another, so no train can deadlock another. There is no goal, building is free, and the game saves and resumes like any other. The map is the one for that seed when everything fits there; otherwise it is the next map where it does.
+
+`?showcase=developed` is the same map and lines with the towns already grown, built round the track and stations by the ordinary growth rules: one town is a city with a core of 3–4 storey blocks, the rest range from good-sized towns down to villages, and which town becomes the city depends on the seed. The trains carry on as usual, so the towns keep growing.
 
 ## Controls
 
