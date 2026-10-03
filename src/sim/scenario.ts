@@ -1,10 +1,10 @@
 import { DIRS, type Dir, E, N, S, W, bit } from "./dir";
-import { FACTORY_CATCHMENT, FACTORY_SIZE, type Factory, distanceToFactory } from "./industry";
+import { FACTORY_CATCHMENT, FACTORY_SIZE, type Factory, OFF_MAP_MINUTES, distanceToFactory } from "./industry";
 import { createRng } from "./rng";
 import { deserializeWorld, serializeWorld } from "./save";
 import { generateTerrain } from "./terrain";
 import { MINUTES_PER_DAY } from "./time";
-import { MAX_CARS } from "./train";
+import { MAX_CARS, TRAIN_SPEED } from "./train";
 import {
   type Axis,
   CATCHMENT,
@@ -676,8 +676,30 @@ function factoryStation(world: World, factory: Factory, toward: { x: number; y: 
 
 /** Minutes a showcase freight train waits to load at a factory, which makes 10 t an hour. */
 const FACTORY_LOAD_DWELL = 30;
-/** Minutes it waits at an interchange, which fills in bursts as the Main Line train unloads. */
-const INTERCHANGE_LOAD_DWELL = 10;
+/** Roughly how many times a factory's output the depot's interchange receives. */
+const INTERCHANGE_SUPPLY = 2;
+
+/**
+ * Longest gap, in minutes, between the Main Line train's calls at `depot`: out to the farther exit,
+ * an hour off the map, back, and its stand at the depot. A train that waits this long at the
+ * interchange is sure to catch a delivery each time, so the towns on its round share them fairly.
+ */
+function mainLineGap(world: World, depot: Station): number {
+  const dist = new Map<number, number>(depot.tiles.map((t) => [t, 0]));
+  const queue = [...depot.tiles];
+  let farthest = 0;
+  for (let i = 0; i < queue.length; i++) {
+    const t = queue[i]!;
+    for (const d of DIRS) {
+      const n = world.neighbor(t, d);
+      if (n < 0 || !world.mainLine.has(n) || dist.has(n) || (world.track[t]! & bit(d)) === 0) continue;
+      dist.set(n, dist.get(t)! + 1);
+      queue.push(n);
+      if (world.stations.get(world.stationOf[n]!)?.exit != null) farthest = Math.max(farthest, dist.get(n)!);
+    }
+  }
+  return Math.ceil((2 * farthest) / TRAIN_SPEED + OFF_MAP_MINUTES + DEPOT_DWELL);
+}
 
 /** A freight station taking materials from `depot`, as near `toward` as it can be, serving no town. */
 function interchangeStation(world: World, depot: Station, toward: { x: number; y: number }): Station | null {
@@ -725,13 +747,18 @@ function startFreight(world: World): { unserved: Town[]; passenger: Set<number> 
     const station = interchangeStation(world, depot, nearestTown(dx, dy));
     if (station) sources.push(station);
   }
-  // Each town goes to its nearest factory; a town no branch reaches from there tries the next.
+  // Each town goes to the source nearest it for what it supplies: the interchange gets about twice
+  // what a factory makes, so it counts as half as far and takes more of the towns. A town no
+  // branch reaches from there tries the next.
   const served = new Map<number, Station[]>();
   const nets = sources.map(() => new Set<number>());
   const unserved: Town[] = [];
   for (const town of towns) {
     const order = sources
-      .map((src, i) => ({ src, i, dist: Math.hypot(centre(src)[0] - town.x, centre(src)[1] - town.y) }))
+      .map((src, i) => {
+        const reach = Math.hypot(centre(src)[0] - town.x, centre(src)[1] - town.y);
+        return { src, i, dist: src.factoryId === null ? reach / INTERCHANGE_SUPPLY : reach };
+      })
       .sort((a, b) => a.dist - b.dist);
     let joined = false;
     for (const { src, i } of order) {
@@ -744,6 +771,10 @@ function startFreight(world: World): { unserved: Town[]; passenger: Set<number> 
     }
     if (!joined) unserved.push(town);
   }
+  const loadDwell = (src: Station) => {
+    const depot = world.depotNear(src.tiles);
+    return src.factoryId === null && depot ? mainLineGap(world, depot) : FACTORY_LOAD_DWELL;
+  };
   for (const [i, stations] of served) {
     const src = sources[i]!;
     const train = built(world.addTrain(src.id, MAX_CARS, "freight"));
@@ -751,7 +782,7 @@ function startFreight(world: World): { unserved: Town[]; passenger: Set<number> 
       world.setTimetable(
         train.id,
         stations.flatMap((s) => [
-          { stationId: src.id, dwell: src.factoryId !== null ? FACTORY_LOAD_DWELL : INTERCHANGE_LOAD_DWELL, departures: [], freight: "load" as const },
+          { stationId: src.id, dwell: loadDwell(src), departures: [], freight: "load" as const },
           { stationId: s.id, dwell: SHOWCASE_DWELL, departures: [], freight: "unload" as const },
         ]),
       ),
