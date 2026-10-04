@@ -275,3 +275,68 @@ function mast(g: Graphics, b: Box, h: number): void {
   g.moveTo(mx, my).lineTo(mx, my - 16).stroke({ width: 1.5, color: paint(MAST) });
   g.circle(mx, my - 16, 1.5).fill(0xd8433b);
 }
+
+/** A business's sign colour, kept bright at night (a lit sign). */
+const SIGN: Record<"shop" | "hotel" | "office", Rgb> = { shop: 0xe94f3d, hotel: 0xf2b134, office: 0x2f7fd8 };
+
+/**
+ * A business of the player's at (x, y), its north corner: a shop with a striped awning, a hotel
+ * with a sign band round its top, or a 2×2 office tower with a company panel. Drawn with the night
+ * colours and lit windows when `nightTint` is given, like the town's buildings.
+ */
+export function drawBusiness(g: Graphics, x: number, y: number, kind: "shop" | "hotel" | "office", nightTint?: Rgb): void {
+  night = nightTint !== undefined;
+  paint = nightTint === undefined ? (c) => c : (c) => multiply(c, nightTint);
+  try {
+    if (kind === "shop") shop(g, x, y);
+    else if (kind === "hotel") hotel(g, x, y);
+    else office(g, x, y);
+  } finally {
+    night = false;
+    paint = (c) => c;
+  }
+}
+
+function shop(g: Graphics, x: number, y: number): void {
+  const b: Box = { x0: x + 0.12, y0: y + 0.12, x1: x + 0.88, y1: y + 0.88 };
+  const h = 11;
+  block(g, b, 0, h, 0xf1e6d2, FLAT_ROOF);
+  windows(g, b, 0, h, h, 2, 0x9fc3dc);
+  // A striped awning out over the lit front, and a sign above it.
+  const stripes = 6;
+  for (let i = 0; i < stripes; i++) {
+    const u0 = b.x0 + ((b.x1 - b.x0) * i) / stripes;
+    const u1 = b.x0 + ((b.x1 - b.x0) * (i + 1)) / stripes;
+    g.poly([...at(u0, b.y1, h - 2), ...at(u1, b.y1, h - 2), ...at(u1, b.y1 + 0.12, h - 5), ...at(u0, b.y1 + 0.12, h - 5)]).fill(
+      paint(i % 2 === 0 ? SIGN.shop : 0xfaf6ee),
+    );
+  }
+  const mid = (b.x0 + b.x1) / 2;
+  g.poly([...at(mid - 0.2, b.y1, h), ...at(mid + 0.2, b.y1, h), ...at(mid + 0.2, b.y1, h + 4), ...at(mid - 0.2, b.y1, h + 4)]).fill(SIGN.shop);
+}
+
+function hotel(g: Graphics, x: number, y: number): void {
+  const b: Box = { x0: x + 0.1, y0: y + 0.1, x1: x + 0.9, y1: y + 0.9 };
+  const h = 5 * STOREY;
+  block(g, b, 0, h, 0xe8dcc4, FLAT_ROOF);
+  windows(g, b, 0, h - 4, STOREY, 1.8, 0x5d7a92);
+  // A gold band round the top, its sign.
+  block(g, b, h - 4, h, SIGN.hotel, FLAT_ROOF);
+  if (!night) return;
+  // Lit at night: the band again, unshaded.
+  g.poly([...at(b.x0, b.y1, h - 4), ...at(b.x1, b.y1, h - 4), ...at(b.x1, b.y1, h), ...at(b.x0, b.y1, h)]).fill(SIGN.hotel);
+}
+
+function office(g: Graphics, x: number, y: number): void {
+  const podium: Box = { x0: x + 0.08, y0: y + 0.08, x1: x + 1.92, y1: y + 1.92 };
+  block(g, podium, 0, STOREY, 0xc9ccd0, FLAT_ROOF);
+  windows(g, podium, 0, STOREY, STOREY, 1.2, 0x4a5a6a);
+  const tower: Box = { x0: x + 0.3, y0: y + 0.3, x1: x + 1.7, y1: y + 1.7 };
+  const h = 9 * STOREY;
+  block(g, tower, STOREY, h, 0x7ea7c9, shade(0x7ea7c9, 0.75));
+  windows(g, tower, STOREY, h, 6, 1.4, shade(0x7ea7c9, 1.18));
+  // The company's panel near the top of the lit face.
+  const mid = (tower.x0 + tower.x1) / 2;
+  g.poly([...at(mid - 0.25, tower.y1, h - 12), ...at(mid + 0.25, tower.y1, h - 12), ...at(mid + 0.25, tower.y1, h - 3), ...at(mid - 0.25, tower.y1, h - 3)]).fill(SIGN.office);
+  rooftop(g, tower, h, hasher(x * 1000 + y));
+}

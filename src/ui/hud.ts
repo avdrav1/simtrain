@@ -24,6 +24,7 @@ import { SHOWCASE_FUNDS } from "../sim/scenario";
 import { Coach, type Target, type TourStop } from "./coach";
 import { type LineReport, formatMinutes, lineReport } from "./lines";
 import { MODELS, type ModelId, defaultModel, modelSummary, modelsOf } from "../sim/models";
+import { BUSINESSES, BUSINESS_KINDS, type BusinessKind } from "../sim/business";
 import { type Objectives, type Step, type StepAction, objectives, playerStations } from "./objectives";
 import { MAX_SEED, MONEY_PRESETS, type ScenarioChoice, type ScenarioMode, parseMoney, parseSeed, scenarioQuery } from "./scenario";
 
@@ -33,6 +34,7 @@ const TOOLS: Array<{ tool: Tool; label: string; key: string }> = [
   { tool: "station", label: "Station", key: "S" },
   { tool: "bulldoze", label: "Bulldoze", key: "B" },
   { tool: "signal", label: "Signal", key: "G" },
+  { tool: "business", label: "Business", key: "H" },
   { tool: "train", label: "Train", key: "N" },
 ];
 const SPEEDS = [1, 2, 4, 8];
@@ -110,6 +112,7 @@ export class Hud {
   /** Turns the next station: its platform direction and, for freight, the side of its yard. */
   private readonly turnButton: HTMLButtonElement;
   private readonly stationKindSelect: HTMLSelectElement;
+  private readonly businessSelect: HTMLSelectElement;
   private readonly carsSelect: HTMLSelectElement;
   private readonly kindSelect: HTMLSelectElement;
   private readonly modelSelect: HTMLSelectElement;
@@ -182,6 +185,12 @@ export class Hud {
       [el("option", { value: "passenger" }, ["Passenger station"]), el("option", { value: "freight" }, ["Freight station"])],
     );
     this.stationKindSelect.value = ui.stationKind;
+    this.businessSelect = el(
+      "select",
+      { title: "Kind of business", onchange: () => (ui.businessKind = this.businessSelect.value as BusinessKind) },
+      BUSINESS_KINDS.map((k) => el("option", { value: k }, [`${BUSINESSES[k].name} ${formatMoney(BUSINESSES[k].price)}`])),
+    );
+    this.businessSelect.value = ui.businessKind;
     this.carsSelect = el(
       "select",
       { title: "Cars per new train", onchange: () => (ui.cars = Number(this.carsSelect.value)) },
@@ -201,6 +210,7 @@ export class Hud {
     toolbar.append(
       el("span", { className: "sep" }),
       this.stationKindSelect,
+      this.businessSelect,
       this.turnButton,
       this.kindSelect,
       this.modelSelect,
@@ -782,6 +792,7 @@ export class Hud {
       this.ui.stationKind === "freight" ? `Station ${axisArrow}, yard ${YARD_ARROWS[yard]} (R)` : `Station ${axisArrow} (R)`;
     this.turnButton.hidden = this.ui.tool !== "station";
     this.stationKindSelect.hidden = this.ui.tool !== "station";
+    this.businessSelect.hidden = this.ui.tool !== "business";
     if (this.stationKindSelect.value !== this.ui.stationKind) this.stationKindSelect.value = this.ui.stationKind;
     if (this.kindSelect.value !== this.ui.trainKind) this.kindSelect.value = this.ui.trainKind;
     this.carsSelect.hidden = this.ui.tool !== "train";
@@ -826,6 +837,7 @@ export class Hud {
     if (sel?.kind === "train" && !this.world.trains.some((t) => t.id === sel.id)) this.controller.select(null);
     if (sel?.kind === "station" && !this.world.stations.has(sel.id)) this.controller.select(null);
     if (sel?.kind === "factory" && !this.world.factories.some((f) => f.id === sel.id)) this.controller.select(null);
+    if (sel?.kind === "business" && !this.world.businesses.some((b) => b.id === sel.id)) this.controller.select(null);
     if (sel?.kind === "finances" && this.world.money === null) this.controller.select(null);
     const current = this.ui.selection;
     const key = current ? `${current.kind}:${current.id}:${this.world.version}` : "";
@@ -838,6 +850,7 @@ export class Hud {
       if (current?.kind === "station") this.buildStationPanel(current.id);
       if (current?.kind === "factory") this.buildFactoryPanel(current.id);
       if (current?.kind === "town") this.buildTownPanel(current.id);
+      if (current?.kind === "business") this.buildBusinessPanel(current.id);
       if (current?.kind === "finances") this.buildFinancesPanel();
       if (current?.kind === "lines") this.buildLinesPanel();
       if (current) {
@@ -1157,13 +1170,14 @@ export class Hud {
     const rows: Array<[string, (l: Ledger) => number]> = [
       ["Fares", (l) => l.fares],
       ["Freight delivered", (l) => l.freight],
+      ["Businesses", (l) => l.business],
       ["Running trains", (l) => -l.running],
       ["Upkeep", (l) => -l.upkeep],
       ["Loan interest", (l) => -l.interest],
     ];
     const cells = rows.map(([label]) => [el("td", {}, [label]), el("td"), el("td")] as const);
     const profit = [el("td", {}, ["Running profit"]), el("td"), el("td")] as const;
-    const building = [el("td", {}, ["Building and trains"]), el("td"), el("td")] as const;
+    const building = [el("td", {}, ["Building, trains and businesses"]), el("td"), el("td")] as const;
     const loanLine = el("p", { className: "status" });
     const money = (td: HTMLElement, n: number) => {
       td.textContent = formatMoney(n);
@@ -1440,11 +1454,26 @@ export class Hud {
             ? `Growing at full pace with materials: one building job every ${BUILD_INTERVAL} minutes.`
             : `Growing at half pace with materials: better service would double it.`;
     };
+    const owned = world.businesses.filter((b) => b.townId === id);
     this.panel.append(
       el("h2", {}, [town.name]),
       status,
       facts,
       growth,
+      ...(owned.length === 0
+        ? []
+        : [
+            el("h3", {}, ["Your businesses here"]),
+            el(
+              "ul",
+              {},
+              owned.map((b) =>
+                el("li", {}, [
+                  el("button", { className: "link", onclick: () => this.controller.select({ kind: "business", id: b.id }) }, [BUSINESSES[b.kind].name]),
+                ]),
+              ),
+            ),
+          ]),
       el("p", { className: "hint" }, [
         stations.length === 0
           ? "No passenger station yet: build one inside the outline round the town and its people start taking trains."
@@ -1472,6 +1501,49 @@ export class Hud {
     const depot = this.world.depotNear(station.tiles);
     if (station.kind !== "freight" || !depot) return [];
     return [el("p", { className: "hint" }, ["Takes the materials the railway unloads at ", link(depot), "."])];
+  }
+
+  private buildBusinessPanel(id: number): void {
+    const world = this.world;
+    const business = world.businesses.find((b) => b.id === id);
+    if (!business) return;
+    const type = BUSINESSES[business.kind];
+    const town = world.towns.find((t) => t.id === business.townId);
+    const status = el("div", { className: "status" });
+    const facts = el("p", { className: "meta" });
+    const value = el("p", { className: "meta" });
+    const sell = el("button", {
+      onclick: () => {
+        const price = world.money === null ? null : world.businessValue(business);
+        const result = world.sellBusiness(business.id);
+        if (!result.ok) {
+          this.controller.refuse(result.reason);
+          return;
+        }
+        this.controller.say(`Sold the ${type.name.toLowerCase()}${price === null ? "" : ` for ${formatMoney(price)}`}`);
+        this.controller.sound.play("coin");
+        this.controller.select(null);
+      },
+    }, ["Sell"]);
+    this.live = () => {
+      const station = world.businessStation(business.tiles);
+      status.textContent = station ? `Earns from riders arriving at ${station.name}` : "No station of yours nearby: it only costs its upkeep";
+      facts.textContent =
+        world.money === null
+          ? "Building is free here, so it earns nothing"
+          : `Last hour ${formatMoney(business.lastHour)} · today ${formatMoney(business.earnedToday)} · yesterday ${formatMoney(business.earnedYesterday)}, after ${formatMoney(type.upkeep)} an hour upkeep`;
+      value.textContent = world.money === null ? "" : `Worth ${formatMoney(world.businessValue(business))} (bought for ${formatMoney(type.price)})`;
+    };
+    this.panel.append(
+      el("h2", {}, [`${type.name}${town ? ` in ${town.name}` : ""}`]),
+      status,
+      facts,
+      value,
+      el("p", { className: "hint" }, [
+        `${type.blurb}. Busier stations pay more, and businesses of the same kind at one station share its riders. It is worth more as ${town?.name ?? "the town"} grows and is well served, less if it shrinks.`,
+      ]),
+      el("div", { className: "actions" }, [sell]),
+    );
   }
 
   private buildFactoryPanel(id: number): void {

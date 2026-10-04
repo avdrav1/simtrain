@@ -5,15 +5,17 @@ import { CAR_LENGTH, type TrainKind, pointBehindHead } from "../sim/train";
 import { type Axis, COSTS, World, trainCost } from "../sim/world";
 import { runningCost } from "../sim/economy";
 import { MODELS, type ModelId, modelSummary } from "../sim/models";
+import { BUSINESSES, type BusinessKind } from "../sim/business";
 import { formatMoney } from "./format";
 import type { Sound } from "./sound";
 
-export type Tool = "select" | "track" | "station" | "signal" | "bulldoze" | "train";
+export type Tool = "select" | "track" | "station" | "signal" | "business" | "bulldoze" | "train";
 export type Selection =
   | { kind: "train"; id: number }
   | { kind: "station"; id: number }
   | { kind: "factory"; id: number }
   | { kind: "town"; id: number }
+  | { kind: "business"; id: number }
   | { kind: "finances"; id: 0 }
   | { kind: "lines"; id: 0 }
   | null;
@@ -28,6 +30,8 @@ export interface UiState {
   trainKind: TrainKind;
   /** Model chosen for new trains of each kind. */
   models: Record<TrainKind, ModelId>;
+  /** What the Business tool builds. */
+  businessKind: BusinessKind;
   speed: number;
   paused: boolean;
   selection: Selection;
@@ -44,7 +48,7 @@ const PICK_RADIUS = 0.7;
 /** Screen pixels a finger may wander and still count as a tap rather than a drag. */
 const TAP_SLOP = 10;
 
-export const TOOL_KEYS: Record<string, Tool> = { q: "select", t: "track", s: "station", g: "signal", b: "bulldoze", n: "train" };
+export const TOOL_KEYS: Record<string, Tool> = { q: "select", t: "track", s: "station", g: "signal", b: "bulldoze", n: "train", h: "business" };
 
 /** Orientations R cycles through: platform axis and, for a freight station, the side its yard is on. */
 export const STATION_TURNS: ReadonlyArray<{ axis: Axis; yard: Dir }> = [
@@ -196,8 +200,20 @@ export class Controller {
         if (reason) hint = reason;
         break;
       }
+      case "business": {
+        const type = BUSINESSES[this.ui.businessKind];
+        hint = `${type.name} ${formatMoney(type.price)}, ${formatMoney(type.upkeep)} an hour to keep: ${type.blurb.toLowerCase()}. Shaded land is near enough a station`;
+        if (!hover) break;
+        preview = world.businessTiles(hover.x, hover.y, this.ui.businessKind) ?? [];
+        const reason = world.checkBusiness(hover.x, hover.y, this.ui.businessKind);
+        previewValid = reason === null;
+        const station = world.businessStation(preview);
+        if (reason) hint = reason;
+        else if (station) hint = `${type.name} ${formatMoney(type.price)} by ${station.name}`;
+        break;
+      }
       case "bulldoze":
-        hint = "Demolition is free, but nothing is refunded";
+        hint = "Demolition is free, but nothing is refunded; your businesses are sold for what they are worth";
         break;
       case "select":
         break;
@@ -209,6 +225,7 @@ export class Controller {
       preview,
       previewValid,
       showCatchments: this.ui.tool === "station",
+      showBusinessLand: this.ui.tool === "business",
       selectedTrainId: sel?.kind === "train" ? sel.id : null,
       selectedStationId: sel?.kind === "station" ? sel.id : null,
       selectedFactoryId: sel?.kind === "factory" ? sel.id : null,
@@ -253,6 +270,9 @@ export class Controller {
       case "signal":
         this.placeSignal(tile);
         return;
+      case "business":
+        this.placeBusiness(tile);
+        return;
       case "bulldoze":
         this.bulldozing = true;
         this.lastBulldozed = -1;
@@ -273,6 +293,17 @@ export class Controller {
     }
     this.say("Signal placed: trains wait here while the track beyond it has a train in it");
     this.sound.play("tick");
+  }
+
+  private placeBusiness(tile: { x: number; y: number } | null): void {
+    if (!tile) return;
+    const result = this.world.placeBusiness(tile.x, tile.y, this.ui.businessKind);
+    if (!result.ok) {
+      this.refuse(result.reason);
+      return;
+    }
+    this.say(`Bought a ${BUSINESSES[result.value.kind].name.toLowerCase()}: it earns from riders arriving by ${this.world.businessStation(result.value.tiles)?.name ?? "its station"}`);
+    this.sound.play("station");
   }
 
   private placeStation(tile: { x: number; y: number } | null): void {
@@ -389,6 +420,9 @@ export class Controller {
       case "signal":
         this.placeSignal(tile);
         break;
+      case "business":
+        this.placeBusiness(tile);
+        break;
       case "train":
         this.placeTrain(tile);
         break;
@@ -460,10 +494,17 @@ export class Controller {
     const index = this.world.index(tile.x, tile.y);
     if (index === this.lastBulldozed) return;
     this.lastBulldozed = index;
+    const business = this.world.businesses.find((b) => b.id === this.world.businessOf[index]);
+    const value = business && this.world.money !== null ? this.world.businessValue(business) : null;
     const result = this.world.bulldoze(tile.x, tile.y);
     if (!result.ok) {
       this.refuse(result.reason);
       return;
+    }
+    if (result.value === "business" && business) {
+      this.say(`Sold the ${BUSINESSES[business.kind].name.toLowerCase()}${value === null ? "" : ` for ${formatMoney(value)}`}`);
+      this.sound.play("coin");
+      if (this.ui.selection?.kind === "business") this.select(null);
     }
     if (result.value !== "nothing") this.sound.play("bulldoze");
     if (result.value === "station" && this.ui.selection?.kind === "station") this.select(null);
@@ -489,8 +530,11 @@ export class Controller {
     const stationId = tile >= 0 ? Math.max(this.world.stationOf[tile]!, this.world.yardOf[tile]!) : -1;
     const factoryId = tile >= 0 ? this.world.factoryOf[tile]! : -1;
     const townId = tile >= 0 ? this.world.buildingOf[tile]! : -1;
+    const businessId = tile >= 0 ? this.world.businessOf[tile]! : -1;
     this.select(
-      stationId >= 0
+      businessId >= 0
+        ? { kind: "business", id: businessId }
+        : stationId >= 0
         ? { kind: "station", id: stationId }
         : factoryId >= 0
           ? { kind: "factory", id: factoryId }

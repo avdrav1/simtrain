@@ -91,17 +91,19 @@ export interface Ledger {
   running: number;
   upkeep: number;
   interest: number;
-  /** Spent on building and buying trains, less refunds for trains sold. */
+  /** Spent on building and buying trains and businesses, less refunds for trains and businesses sold. */
   building: number;
+  /** Businesses' earnings less their upkeep. */
+  business: number;
 }
 
 export function emptyLedger(): Ledger {
-  return { fares: 0, freight: 0, running: 0, upkeep: 0, interest: 0, building: 0 };
+  return { fares: 0, freight: 0, running: 0, upkeep: 0, interest: 0, building: 0, business: 0 };
 }
 
 /** What a day's running of the railway made or lost: takings less running costs, upkeep and interest. */
 export function operatingProfit(l: Ledger): number {
-  return l.fares + l.freight - l.running - l.upkeep - l.interest;
+  return l.fares + l.freight + l.business - l.running - l.upkeep - l.interest;
 }
 
 /** What a train did at one of its stops in a day: riders (or tonnes, for freight) on and off. */

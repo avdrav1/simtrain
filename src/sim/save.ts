@@ -42,7 +42,8 @@ const trainDay = z.object({
   running: money,
   stops: z.record(z.string(), z.object({ on: count, off: count })),
 });
-const ledger = z.object({ fares: money, freight: money, running: money, upkeep: money, interest: money, building: money });
+// `business` is missing from games saved before businesses.
+const ledger = z.object({ fares: money, freight: money, running: money, upkeep: money, interest: money, building: money, business: money.default(0) });
 
 const saveSchema = z.object({
   format: z.literal(SAVE_FORMAT),
@@ -57,6 +58,23 @@ const saveSchema = z.object({
   time: minutes,
   nextStationId: z.number().int().positive(),
   nextTrainId: z.number().int().positive(),
+  // Missing from games saved before businesses, along with the businesses themselves.
+  nextBusinessId: z.number().int().positive().default(1),
+  businesses: z
+    .array(
+      z.object({
+        id: z.number().int().positive(),
+        kind: z.enum(["shop", "hotel", "office"]),
+        x: z.number().int().nonnegative(),
+        y: z.number().int().nonnegative(),
+        townId: z.number().int().positive(),
+        boughtPopulation: count,
+        lastHour: z.number().int(),
+        earnedToday: z.number().int(),
+        earnedYesterday: z.number().int(),
+      }),
+    )
+    .default([]),
   money: z.number().int().nullable(),
   loan: count,
   ledger: z.object({ today: ledger, yesterday: ledger }),
@@ -111,6 +129,7 @@ const saveSchema = z.object({
       stock: tonnes.max(STOCKPILE_CAPACITY),
       // `to` is missing from games saved before riders had destinations: they take any train to another town.
       waiting: z.array(z.object({ count, since: minutes, to: z.number().int().positive().nullable().default(null) })),
+      arrived: z.object({ riders: count, riderTiles: z.number().nonnegative() }).default(() => ({ riders: 0, riderTiles: 0 })),
       exit: dir.nullable(),
     }),
   ),
@@ -174,6 +193,18 @@ export function serializeWorld(world: World): SaveData {
     time: world.time,
     nextStationId: world.nextStationId,
     nextTrainId: world.nextTrainId,
+    nextBusinessId: world.nextBusinessId,
+    businesses: world.businesses.map((b) => ({
+      id: b.id,
+      kind: b.kind,
+      x: b.x,
+      y: b.y,
+      townId: b.townId,
+      boughtPopulation: b.boughtPopulation,
+      lastHour: b.lastHour,
+      earnedToday: b.earnedToday,
+      earnedYesterday: b.earnedYesterday,
+    })),
     money: world.money,
     loan: world.loan,
     ledger: { today: { ...world.ledger.today }, yesterday: { ...world.ledger.yesterday } },
@@ -207,6 +238,7 @@ export function serializeWorld(world: World): SaveData {
       factoryId: s.factoryId,
       stock: s.stock,
       waiting: s.waiting.map((g) => ({ ...g })),
+      arrived: { ...s.arrived },
       exit: s.exit,
     })),
     trains: world.trains.map((t) => ({
@@ -339,7 +371,7 @@ export function deserializeWorld(json: unknown): Result<World> {
     }
     if (s.kind !== "passenger" && s.waiting.length > 0) return damaged(`${s.name} has riders but is not a passenger station`);
     if (s.waiting.some((g) => g.to !== null && !townExists(g.to))) return damaged(`${s.name} has riders bound for a missing town`);
-    const station: Station = { ...s, tiles: [...s.tiles], yard: [...s.yard], waiting: s.waiting.map((g) => ({ ...g })) };
+    const station: Station = { ...s, tiles: [...s.tiles], yard: [...s.yard], waiting: s.waiting.map((g) => ({ ...g })), arrived: { ...s.arrived } };
     for (const t of station.tiles) {
       if (world.stationOf[t] !== -1 || world.yardOf[t] !== -1) return damaged(`${s.name} overlaps another station`);
       if (edgesOf(world.track[t]!).some((d) => axisOf(d) !== s.axis)) return damaged(`${s.name} has track branching off it`);
@@ -404,6 +436,20 @@ export function deserializeWorld(json: unknown): Result<World> {
   if (!data.signals.every((t) => inMap(t) && world.track[t] !== 0 && world.stationOf[t] === -1)) return damaged("a signal is off the track");
   for (const t of data.signals) world.signals.add(t);
   if (data.goal && !data.goal.connected.every((id) => townExists(id))) return damaged("goal names a missing town");
+  for (const b of data.businesses) {
+    const tiles = world.businessTiles(b.x, b.y, b.kind);
+    if (!tiles) return damaged("a business is off the map");
+    if (!townExists(b.townId)) return damaged("a business stands in a missing town");
+    if (world.businesses.some((o) => o.id === b.id) || b.id >= data.nextBusinessId) return damaged("business ids are mixed up");
+    for (const t of tiles) {
+      if (world.businessOf[t] !== -1 || world.buildingOf[t] !== -1 || world.factoryOf[t] !== -1 || world.stationOf[t] !== -1 || world.yardOf[t] !== -1 || world.track[t] !== 0) {
+        return damaged("a business overlaps something else");
+      }
+      world.businessOf[t] = b.id;
+    }
+    world.businesses.push({ ...b, tiles });
+  }
+  world.nextBusinessId = data.nextBusinessId;
   world.time = data.time;
   world.money = data.money;
   world.loan = data.loan;

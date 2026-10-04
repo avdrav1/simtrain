@@ -36,6 +36,7 @@ import {
   distanceToFactory,
 } from "./industry";
 import { MODELS, type ModelId, defaultModel } from "./models";
+import { type Arrivals, BUSINESSES, BUSINESS_REACH, type BusinessKind, hourlyIncome, saleValue } from "./business";
 import type { RouteStep } from "./route";
 import type { Terrain } from "./terrain";
 import { MINUTES_PER_DAY, minuteOfDay, nextDeparture } from "./time";
@@ -120,6 +121,8 @@ export interface Station {
   stock: number;
   /** Riders waiting on a passenger station's platform, oldest first, by the time they arrived. */
   waiting: WaitingGroup[];
+  /** Riders who got off here so far this hour, and the tiles they rode: what businesses beside it earn from. */
+  arrived: Arrivals;
   /**
    * Set exactly on exits (kind "exit"), the stations where a line runs off the map: the direction it
    * leaves by. Trains that berth here leave the map and come back OFF_MAP_MINUTES later, freight
@@ -152,6 +155,24 @@ export interface Town {
   lostToday: number;
   /** When its rating last fell below RATING_SHRINK, while it stays there. */
   poorSince: number | null;
+}
+
+/** A business the player owns beside one of their passenger stations (see business.ts). */
+export interface Business {
+  id: number;
+  kind: BusinessKind;
+  /** North corner of its footprint. */
+  x: number;
+  y: number;
+  tiles: number[];
+  /** Town whose land it stands on, fixed when it is bought. */
+  townId: number;
+  /** That town's people when it was bought; its sale value follows the town from there. */
+  boughtPopulation: number;
+  /** Earned less upkeep: in the last full hour, today so far, and yesterday. */
+  lastHour: number;
+  earnedToday: number;
+  earnedYesterday: number;
 }
 
 /** Riders who came to a station together, bound for town `to` (null: any other town, from older saves). */
@@ -216,12 +237,15 @@ export class World implements TrainWorld {
   readonly factoryOf: Int32Array;
   /** Freight station id per tile of its yard, -1 when none. */
   readonly yardOf: Int32Array;
+  /** Business id per tile it covers, -1 when none. */
+  readonly businessOf: Int32Array;
   /** Storeys of the building on each tile, 0 where there is none. */
   readonly buildingLevel: Uint8Array;
   readonly stations = new Map<number, Station>();
   readonly towns: Town[] = [];
   readonly factories: Factory[] = [];
   readonly trains: Train[] = [];
+  readonly businesses: Business[] = [];
   /** Tiles of the railway's main line; their track cannot be bulldozed, though it can be built onto. */
   readonly mainLine = new Set<number>();
   /** Tiles with a signal on them: straight pieces of the player's track. */
@@ -255,6 +279,7 @@ export class World implements TrainWorld {
   /** Next ids to hand out. Public only so save.ts can restore them; ids are never reused. */
   nextStationId = 1;
   nextTrainId = 1;
+  nextBusinessId = 1;
 
   constructor(width: number, height: number, terrain?: Terrain[]) {
     this.width = width;
@@ -266,6 +291,7 @@ export class World implements TrainWorld {
     this.buildingOf = new Int32Array(width * height).fill(-1);
     this.factoryOf = new Int32Array(width * height).fill(-1);
     this.yardOf = new Int32Array(width * height).fill(-1);
+    this.businessOf = new Int32Array(width * height).fill(-1);
     this.buildingLevel = new Uint8Array(width * height);
   }
 
@@ -379,7 +405,7 @@ export class World implements TrainWorld {
       for (let ox = 0; ox < FACTORY_SIZE; ox++) {
         const tile = this.index(x + ox, y + oy);
         if (tile < 0) throw new Error(`factory ${name} is off the map`);
-        if (this.terrain[tile] === "water" || this.buildingOf[tile] !== -1 || this.factoryOf[tile] !== -1) {
+        if (this.terrain[tile] === "water" || this.buildingOf[tile] !== -1 || this.factoryOf[tile] !== -1 || this.businessOf[tile] !== -1) {
           throw new Error(`factory ${name} is not on clear ground`);
         }
         tiles.push(tile);
@@ -459,7 +485,140 @@ export class World implements TrainWorld {
     if (factoryId >= 0) return `Cannot build over ${this.factories.find((f) => f.id === factoryId)?.name ?? "a factory"}`;
     const yardId = this.yardOf[tile]!;
     if (yardId >= 0) return `Cannot build over the yard of ${this.stations.get(yardId)?.name ?? "a station"}`;
+    const business = this.businesses.find((b) => b.id === this.businessOf[tile]);
+    if (business) return `Cannot build over your ${BUSINESSES[business.kind].name.toLowerCase()}; bulldoze it to sell it first`;
     return null;
+  }
+
+  // ---- businesses ----
+
+  /** Footprint of a business of `kind` with its north corner at (x, y), or null off the map. */
+  businessTiles(x: number, y: number, kind: BusinessKind): number[] | null {
+    const size = BUSINESSES[kind].size;
+    const tiles: number[] = [];
+    for (let oy = 0; oy < size; oy++) {
+      for (let ox = 0; ox < size; ox++) {
+        const tile = this.index(x + ox, y + oy);
+        if (tile < 0) return null;
+        tiles.push(tile);
+      }
+    }
+    return tiles;
+  }
+
+  /** The player's passenger station a business on `tiles` would serve: the nearest within reach, if any. */
+  businessStation(tiles: readonly number[]): Station | undefined {
+    let best: { station: Station; dist: number } | undefined;
+    for (const station of this.stations.values()) {
+      if (station.kind !== "passenger" || this.onMainLine(station)) continue;
+      for (const a of tiles) {
+        for (const b of station.tiles) {
+          const dist = Math.hypot((a % this.width) - (b % this.width), Math.floor(a / this.width) - Math.floor(b / this.width));
+          if (dist <= BUSINESS_REACH && (!best || dist < best.dist)) best = { station, dist };
+        }
+      }
+    }
+    return best?.station;
+  }
+
+  /** Why a business of `kind` can't go at (x, y), or null if it can. */
+  checkBusiness(x: number, y: number, kind: BusinessKind): string | null {
+    const tiles = this.businessTiles(x, y, kind);
+    if (!tiles) return "It must fit on the map";
+    for (const tile of tiles) {
+      if (this.terrain[tile] === "water") return "Cannot build on water";
+      const reason = this.buildingReason(tile);
+      if (reason) return reason;
+      if (this.stationOf[tile] !== -1) return "A station is in the way";
+      if (this.track[tile] !== 0) return "Track is in the way";
+    }
+    const station = this.businessStation(tiles);
+    if (!station || station.townId === null) return `Businesses go within ${BUSINESS_REACH} tiles of one of your passenger stations in a town`;
+    return this.unaffordable(BUSINESSES[kind].price);
+  }
+
+  placeBusiness(x: number, y: number, kind: BusinessKind): Result<Business> {
+    const reason = this.checkBusiness(x, y, kind);
+    if (reason) return fail(reason);
+    const tiles = this.businessTiles(x, y, kind)!;
+    const town = this.towns.find((t) => t.id === this.businessStation(tiles)!.townId)!;
+    const business: Business = {
+      id: this.nextBusinessId++,
+      kind,
+      x,
+      y,
+      tiles,
+      townId: town.id,
+      boughtPopulation: this.population(town),
+      lastHour: 0,
+      earnedToday: 0,
+      earnedYesterday: 0,
+    };
+    for (const tile of tiles) {
+      this.businessOf[tile] = business.id;
+      if (this.terrain[tile] === "forest") this.terrain[tile] = "grass";
+    }
+    this.businesses.push(business);
+    this.spend(BUSINESSES[kind].price);
+    this.version++;
+    this.buildingsVersion++;
+    return ok(business);
+  }
+
+  /** What a business would sell for now: its price, by how its town has grown and is served since. */
+  businessValue(business: Business): number {
+    const town = this.towns.find((t) => t.id === business.townId);
+    if (!town) return Math.round(BUSINESSES[business.kind].price * 0.6);
+    return saleValue(business.kind, this.population(town), business.boughtPopulation, serviceOf(town.rating));
+  }
+
+  /** Sells a business for its value and clears its land. Returns what it fetched (nothing where there is no money). */
+  sellBusiness(id: number): Result<number> {
+    const business = this.businesses.find((b) => b.id === id);
+    if (!business) return fail("No such business");
+    const value = this.money === null ? 0 : this.businessValue(business);
+    for (const tile of business.tiles) this.businessOf[tile] = -1;
+    this.businesses.splice(this.businesses.indexOf(business), 1);
+    if (this.money !== null) {
+      this.money += value;
+      this.ledger.today.building -= value;
+    }
+    this.version++;
+    this.buildingsVersion++;
+    return ok(value);
+  }
+
+  /**
+   * On the hour: each business earns from its station's arrivals in the hour just gone (shared with
+   * others of its kind there) and its town, less upkeep; then the stations start counting afresh.
+   */
+  private payBusinesses(): void {
+    const servedBy = new Map<number, Station | undefined>();
+    const sharing = new Map<string, number>();
+    for (const business of this.businesses) {
+      const station = this.businessStation(business.tiles);
+      servedBy.set(business.id, station);
+      if (station) sharing.set(`${station.id}:${business.kind}`, (sharing.get(`${station.id}:${business.kind}`) ?? 0) + 1);
+    }
+    for (const business of this.businesses) {
+      const station = servedBy.get(business.id);
+      const town = this.towns.find((t) => t.id === business.townId);
+      const income = hourlyIncome(
+        business.kind,
+        station ? station.arrived : null,
+        town ? this.population(town) : 0,
+        serviceOf(town?.rating ?? null),
+        station ? sharing.get(`${station.id}:${business.kind}`) : 1,
+      );
+      const net = this.money === null ? 0 : income - BUSINESSES[business.kind].upkeep;
+      if (this.money !== null) {
+        this.money += net;
+        this.ledger.today.business += net;
+      }
+      business.lastHour = net;
+      business.earnedToday += net;
+    }
+    for (const station of this.stations.values()) station.arrived = { riders: 0, riderTiles: 0 };
   }
 
   // ---- track ----
@@ -665,7 +824,7 @@ export class World implements TrainWorld {
   ): Station {
     const along = axis === "x" ? E : S;
     for (let i = 0; i + 1 < tiles.length; i++) this.connect(tiles[i]!, tiles[i + 1]!, along);
-    const station: Station = { id: this.nextStationId++, axis, tiles, stock: 0, waiting: [], ...props };
+    const station: Station = { id: this.nextStationId++, axis, tiles, stock: 0, waiting: [], arrived: { riders: 0, riderTiles: 0 }, ...props };
     for (const tile of tiles) this.stationOf[tile] = station.id;
     for (const tile of station.yard) {
       this.yardOf[tile] = station.id;
@@ -691,9 +850,14 @@ export class World implements TrainWorld {
 
   /** Removes the station on a tile or its yard (leaving its track), or else the track on it. Demolition is free. */
   /** Removes a station first, then a signal, then the track. */
-  bulldoze(x: number, y: number): Result<"station" | "signal" | "track" | "nothing"> {
+  bulldoze(x: number, y: number): Result<"station" | "signal" | "track" | "business" | "nothing"> {
     const tile = this.index(x, y);
     if (tile < 0) return ok("nothing");
+    const business = this.businesses.find((b) => b.id === this.businessOf[tile]);
+    if (business) {
+      const sold = this.sellBusiness(business.id);
+      return sold.ok ? ok("business") : sold;
+    }
     const station = this.stations.get(this.stationOf[tile]!) ?? this.stations.get(this.yardOf[tile]!);
     if (station) {
       if (station.exit !== null) return fail(`${station.name} is where the line leaves the map; it cannot be removed`);
@@ -1234,6 +1398,8 @@ export class World implements TrainWorld {
         const distance = from ? this.stationDistance(from, station) : 0;
         const day = train.stats.today;
         day.earned += this.earn("fares", group.count * fare(distance));
+        station.arrived.riders += group.count;
+        station.arrived.riderTiles += group.count * distance;
         day.riders += group.count;
         tally(day, station.id).off += group.count;
       }
@@ -1336,6 +1502,7 @@ export class World implements TrainWorld {
         town.poorSince = null;
       }
     }
+    this.payBusinesses();
     this.newRiders(at);
   }
 
@@ -1346,6 +1513,10 @@ export class World implements TrainWorld {
       town.lostToday = 0;
     }
     for (const train of this.trains) train.stats = { today: emptyTrainDay(), yesterday: train.stats.today };
+    for (const business of this.businesses) {
+      business.earnedYesterday = business.earnedToday;
+      business.earnedToday = 0;
+    }
     if (this.money === null) return;
     let trackTiles = 0;
     for (let t = 0; t < this.track.length; t++) if (this.track[t] !== 0 && !this.mainLine.has(t)) trackTiles++;
@@ -1527,6 +1698,11 @@ export class World implements TrainWorld {
     this.buildingsVersion++;
   }
 
+  /** Dry land with nothing built on it: where a town could put a new house, or the player a business. */
+  isOpenLand(tile: number): boolean {
+    return this.isOpen(tile);
+  }
+
   /** Whether a town could put a new house on `tile`: dry land with nothing built on it. */
   private isOpen(tile: number): boolean {
     return (
@@ -1535,7 +1711,8 @@ export class World implements TrainWorld {
       this.stationOf[tile] === -1 &&
       this.yardOf[tile] === -1 &&
       this.buildingOf[tile] === -1 &&
-      this.factoryOf[tile] === -1
+      this.factoryOf[tile] === -1 &&
+      this.businessOf[tile] === -1
     );
   }
 

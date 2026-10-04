@@ -67,6 +67,21 @@ Numbers live in `src/sim/economy.ts`; they are balance choices, and the tests pi
 - **Lines:** every train runs a line of its own, and keeps a tally of today and yesterday (`TrainDay` in `src/sim/economy.ts`): round trips, departures, riders carried and boarded with the minutes they had waited, riders left behind when it left a stop full, tonnes loaded and delivered, how full it left its stops (freight: its Load stops only), fares or freight pay, running costs, and riders or tonnes on and off at each stop. Game menu → **Lines** (also linked from Finances) lists every line with what it carried, how full it ran, the wait, the profit and a verdict; tap one for its train, whose panel shows the same for today and yesterday, with advice and the per-stop tallies. Verdicts, in order (`src/ui/lines.ts`): no timetable, no route, held up, no runs yet; for passengers, full with riders left behind, then long waits (60% of patience); losing money; mostly empty (under 25% full); for freight, nothing delivered, then running light (under 30%); busy (85% full or more); otherwise healthy.
 - Showcases run the full economy too (see *Showcase*); a developed showcase's towns never shrink below the size they start at. With no goal in play, or after winning, bankruptcy is announced and play carries on.
 
+## Businesses
+
+Numbers live in `src/sim/business.ts`. The **Business** tool (`H`) buys one of these on open land with a tile within 4 tiles (straight line) of a platform of one of your passenger stations in a town; that land is shaded gold while the tool is on.
+
+| Business | Size | Price | Upkeep an hour | Earns each hour |
+|---|---|---|---|---|
+| Shop | 1×1 | $150,000 | $250 | $40 for each rider who got off at its station in the hour |
+| Hotel | 1×1 | $400,000 | $1,000 | $2 for each tile each of those riders rode, so far-travelled riders pay most |
+| Office | 2×2 | $600,000 | $800 | $20 a rider, plus $5 for every 10 people in its town |
+
+- A business earns from the nearest of your passenger stations within reach; with none left it only costs its upkeep. Businesses of the same kind at one station share its riders evenly. Earnings are ×1.25 when its town's service is Good, ×0.75 when Poor.
+- **Land value:** it sells for its price × (0.6 + 0.4 × the town's population now ÷ when bought, at most 2.5), ×1.1 for Good service or ×0.85 for Poor. Sell it from its panel (tap it), or bulldoze it, which sells it too.
+- Earnings less upkeep go in the books as **Businesses**, part of the running profit; buying and selling count with building. Where building is free, businesses cost and earn nothing.
+- Towns never build over a business, and nothing else can be built on one. A developed showcase starts with a shop and a hotel beside its biggest town's station.
+
 ## Saving
 
 The game saves to the browser every 30 seconds, when the tab is hidden or closed, and when you press **Save**. Reloading the page resumes it.
@@ -89,6 +104,7 @@ The game saves to the browser every 30 seconds, when the tab is hidden or closed
 | `Q` Select | Click a train, station (or its yard) or factory to open its panel |
 | `T` Track | Drag to lay track (goes along x first, then y). The cost shows while dragging |
 | `S` Station | Pick passenger or freight, then click to build a 3-tile platform; `R` turns it (and moves a freight yard round) |
+| `H` Business | Pick Shop, Hotel or Office next to the tools, then click open land near one of your passenger stations (shaded gold) |
 | `G` Signal | Click a straight piece of your track to put a signal there ($10,000). Bulldoze removes it before the track |
 | `B` Bulldoze | Click or drag. Removes a station first (its track stays), then track |
 | `N` Train | Click a station to place a passenger or freight train (1–3 cars) there; each kind only goes on its own kind of station, never on the main line |
@@ -149,5 +165,5 @@ test/        vitest, simulation only
 4. Materials: factories produce, freight trains carry, stations stockpile ← done
 5. City growth that uses up stockpiles ← done (towns build from delivered materials); passengers from population ← done, with destinations and rush hours
 6. Income: fares, running costs, loans, bankruptcy ← done (daily books; no yearly close yet)
-7. Subsidiaries ← next; day and night ← done
+7. Subsidiaries (shops, hotels, offices) and land value ← done; day and night ← done
 8. Train models and upgrades ← done

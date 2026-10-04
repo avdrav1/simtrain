@@ -1,3 +1,4 @@
+import { BUSINESS_REACH } from "./business";
 import { DIRS, type Dir, E, N, S, W, bit } from "./dir";
 import { FACTORY_CATCHMENT, FACTORY_SIZE, type Factory, OFF_MAP_MINUTES, distanceToFactory } from "./industry";
 import { PEOPLE_PER_STOREY } from "./economy";
@@ -872,6 +873,25 @@ function addPassingLoop(world: World, trainId: number): boolean {
   return true;
 }
 
+/**
+ * A developed showcase owns a shop and a hotel beside the passenger station of its biggest town, on
+ * the nearest open land, so business income shows from the start. Skipped where there is no room.
+ */
+function buyBusinesses(world: World): void {
+  const town = world.towns.reduce((a, b) => (world.population(b) > world.population(a) ? b : a));
+  const station = [...world.stations.values()].find((s) => s.kind === "passenger" && s.townId === town.id);
+  if (!station) return;
+  const mid = station.tiles[Math.floor(station.tiles.length / 2)]!;
+  const [mx, my] = [mid % world.width, Math.floor(mid / world.width)];
+  const spots: Array<[number, number]> = [];
+  for (let y = my - BUSINESS_REACH; y <= my + BUSINESS_REACH; y++) for (let x = mx - BUSINESS_REACH; x <= mx + BUSINESS_REACH; x++) spots.push([x, y]);
+  spots.sort((p, q) => Math.hypot(p[0] - mx, p[1] - my) - Math.hypot(q[0] - mx, q[1] - my));
+  for (const kind of ["shop", "hotel"] as const) {
+    const spot = spots.find(([x, y]) => world.checkBusiness(x, y, kind) === null);
+    if (spot) world.placeBusiness(spot[0], spot[1], kind);
+  }
+}
+
 /** Game days a showcase is test-run for before it is handed over. */
 const SHOWCASE_TRIAL_DAYS = 3;
 /** A train waiting this long at a signal in the trial, for a train elsewhere on the line, is taken as stuck. */
@@ -952,6 +972,7 @@ export function createShowcase(
     // Grown towns send more riders than Locals can seat, now they ride to particular towns.
     for (const train of best.world.trains) if (train.kind === "passenger") train.model = "commuter";
   }
+  if (developed) buyBusinesses(best.world);
   // Laid out for free; from here on it runs on money like any game, unless `funds` is null.
   best.world.money = funds;
   return best;

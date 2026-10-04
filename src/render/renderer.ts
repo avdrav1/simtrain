@@ -5,7 +5,8 @@ import { MODELS } from "../sim/models";
 import { CAR_LENGTH, type Train, WAGON_CAPACITY, pointBehindHead, segPoint } from "../sim/train";
 import { CATCHMENT, INTERCHANGE_REACH, type Station, type World } from "../sim/world";
 import { PATIENCE, type Service, serviceOf } from "../sim/economy";
-import { drawBuilding } from "./buildings";
+import { drawBuilding, drawBusiness } from "./buildings";
+import { BUSINESSES, BUSINESS_REACH } from "../sim/business";
 import { NIGHT_TINT, daylight, multiply, skyTint } from "./daylight";
 import { minuteOfDay } from "../sim/time";
 import { toScreen } from "./iso";
@@ -16,6 +17,8 @@ export interface Overlay {
   previewValid: boolean;
   /** Outline each town's and factory's catchment, so the player can see where a station will count. */
   showCatchments: boolean;
+  /** Shade the open land near the player's passenger stations, where businesses can go. */
+  showBusinessLand: boolean;
   selectedTrainId: number | null;
   selectedStationId: number | null;
   selectedFactoryId: number | null;
@@ -23,6 +26,8 @@ export interface Overlay {
 
 type Pt = { x: number; y: number };
 
+/** Open land where a business could go, shaded while the Business tool is on. */
+const BUSINESS_LAND = 0xf2b134;
 const GRASS = [0x6fae4f, 0x69a84b, 0x74b354];
 const WATER = [0x3b78c4, 0x3772bd, 0x407fcb];
 const FOREST_FLOOR = 0x4f8a3a;
@@ -105,6 +110,8 @@ export class Renderer {
   private readonly stationLayer = new Graphics();
   private readonly trackLayer = new Graphics();
   /** Trees and houses. Tall things only hide what is behind them, so they sit above all flat layers. */
+  /** Open land where a business could go, on the ground under trees and buildings; drawn every frame while the Business tool is on. */
+  private readonly landLayer = new Graphics();
   private readonly objectLayer = new Graphics();
   /**
    * The same trees, buildings and factories drawn for the night: darkened, with lit windows. It fades
@@ -137,6 +144,7 @@ export class Renderer {
       this.terrainLayer,
       this.stationLayer,
       this.trackLayer,
+      this.landLayer,
       this.objectLayer,
       this.nightObjectLayer,
       this.materialLayer,
@@ -233,6 +241,13 @@ export class Renderer {
       for (let x = Math.max(0, diag - height + 1); x <= Math.min(width - 1, diag); x++) {
         const y = diag - x;
         const tile = y * width + x;
+        const business = this.world.businesses.find((b) => b.id === this.world.businessOf[tile]);
+        if (business) {
+          // Drawn once, at its nearest tile, so it overlaps everything behind its whole footprint.
+          const size = BUSINESSES[business.kind].size;
+          if (x === business.x + size - 1 && y === business.y + size - 1) drawBusiness(objects, business.x, business.y, business.kind, nightTint);
+          continue;
+        }
         if (this.world.buildingOf[tile]! >= 0) {
           drawBuilding(objects, x, y, tile, this.world.buildingLevel[tile]!, nightTint);
           continue;
@@ -524,6 +539,27 @@ export class Renderer {
         const ys = depot.tiles.map((t) => Math.floor(t / this.world.width));
         const r = INTERCHANGE_REACH;
         outline(Math.min(...xs) - r, Math.min(...ys) - r, Math.max(...xs) + 1 + r, Math.max(...ys) + 1 + r, DEPOT_OUTLINE);
+      }
+    }
+    const land = this.landLayer.clear();
+    if (overlay.showBusinessLand) {
+      const { width } = this.world;
+      const shaded = new Set<number>();
+      for (const station of this.world.stations.values()) {
+        if (station.kind !== "passenger" || station.townId === null || station.tiles.some((t) => this.world.mainLine.has(t))) continue;
+        for (const t of station.tiles) {
+          const sx = t % width;
+          const sy = Math.floor(t / width);
+          for (let oy = -BUSINESS_REACH; oy <= BUSINESS_REACH; oy++) {
+            for (let ox = -BUSINESS_REACH; ox <= BUSINESS_REACH; ox++) {
+              if (Math.hypot(ox, oy) > BUSINESS_REACH) continue;
+              const tile = this.world.index(sx + ox, sy + oy);
+              if (tile < 0 || shaded.has(tile) || !this.world.isOpenLand(tile)) continue;
+              shaded.add(tile);
+              land.poly(this.tileCorners(tile)).fill({ color: BUSINESS_LAND, alpha: 0.35 });
+            }
+          }
+        }
       }
     }
     // A selected factory shows its catchment even when the Station tool is not drawing them all.
