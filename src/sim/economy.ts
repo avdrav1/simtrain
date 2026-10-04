@@ -43,6 +43,8 @@ export const FREIGHT_PAY_PER_TONNE = 1_000;
 
 /** Charged at midnight for each tile of the player's track and each of the player's stations. */
 export const UPKEEP_PER_TRACK_TILE = 100;
+/** Charged at midnight for each tile of the player's bridges, instead of track's. */
+export const UPKEEP_PER_BRIDGE_TILE = 500;
 export const UPKEEP_PER_STATION = 2_000;
 
 /** Loans come in steps of this, up to the limit, and cost interest every midnight. */

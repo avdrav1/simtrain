@@ -22,13 +22,13 @@ Release notes for players live at **https://simtrain.pages.dev/notes**, built fr
 
 ## The goal: connect the towns
 
-Every new game places five towns, two factories and the railway's main line, which runs off the map at both ends. Link the towns by rail before the end of May, Year 1 (the fifth game day; see *Years*).
+Every new game places five towns, two factories and the railway's main line, which runs off the map at both ends. Where an island of at least 40 tiles lies within 8 tiles of water of the mainland and has room, one of the towns stands on it, so that map needs a bridge; the factories, the main line and the other towns are on the mainland. Link the towns by rail before the end of May, Year 1 (the fifth game day; see *Years*).
 
 - A town counts as **connected** once one of your trains runs between it and another town: it arrives at that town's station having last called at a different town. Passenger and freight trains both count.
 - There are two kinds of station. **Passenger** trains stop only at passenger stations and **freight** trains only at freight stations.
 - A station **serves** a town when any platform tile is within 4 tiles of the town centre. The Station tool outlines that area, and the station takes the town's name ("Kingsbury", or "Kingsbury Freight" for a freight station).
 - Houses, factories and freight yards block track and stations.
-- **Money:** you start with about enough for a first line and a train; fares and freight pay for the rest (see *Passengers and money*). Track costs $5,000 per new tile-to-tile connection, plus $2,000 for each wooded tile cleared. A passenger station is $50,000, a freight station $70,000 with its yard. A train's price depends on its model (see *Train models*): a Local or Hauler, the first models, is $60,000 + $40,000 per car. Selling a train refunds half its price; demolition is free and refunds nothing. Anything you can't afford is refused.
+- **Money:** you start with about enough for a first line and a train; fares and freight pay for the rest (see *Passengers and money*). Track costs $5,000 per new tile-to-tile connection, plus $2,000 for each wooded tile cleared. **Bridges:** track can be dragged straight across water from land to land, at $40,000 for each connection onto or across water; a bridge can't turn, end, branch or be crossed on the water, and carries no station, signal or business. Bridge tiles cost $500 a day to keep, against $100 for track. A passenger station is $50,000, a freight station $70,000 with its yard. A train's price depends on its model (see *Train models*): a Local or Hauler, the first models, is $60,000 + $40,000 per car. Selling a train refunds half its price; demolition is free and refunds nothing. Anything you can't afford is refused.
 - **Losing:** the deadline passes with towns unconnected, or the company goes bankrupt: in the red at two midnights in a row while the goal is in play. After the goal is won the game carries on as a business.
 - **Every map can be won.** The generator builds a simple reference network (one station per town, one line, one train, kept off the main line but for one crossing, as yours must be) on a scratch copy, runs it alongside the Main Line train, its train out along the line and back, and checks that it wins in time. The funds are the least multiple of its cost (from 1.15×, in steps of 0.1) with which it wins and is still out of the red at the deadline, fares, running costs and upkeep included.
 - After you win or lose you can keep playing the same map without a goal.
@@ -178,3 +178,4 @@ test/        vitest, simulation only
 6. Income: fares, running costs, loans, bankruptcy ← done, with a yearly close, tax and annual report
 7. Subsidiaries (shops, hotels, offices) and land value ← done; day and night ← done
 8. Train models and upgrades ← done
+9. Bridges, and towns on islands ← done

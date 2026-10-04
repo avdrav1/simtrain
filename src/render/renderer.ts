@@ -1,5 +1,5 @@
 import { AlphaFilter, Container, Graphics, Text } from "pixi.js";
-import { type Dir, edgesOf, opposite } from "../sim/dir";
+import { type Dir, E, W, bit, edgesOf, opposite } from "../sim/dir";
 import { FACTORY_CATCHMENT, FACTORY_SIZE, type Factory } from "../sim/industry";
 import { MODELS } from "../sim/models";
 import { CAR_LENGTH, type Train, WAGON_CAPACITY, pointBehindHead, segPoint } from "../sim/train";
@@ -34,6 +34,9 @@ const FOREST_FLOOR = 0x4f8a3a;
 const TREE = 0x2e6128;
 const TREE_LIGHT = 0x3f7a34;
 const BALLAST = 0x8c8174;
+const BRIDGE_DECK = 0x7a5a3c;
+const BRIDGE_EDGE = 0x55402b;
+const BRIDGE_PIER = 0x8d8a84;
 const SLEEPER = 0x5a4636;
 const RAIL = 0xd4d7dc;
 const PLATFORM = 0xbdb9ad;
@@ -427,6 +430,23 @@ export class Renderer {
         g.lineTo(s.x, s.y);
       }
     };
+
+    // Bridges: a timber deck on stone piers under the track wherever it crosses water.
+    for (let tile = 0; tile < track.length; tile++) {
+      if (track[tile] === 0 || this.world.terrain[tile] !== "water") continue;
+      const x = tile % width;
+      const y = Math.floor(tile / width);
+      const alongX = (track[tile]! & (bit(E) | bit(W))) !== 0;
+      const [x0, x1, y0, y1] = alongX ? [x, x + 1, y + 0.18, y + 0.82] : [x + 0.18, x + 0.82, y, y + 1];
+      const corners = [toScreen(x0, y0), toScreen(x1, y0), toScreen(x1, y1), toScreen(x0, y1)];
+      // A pier under the middle of the span, down into the water.
+      const mid = toScreen(x + 0.5, y + 0.5);
+      g.poly([mid.x - 4, mid.y, mid.x + 4, mid.y, mid.x + 4, mid.y + 12, mid.x - 4, mid.y + 12]).fill(BRIDGE_PIER);
+      // The deck's near edge, then its top.
+      const near = alongX ? [corners[3]!, corners[2]!] : [corners[1]!, corners[2]!];
+      g.poly([near[0]!.x, near[0]!.y, near[1]!.x, near[1]!.y, near[1]!.x, near[1]!.y + 4, near[0]!.x, near[0]!.y + 4]).fill(BRIDGE_EDGE);
+      g.poly(corners.flatMap((c) => [c.x, c.y])).fill(BRIDGE_DECK);
+    }
 
     for (const { pts } of samples) polyline(pts.map((q) => q.p));
     g.stroke({ width: 11, color: BALLAST, cap: "round", join: "round" });

@@ -139,7 +139,7 @@ describe("the connect-the-towns goal", () => {
 });
 
 describe("generated scenarios", () => {
-  it.each([1, 2, 3, 42, 1985])("seed %i can be won with the money and time the player is given", (seed) => {
+  it.each([1, 2, 3, 5, 10, 42, 1985])("seed %i can be won with the money and time the player is given", (seed) => {
     const world = createScenario(seed);
     expect(world.towns).toHaveLength(DEFAULT_SCENARIO.towns);
     expect(new Set(world.towns.map((t) => t.name)).size).toBe(world.towns.length);

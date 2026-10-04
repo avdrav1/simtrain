@@ -18,6 +18,7 @@ import {
   SHRINK_EVERY,
   UPKEEP_PER_STATION,
   UPKEEP_PER_TRACK_TILE,
+  UPKEEP_PER_BRIDGE_TILE,
   emptyLedger,
   emptyTrainDay,
   fare,
@@ -94,6 +95,8 @@ export const COSTS = {
   /** Share of a train's price returned when it is removed. */
   trainRefund: 0.5,
   signal: 10_000,
+  /** Per new connection onto or across a water tile: a span of bridge, instead of track's price. */
+  bridge: 40_000,
 } as const;
 
 /** Price of a train of `cars` cars of `model` (a Local unless said). */
@@ -664,7 +667,7 @@ export class World implements TrainWorld {
       const b = this.index(bx, by);
       const d = dirBetween(ax, ay, bx, by);
       if (a < 0 || b < 0 || d === null || (this.track[a]! & bit(d)) !== 0) continue;
-      cost += COSTS.track;
+      cost += this.terrain[a] === "water" || this.terrain[b] === "water" ? COSTS.bridge : COSTS.track;
       for (const t of [a, b]) if (this.terrain[t] === "forest") cleared.add(t);
     }
     return cost + cleared.size * COSTS.clearing;
@@ -677,7 +680,17 @@ export class World implements TrainWorld {
       const [x, y] = path[i]!;
       const tile = this.index(x, y);
       if (tile < 0) return "Track must stay on the map";
-      if (this.terrain[tile] === "water") return "Cannot lay track on water";
+      if (this.terrain[tile] === "water") {
+        // A bridge: straight across, from land to land, carrying nothing but its own line.
+        const before = path[i - 1];
+        const after = path[i + 1];
+        if (!before || !after) return "A bridge must reach land at both ends";
+        const din = dirBetween(before[0], before[1], x, y);
+        const dout = dirBetween(x, y, after[0], after[1]);
+        if (din === null || dout === null || din !== dout) return "A bridge must run straight across the water";
+        const mask = this.track[tile]!;
+        if (mask !== 0 && mask !== (bit(din) | bit(opposite(din)))) return "Track cannot cross or branch off a bridge";
+      }
       const houses = this.buildingReason(tile);
       if (houses) return houses;
       const next = path[i + 1];
@@ -924,6 +937,7 @@ export class World implements TrainWorld {
     if (mask !== (bit(N) | bit(S)) && mask !== (bit(E) | bit(W))) return "Signals go on a straight piece of track";
     if (this.mainLine.has(tile)) return MAIN_LINE_TRACK;
     if (this.stationOf[tile] !== -1) return "A platform end works as a signal already; put this on the line beside it";
+    if (this.terrain[tile] === "water") return "Signals go on land, not on a bridge";
     return this.unaffordable(COSTS.signal);
   }
 
@@ -1542,9 +1556,17 @@ export class World implements TrainWorld {
     }
     if (this.money !== null) {
       let trackTiles = 0;
-      for (let t = 0; t < this.track.length; t++) if (this.track[t] !== 0 && !this.mainLine.has(t)) trackTiles++;
+      let bridgeTiles = 0;
+      for (let t = 0; t < this.track.length; t++) {
+        if (this.track[t] === 0 || this.mainLine.has(t)) continue;
+        if (this.terrain[t] === "water") bridgeTiles++;
+        else trackTiles++;
+      }
       const stations = [...this.stations.values()].filter((s) => !this.onMainLine(s)).length;
-      this.charge("upkeep", trackTiles * UPKEEP_PER_TRACK_TILE + stations * UPKEEP_PER_STATION);
+      this.charge(
+        "upkeep",
+        trackTiles * UPKEEP_PER_TRACK_TILE + bridgeTiles * UPKEEP_PER_BRIDGE_TILE + stations * UPKEEP_PER_STATION,
+      );
       this.charge("interest", Math.ceil(this.loan * LOAN_INTEREST_PER_DAY));
     }
     addLedger(this.yearLedger, this.ledger.today);

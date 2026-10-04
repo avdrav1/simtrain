@@ -149,7 +149,7 @@ export class Controller {
     const world = this.world;
     switch (this.ui.tool) {
       case "track": {
-        hint = `Track ${formatMoney(COSTS.track)} a tile, +${formatMoney(COSTS.clearing)} to clear woods`;
+        hint = `Track ${formatMoney(COSTS.track)} a tile, +${formatMoney(COSTS.clearing)} to clear woods; bridges ${formatMoney(COSTS.bridge)} a span, straight across water`;
         if (!hover) break;
         const start = this.trackStart ?? hover;
         const path = World.trackPath(start.x, start.y, hover.x, hover.y);
@@ -159,7 +159,12 @@ export class Controller {
         const reason = world.checkTrack(path);
         const cost = world.trackCost(path);
         previewValid = reason === null;
-        hint = reason ?? (cost === 0 ? "Already built" : `${path.length} tiles: ${formatMoney(cost)}`);
+        const bridge = preview.some((t) => world.terrain[t] === "water");
+        hint =
+          reason ??
+          (cost === 0
+            ? "Already built"
+            : `${path.length} tiles: ${formatMoney(cost)}${bridge ? `, bridging the water at ${formatMoney(COSTS.bridge)} a span` : ""}`);
         break;
       }
       case "station": {

@@ -44,11 +44,11 @@ describe("track laying", () => {
     expect(world.track[world.index(3, 3)]).toBe(bit(N));
   });
 
-  it("refuses water and leaves the map untouched", () => {
+  it("refuses track ending on water and leaves the map untouched", () => {
     const terrain: Terrain[] = Array.from({ length: 100 }, () => "grass");
     terrain[5 * 10 + 5] = "water";
     const world = new World(10, 10, terrain);
-    const result = world.layTrack(World.trackPath(2, 5, 8, 5));
+    const result = world.layTrack(World.trackPath(2, 5, 5, 5));
     expect(result.ok).toBe(false);
     expect([...world.track].every((m) => m === 0)).toBe(true);
   });

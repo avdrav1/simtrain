@@ -74,7 +74,59 @@ function shuffle<T>(items: T[], rng: () => number): T[] {
   return items;
 }
 
-/** Tiles of the largest 4-connected landmass: towns all go here, so every pair is reachable without bridges. */
+/** Longest bridge the generator relies on: a town on an island is at most this much water away from the mainland. */
+export const MAX_BRIDGE = 8;
+/** In the generator's walks, each tile of bridge counts as this many tiles of track on land. */
+const BRIDGE_WEIGHT = 8;
+/** Smallest island that may have a town on it. */
+const MIN_ISLAND = 40;
+
+/**
+ * Each tile's 4-connected landmass (-1 on water), the largest landmass's id, and the islands, other
+ * landmasses of at least MIN_ISLAND tiles, that a straight bridge of at most MAX_BRIDGE tiles of
+ * water would join to it.
+ */
+function landmasses(world: World): { label: Int32Array; main: number; islands: Set<number> } {
+  const label = new Int32Array(world.width * world.height).fill(-1);
+  const sizes: number[] = [];
+  for (let start = 0; start < label.length; start++) {
+    if (label[start] !== -1 || world.terrain[start] === "water") continue;
+    const id = sizes.length;
+    const stack = [start];
+    label[start] = id;
+    let size = 0;
+    while (stack.length > 0) {
+      const t = stack.pop()!;
+      size++;
+      for (const d of DIRS) {
+        const n = world.neighbor(t, d);
+        if (n >= 0 && label[n] === -1 && world.terrain[n] !== "water") {
+          label[n] = id;
+          stack.push(n);
+        }
+      }
+    }
+    sizes.push(size);
+  }
+  const main = sizes.indexOf(Math.max(...sizes));
+  const islands = new Set<number>();
+  for (let t = 0; t < label.length; t++) {
+    const id = label[t]!;
+    if (id < 0 || id === main || sizes[id]! < MIN_ISLAND || islands.has(id)) continue;
+    for (const d of DIRS) {
+      let n = world.neighbor(t, d);
+      let span = 0;
+      while (n >= 0 && world.terrain[n] === "water" && span <= MAX_BRIDGE) {
+        n = world.neighbor(n, d);
+        span++;
+      }
+      if (n >= 0 && span > 0 && span <= MAX_BRIDGE && label[n] === main) islands.add(id);
+    }
+  }
+  return { label, main, islands };
+}
+
+/** Tiles of the largest 4-connected landmass: the main line, factories and most towns go here. */
 function largestLandmass(world: World): Uint8Array {
   const label = new Int32Array(world.width * world.height).fill(-1);
   let best = { id: -1, size: 0 };
@@ -107,23 +159,31 @@ function layOut(seed: number, config: ScenarioConfig): World | null {
   const world = new World(size, size, generateTerrain(size, size, seed));
   const rng = createRng(seed ^ 0x5eed5eed);
   const land = largestLandmass(world);
+  const { label, main, islands } = landmasses(world);
   const candidates: Array<[number, number]> = [];
+  const islandSites: Array<[number, number]> = [];
   for (let y = EDGE_MARGIN; y < size - EDGE_MARGIN; y++) {
     for (let x = EDGE_MARGIN; x < size - EDGE_MARGIN; x++) {
+      // The whole town square on one landmass: the mainland, or an island a bridge can reach.
+      const mass = label[world.index(x, y)]!;
+      if (mass !== main && !islands.has(mass)) continue;
       let roomy = true;
       for (let oy = -HOUSE_RADIUS; oy <= HOUSE_RADIUS && roomy; oy++) {
         for (let ox = -HOUSE_RADIUS; ox <= HOUSE_RADIUS && roomy; ox++) {
-          roomy = land[world.index(x + ox, y + oy)] === 1;
+          roomy = label[world.index(x + ox, y + oy)] === mass;
         }
       }
-      if (roomy) candidates.push([x, y]);
+      if (roomy) (mass === main ? candidates : islandSites).push([x, y]);
     }
   }
   shuffle(candidates, rng);
+  shuffle(islandSites, rng);
+  // Where an island is in reach, one town stands on it, so the railway has to bridge the water.
+  const island = islandSites.slice(0, 1);
   // Spread towns as far apart as the land allows, relaxing the spacing until they all fit.
   let centres: Array<[number, number]> = [];
   for (let spacing = 26; spacing >= 12 && centres.length < config.towns; spacing -= 2) {
-    centres = [];
+    centres = [...island];
     for (const c of candidates) {
       if (centres.every(([x, y]) => Math.hypot(x - c[0], y - c[1]) >= spacing)) centres.push(c);
       if (centres.length === config.towns) break;
@@ -344,26 +404,56 @@ function passable(world: World, tile: number): boolean {
  * most once, so the new track shares no running line with the railway's train.
  */
 function walk(world: World, from: number, to: number, avoidMainLine = false): Array<[number, number]> | null {
+  // Over land if it can; bridging water only where there is no other way, since bridges cost dear.
+  return walkOver(world, from, to, avoidMainLine, false) ?? walkOver(world, from, to, avoidMainLine, true);
+}
+
+function walkOver(world: World, from: number, to: number, avoidMainLine: boolean, bridges: boolean): Array<[number, number]> | null {
   const size = world.width * world.height;
   const open = (t: number) => passable(world, t) && !(avoidMainLine && world.mainLine.has(t));
   if (!open(from) || !open(to)) return null;
   if (from === to) return [[from % world.width, Math.floor(from / world.width)]];
   // Search states are tile * 2 + crossings made so far (0 or 1).
   const prev = new Int32Array(size * 2).fill(-2);
-  /** For a step that crossed the main line: the tile of track crossed on the way. */
-  const via = new Int32Array(size * 2).fill(-1);
+  /** For a step that crossed the main line or bridged water: the tiles passed over, nearest the step's end first. */
+  const via = new Map<number, number[]>();
   prev[from * 2] = -1;
+  // Over land every step costs the same, so a plain breadth-first search finds the shortest walk.
+  // With bridges a span costs as much as BRIDGE_WEIGHT steps of land for each tile of water, so
+  // the cheapest walk is found with a queue of buckets by cost, bridging as little as it can.
+  const cost = new Int32Array(size * 2).fill(-1);
+  cost[from * 2] = 0;
+  const buckets: number[][] = [[from * 2]];
   const queue = [from * 2];
   let found = -1;
-  for (let i = 0; i < queue.length && found < 0; i++) {
-    const s = queue[i]!;
+  const pop = (): number | undefined => {
+    if (!bridges) return queue[head++];
+    while (bucket < buckets.length) {
+      const list = buckets[bucket];
+      while (list && list.length > 0) {
+        const s = list.pop()!;
+        // Skip a state already reached more cheaply.
+        if (cost[s] === bucket) return s;
+      }
+      bucket++;
+    }
+    return undefined;
+  };
+  let head = 0;
+  let bucket = 0;
+  for (let s = pop(); s !== undefined && found < 0; s = pop()) {
+    if (bridges && s >> 1 === to) {
+      found = s;
+      break;
+    }
     const t = s >> 1;
     const crossed = s & 1;
     for (const d of DIRS) {
       const n = world.neighbor(t, d);
       if (n < 0) continue;
       let next = -1;
-      let over = -1;
+      let over: number[] = [];
+      let step = 1;
       if (open(n)) {
         next = n * 2 + crossed;
       } else if (avoidMainLine && crossed === 0 && world.mainLine.has(n) && world.stationOf[n] === -1) {
@@ -371,12 +461,36 @@ function walk(world: World, from: number, to: number, avoidMainLine = false): Ar
         const beyond = world.neighbor(n, d);
         if (world.track[n] === across && beyond >= 0 && open(beyond)) {
           next = beyond * 2 + 1;
-          over = n;
+          over = [n];
+        }
+      } else if (bridges && world.terrain[n] === "water") {
+        // Straight across to open land, over water no other track uses.
+        const span: number[] = [];
+        let w = n;
+        while (w >= 0 && world.terrain[w] === "water" && world.track[w] === 0 && span.length < MAX_BRIDGE) {
+          span.push(w);
+          w = world.neighbor(w, d);
+        }
+        if (w >= 0 && world.terrain[w] !== "water" && open(w)) {
+          next = w * 2 + crossed;
+          over = span.reverse();
+          step = 1 + BRIDGE_WEIGHT * span.length;
         }
       }
-      if (next < 0 || prev[next] !== -2) continue;
+      if (next < 0) continue;
+      if (bridges) {
+        const c = cost[s]! + step;
+        if (cost[next] !== -1 && cost[next]! <= c) continue;
+        cost[next] = c;
+        (buckets[c] ??= []).push(next);
+        prev[next] = s;
+        if (over.length > 0) via.set(next, over);
+        else via.delete(next);
+        continue;
+      }
+      if (prev[next] !== -2) continue;
       prev[next] = s;
-      via[next] = over;
+      if (over.length > 0) via.set(next, over);
       queue.push(next);
       if (next >> 1 === to) found = next;
     }
@@ -386,7 +500,7 @@ function walk(world: World, from: number, to: number, avoidMainLine = false): Ar
   const path: Array<[number, number]> = [];
   for (let s = found; s !== -1; s = prev[s]!) {
     path.push(xy(s >> 1));
-    if (via[s]! >= 0) path.push(xy(via[s]!));
+    for (const t of via.get(s) ?? []) path.push(xy(t));
   }
   return path.reverse();
 }
