@@ -28,7 +28,7 @@ import {
 import { MAP_SIZES, type MapSize, SHOWCASE_FUNDS } from "../sim/scenario";
 import { Coach, type Target, type TourStop } from "./coach";
 import { type LineReport, type LineSort, type Tone, compareLines, formatMinutes, lineReport, routeSummary, shortMinutes } from "./lines";
-import { MODELS, type ModelId, defaultModel, modelSummary, modelsOf } from "../sim/models";
+import { MODELS, type ModelId, defaultModel, isModelId, modelSummary, modelsOf } from "../sim/models";
 import { BUSINESSES, BUSINESS_KINDS, type BusinessKind } from "../sim/business";
 import { type IconName, icon } from "./icons";
 import { type Series, chart } from "./chart";
@@ -2315,7 +2315,14 @@ export class Hud {
     }, ["Change model"]);
     const price = el("span", { className: "meta" });
     const refresh = () => {
-      const cost = this.world.modelChangeCost(train.id, pick.value as ModelId);
+      if (!isModelId(pick.value)) {
+        // Early in a game the other models aren't on sale yet.
+        const next = others[0];
+        price.textContent = next ? `No other model on sale yet: the ${next.name} comes in ${dayName(next.unlockDay)}` : "";
+        go.disabled = true;
+        return;
+      }
+      const cost = this.world.modelChangeCost(train.id, pick.value);
       price.textContent = !cost.ok ? cost.reason : this.world.money === null ? "" : cost.value >= 0 ? `costs ${formatMoney(cost.value)}` : `${formatMoney(-cost.value)} back`;
       go.disabled = !cost.ok;
     };

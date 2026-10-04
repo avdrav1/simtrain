@@ -60,7 +60,7 @@ import {
   factoryCargo,
   storeyCargo,
 } from "./industry";
-import { MODELS, type ModelId, defaultModel } from "./models";
+import { MODELS, type ModelId, defaultModel, isModelId } from "./models";
 import { BREAKDOWN_MINUTES, OVERHAUL_SHARE, REPAIR_SHARE, ageYears, breakdownChance, roll, wearFactor } from "./wear";
 import { type MapEvent, endEvents, factoryOutput, rollEvent, townRiderFactor } from "./events";
 import { type TownRequest, declineRequest, offerRequest, recordDelivery, settleRequests } from "./requests";
@@ -1312,6 +1312,7 @@ export class World implements TrainWorld {
 
   /** Why a train of `kind` can't be a `model`, or null if it can. */
   private modelReason(model: ModelId, kind: TrainKind): string | null {
+    if (!isModelId(model)) return "There is no such train model";
     const m = MODELS[model];
     if (m.kind !== kind) return `The ${m.name} is a ${m.kind} train`;
     if (!this.modelUnlocked(model)) return `The ${m.name} is on sale from ${dayName(m.unlockDay)}`;
