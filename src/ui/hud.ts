@@ -3,7 +3,7 @@ import { BUILD_INTERVAL } from "../sim/growth";
 import { FACTORY_OUTPUT, OFF_MAP_MINUTES, STOCKPILE_CAPACITY } from "../sim/industry";
 import { MINUTES_PER_DAY, MONTHS, YEAR_DAYS, dayName, departuresEvery, formatClock, formatDateTime, minuteOfDay, parseDepartures, yearOf } from "../sim/time";
 import { type FreightAction, MAX_CARS, type Train, type TrainKind, cargoCapacity } from "../sim/train";
-import { COSTS, type GoalStatus, type Station, type StopInput, type World, trainCost, trainRefund } from "../sim/world";
+import { COSTS, type GoalStatus, ROUGH_GROUND, type Station, type StopInput, type World, trainCost, trainRefund } from "../sim/world";
 import { type Controller, STATION_TURNS, type Tool, type UiState } from "./controller";
 import { formatMoney } from "./format";
 import {
@@ -638,8 +638,10 @@ export class Hud {
         more("Businesses", [
           "The Business tool buys a shop, hotel or office on open land near one of your passenger stations (shaded gold). They earn from the riders getting off there, cost upkeep every hour, and are worth more as the town grows. Sell one from its panel or by bulldozing it.",
         ]),
-        more("Bridges", [
+        more("Bridges, tunnels and rough ground", [
           `Drag track straight across water, from bank to bank, for a bridge at ${formatMoney(COSTS.bridge)} a span. It can't turn or branch on the water. Some maps have a town on an island; Island town in New game… asks for one.`,
+          `Mountains take a tunnel: drag track straight through, from open ground to open ground, at ${formatMoney(COSTS.tunnel)} a tile. Nothing else can be built on a mountain.`,
+          `Hills (light green mounds), rocky ground (grey stones) and marsh (dark, with reeds) cost extra to lay track over: ${formatMoney(ROUGH_GROUND.hill!)}, ${formatMoney(ROUGH_GROUND.rock!)} and ${formatMoney(ROUGH_GROUND.marsh!)} a tile. Marsh also costs more to keep, and towns won't build on it.`,
         ]),
         more("Years and tax", [
           "Each game day counts as a month. At the end of December the year's books close: a report shows how you did, and 30% of a profitable year's running profit goes in tax. Finances shows the year so far and past years.",

@@ -1,5 +1,5 @@
 import { AlphaFilter, Container, Graphics, Text } from "pixi.js";
-import { type Dir, E, W, bit, edgesOf, opposite } from "../sim/dir";
+import { type Dir, E, N, S, W, bit, edgesOf, opposite } from "../sim/dir";
 import { FACTORY_CATCHMENT, FACTORY_SIZE, type Factory } from "../sim/industry";
 import { MODELS } from "../sim/models";
 import { CAR_LENGTH, type Train, WAGON_CAPACITY, pointBehindHead, segPoint } from "../sim/train";
@@ -37,7 +37,7 @@ const STATION_LABEL_ZOOM = 0.3;
 const CHUNK = 16;
 /** Pixels the tallest thing on a tile (a city block, a chimney) may stand above it. */
 const OBJECT_RISE = 160;
-const TERRAIN_CODE: Record<string, number> = { grass: 1, water: 2, forest: 3 };
+const TERRAIN_CODE: Record<string, number> = { grass: 1, water: 2, forest: 3, hill: 4, mountain: 5, rock: 6, marsh: 7 };
 
 interface Chunk {
   x0: number;
@@ -67,6 +67,20 @@ const BUSINESS_LAND = 0xf2b134;
 const GRASS = [0x6fae4f, 0x69a84b, 0x74b354];
 const WATER = [0x3b78c4, 0x3772bd, 0x407fcb];
 const FOREST_FLOOR = 0x4f8a3a;
+const HILL_GROUND = [0x86b35a, 0x8ab85f, 0x7fae55];
+const HILL_TOP = 0x9cc46b;
+const MOUNTAIN_GROUND = 0x8a8072;
+const MOUNTAIN_LIGHT = 0xa39886;
+const MOUNTAIN_DARK = 0x6d6457;
+const SNOW = 0xf2f4f6;
+const SNOW_SHADE = 0xd3d9df;
+const ROCK_GROUND = [0x7fa45c, 0x84a861];
+const STONE = 0x9a9a94;
+const STONE_DARK = 0x77776f;
+const MARSH_GROUND = [0x5d7a4c, 0x587546];
+const REED = 0x8a8f4e;
+const PORTAL = 0x2a2622;
+const PORTAL_RIM = 0x9b9284;
 const TREE = 0x2e6128;
 const TREE_LIGHT = 0x3f7a34;
 const BALLAST = 0x8c8174;
@@ -346,7 +360,20 @@ export class Renderer {
           const tile = y * width + x;
           const n = tileNoise(tile);
           const kind = terrain[tile];
-          const color = kind === "water" ? WATER[n % 3]! : kind === "forest" ? FOREST_FLOOR : GRASS[n % 3]!;
+          const color =
+            kind === "water"
+              ? WATER[n % 3]!
+              : kind === "forest"
+                ? FOREST_FLOOR
+                : kind === "hill"
+                  ? HILL_GROUND[n % 3]!
+                  : kind === "mountain"
+                    ? MOUNTAIN_GROUND
+                    : kind === "rock"
+                      ? ROCK_GROUND[n % 2]!
+                      : kind === "marsh"
+                        ? MARSH_GROUND[n % 2]!
+                        : GRASS[n % 3]!;
           g.poly(this.tileCorners(tile)).fill(color);
         }
       }
@@ -405,7 +432,24 @@ export class Renderer {
           if (x === factory.x + FACTORY_SIZE - 1 && y === factory.y + FACTORY_SIZE - 1) this.drawFactory(objects, factory, paint);
           continue;
         }
-        if (terrain[tile] !== "forest") continue;
+        const ground = terrain[tile];
+        if (ground === "mountain") {
+          this.drawPeak(objects, x, y, tile, paint);
+          continue;
+        }
+        if (ground === "hill") {
+          drawMound(objects, x, y, tileNoise(tile), paint);
+          continue;
+        }
+        if (ground === "rock") {
+          drawStones(objects, x, y, tileNoise(tile), paint);
+          continue;
+        }
+        if (ground === "marsh") {
+          drawReeds(objects, x, y, tileNoise(tile), paint);
+          continue;
+        }
+        if (ground !== "forest") continue;
         const n = tileNoise(tile);
         for (const [ox, oy] of [
           [0.3, 0.35],
@@ -439,6 +483,62 @@ export class Renderer {
   }
 
   /** A brick shed over the whole footprint with a chimney rising from its back corner. */
+  /**
+   * A mountain tile: a rocky peak, snow-capped where it is tallest. Where a tunnel comes out of it,
+   * the portal is drawn on that side: under the peak at the back, over it at the front.
+   */
+  private drawPeak(g: Graphics, x: number, y: number, tile: number, paint: (c: number) => number): void {
+    const n = tileNoise(tile);
+    const h = 26 + (n % 17);
+    const west = toScreen(x, y + 1);
+    const south = toScreen(x + 1, y + 1);
+    const east = toScreen(x + 1, y);
+    const north = toScreen(x, y);
+    const apex = toScreen(x + 0.5 + ((n % 5) - 2) * 0.04, y + 0.5);
+    apex.y -= h;
+    const portals = this.portals(tile);
+    for (const p of portals) if (p.back) this.drawPortal(g, x, y, p.dir, paint);
+    // Back faces show only past the peak's shoulders; the two faces towards the viewer, lit and shaded.
+    g.poly([north.x, north.y, east.x, east.y, apex.x, apex.y]).fill(paint(MOUNTAIN_LIGHT));
+    g.poly([north.x, north.y, west.x, west.y, apex.x, apex.y]).fill(paint(MOUNTAIN_DARK));
+    g.poly([west.x, west.y, south.x, south.y, apex.x, apex.y]).fill(paint(MOUNTAIN_DARK));
+    g.poly([south.x, south.y, east.x, east.y, apex.x, apex.y]).fill(paint(MOUNTAIN_LIGHT));
+    if (h > 34) {
+      const cap = (p: { x: number; y: number }) => ({ x: apex.x + (p.x - apex.x) * 0.3, y: apex.y + (p.y - apex.y) * 0.3 });
+      const [cw, cs, ce] = [cap(west), cap(south), cap(east)];
+      g.poly([cw.x, cw.y, cs.x, cs.y, apex.x, apex.y]).fill(paint(SNOW_SHADE));
+      g.poly([cs.x, cs.y, ce.x, ce.y, apex.x, apex.y]).fill(paint(SNOW));
+    }
+    for (const p of portals) if (!p.back) this.drawPortal(g, x, y, p.dir, paint);
+  }
+
+  /** The sides of a mountain tile where a tunnel's track comes out onto open ground. */
+  private portals(tile: number): Array<{ dir: Dir; back: boolean }> {
+    const mask = this.world.track[tile]!;
+    if (mask === 0) return [];
+    const out: Array<{ dir: Dir; back: boolean }> = [];
+    for (const d of [N, E, S, W] as const) {
+      if ((mask & bit(d)) === 0) continue;
+      const beyond = this.world.neighbor(tile, d);
+      if (beyond >= 0 && this.world.terrain[beyond] === "mountain") continue;
+      // North and west sides face away from the viewer.
+      out.push({ dir: d, back: d === N || d === W });
+    }
+    return out;
+  }
+
+  /** A tunnel mouth: a dark arch in a stone rim, standing on the tile edge `dir`. */
+  private drawPortal(g: Graphics, x: number, y: number, dir: Dir, paint: (c: number) => number): void {
+    const [ax, ay, bx, by] =
+      dir === N ? [x + 0.25, y, x + 0.75, y] : dir === S ? [x + 0.25, y + 1, x + 0.75, y + 1] : dir === E ? [x + 1, y + 0.25, x + 1, y + 0.75] : [x, y + 0.25, x, y + 0.75];
+    const a = toScreen(ax, ay);
+    const b = toScreen(bx, by);
+    const rise = 16;
+    const rim = 3;
+    g.poly([a.x - rim, a.y + 1, b.x + rim, b.y + 1, b.x + rim, b.y - rise - rim, a.x - rim, a.y - rise - rim]).fill(paint(PORTAL_RIM));
+    g.poly([a.x, a.y, b.x, b.y, b.x, b.y - rise + 3, (a.x + b.x) / 2, (a.y + b.y) / 2 - rise, a.x, a.y - rise + 3]).fill(paint(PORTAL));
+  }
+
   private drawFactory(g: Graphics, factory: Factory, paint: (c: number) => number): void {
     const inset = 0.12;
     const height = 16;
@@ -545,6 +645,8 @@ export class Renderer {
     const { width, track } = this.world;
     const pieces: Array<{ tile: number; entry: Dir; exit: Dir; to: number }> = [];
     for (let tile = 0; tile < track.length; tile++) {
+      // Inside a tunnel the track can't be seen.
+      if (this.world.terrain[tile] === "mountain") continue;
       const edges = edgesOf(track[tile]!);
       if (edges.length === 1) {
         const station = this.world.stations.get(this.world.stationOf[tile]!);
@@ -757,7 +859,10 @@ export class Renderer {
       for (const p of points.slice(1)) g.lineTo(p.x, p.y);
       g.stroke({ width: 9, color: 0x000000, alpha: 0.55, cap: "round", join: "round" });
       for (let i = 0; i + 1 < path.length; i++) {
-        const water = [path[i]!, path[i + 1]!].some(([x, y]) => this.world.terrain[this.world.index(x, y)] === "water");
+        const water = [path[i]!, path[i + 1]!].some(([x, y]) => {
+          const t = this.world.terrain[this.world.index(x, y)];
+          return t === "water" || t === "mountain";
+        });
         const color = !overlay.previewValid ? PREVIEW_BAD : water ? PREVIEW_BRIDGE : PREVIEW_OK;
         g.moveTo(points[i]!.x, points[i]!.y).lineTo(points[i + 1]!.x, points[i + 1]!.y).stroke({ width: 4, color, cap: "round" });
       }
@@ -785,6 +890,9 @@ export class Renderer {
       for (let i = 0; i < train.cars; i++) {
         const front = pointBehindHead(width, train, i * CAR_LENGTH + CAR_GAP / 2);
         const back = pointBehindHead(width, train, (i + 1) * CAR_LENGTH - CAR_GAP / 2);
+        // A car in a tunnel is out of sight.
+        const mid = this.world.index(Math.floor((front.x + back.x) / 2), Math.floor((front.y + back.y) / 2));
+        if (mid >= 0 && this.world.terrain[mid] === "mountain") continue;
         const len = Math.hypot(front.x - back.x, front.y - back.y) || 1;
         const nx = (-(front.y - back.y) / len) * CAR_HALF_WIDTH;
         const ny = ((front.x - back.x) / len) * CAR_HALF_WIDTH;
@@ -862,5 +970,38 @@ export class Renderer {
     // Back to front, then bottom to top, so nearer and higher cubes overlap the rest.
     cubes.sort((a, b) => a.x + a.y - (b.x + b.y) || a.layer - b.layer);
     for (const { x, y, layer } of cubes) this.drawCube(g, x, y, layer * CUBE_HEIGHT);
+  }
+}
+
+/** A hill tile: a low, lighter mound. */
+function drawMound(g: Graphics, x: number, y: number, n: number, paint: (c: number) => number): void {
+  const c = toScreen(x + 0.5, y + 0.5);
+  const w = 22 + (n % 6);
+  const h = 6 + (n % 4);
+  g.poly([c.x - w, c.y + 4, c.x - w * 0.5, c.y - h * 0.7, c.x, c.y - h, c.x + w * 0.5, c.y - h * 0.7, c.x + w, c.y + 4]).fill(paint(HILL_TOP));
+}
+
+/** Rocky ground: a couple of grey stones. */
+function drawStones(g: Graphics, x: number, y: number, n: number, paint: (c: number) => number): void {
+  for (const [ox, oy, r] of [
+    [0.32, 0.4, 5],
+    [0.66, 0.62, 4],
+  ] as const) {
+    const c = toScreen(x + ox + ((n % 5) - 2) * 0.03, y + oy);
+    const s = r + (n % 3);
+    g.poly([c.x - s, c.y, c.x - s * 0.5, c.y - s * 0.9, c.x + s * 0.6, c.y - s * 0.8, c.x + s, c.y]).fill(paint(STONE));
+    g.poly([c.x - s, c.y, c.x + s, c.y, c.x + s * 0.4, c.y + 2]).fill(paint(STONE_DARK));
+  }
+}
+
+/** Marsh: tufts of reeds. */
+function drawReeds(g: Graphics, x: number, y: number, n: number, paint: (c: number) => number): void {
+  for (const [ox, oy] of [
+    [0.3, 0.3],
+    [0.65, 0.45],
+    [0.4, 0.72],
+  ] as const) {
+    const c = toScreen(x + ox + ((n % 7) - 3) * 0.02, y + oy);
+    for (const lean of [-3, 0, 3]) g.poly([c.x - 1, c.y, c.x + 1, c.y, c.x + lean, c.y - 9]).fill(paint(REED));
   }
 }

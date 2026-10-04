@@ -2,7 +2,7 @@ import { toGrid, toScreen } from "../render/iso";
 import type { Overlay, Renderer } from "../render/renderer";
 import { type Dir, E, N, S, W } from "../sim/dir";
 import { CAR_LENGTH, type TrainKind, pointBehindHead } from "../sim/train";
-import { type Axis, COSTS, World, trainCost } from "../sim/world";
+import { type Axis, COSTS, ROUGH_GROUND, World, trainCost } from "../sim/world";
 import { runningCost } from "../sim/economy";
 import { MODELS, type ModelId, modelSummary } from "../sim/models";
 import { BUSINESSES, type BusinessKind } from "../sim/business";
@@ -203,7 +203,7 @@ export class Controller {
     const world = this.world;
     switch (this.ui.tool) {
       case "track": {
-        hint = `Track ${formatMoney(COSTS.track)} a tile, +${formatMoney(COSTS.clearing)} to clear woods; bridges ${formatMoney(COSTS.bridge)} a span, straight across water`;
+        hint = `Track ${formatMoney(COSTS.track)} a tile, +${formatMoney(COSTS.clearing)} to clear woods, more over hills, rock and marsh; bridges ${formatMoney(COSTS.bridge)} a span across water, tunnels ${formatMoney(COSTS.tunnel)} a tile through mountains`;
         if (!hover) break;
         const start = this.trackStart ?? hover;
         const path = World.trackPath(start.x, start.y, hover.x, hover.y);
@@ -216,11 +216,15 @@ export class Controller {
         previewPath = path;
         previewLabel = reason ?? (cost === 0 ? "Already built" : formatMoney(cost));
         const bridge = preview.some((t) => world.terrain[t] === "water");
+        const tunnel = preview.some((t) => world.terrain[t] === "mountain");
+        const rough = preview.filter((t) => ROUGH_GROUND[world.terrain[t]!] !== undefined).length;
         hint =
           reason ??
           (cost === 0
             ? "Already built"
-            : `${path.length} tiles: ${formatMoney(cost)}${bridge ? `, bridging the water at ${formatMoney(COSTS.bridge)} a span` : ""}`);
+            : `${path.length} tiles: ${formatMoney(cost)}${bridge ? `, bridging the water at ${formatMoney(COSTS.bridge)} a span` : ""}${
+                tunnel ? `, tunnelling through the mountain at ${formatMoney(COSTS.tunnel)} a tile` : ""
+              }${rough > 0 ? `, with ${rough} tile${rough > 1 ? "s" : ""} of hill, rock or marsh costing extra` : ""}`);
         break;
       }
       case "station": {

@@ -17,6 +17,7 @@ const BIG_MAP = 80;
 const WATER = "#3b78c4";
 const FOREST = "#3f7a34";
 const GRASS = "#6fae4f";
+const GROUND: Record<string, string> = { hill: "#86b35a", mountain: "#8a8072", rock: "#84a861", marsh: "#5d7a4c" };
 const BUILDING = "#efe3c6";
 const TRACK = "#2a2f35";
 const TOWN = "#ffd479";
@@ -164,7 +165,7 @@ export class Overview {
       for (let x = 0; x < width; x++) {
         const t = y * width + x;
         ctx.fillStyle =
-          track[t] !== 0 ? TRACK : buildingOf[t]! >= 0 ? BUILDING : terrain[t] === "water" ? WATER : terrain[t] === "forest" ? FOREST : GRASS;
+          track[t] !== 0 ? TRACK : buildingOf[t]! >= 0 ? BUILDING : terrain[t] === "water" ? WATER : terrain[t] === "forest" ? FOREST : (GROUND[terrain[t]!] ?? GRASS);
         const p = this.toPixel(x + 0.5, y + 0.5);
         ctx.fillRect(p.x - size / 2, p.y - size / 4, size, size / 2);
       }

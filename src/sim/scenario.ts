@@ -4,7 +4,7 @@ import { FACTORY_CATCHMENT, FACTORY_SIZE, type Factory, OFF_MAP_MINUTES, distanc
 import { PEOPLE_PER_STOREY } from "./economy";
 import { createRng } from "./rng";
 import { deserializeWorld, serializeWorld } from "./save";
-import { generateTerrain } from "./terrain";
+import { type Terrain, generateTerrain } from "./terrain";
 import { MINUTES_PER_DAY } from "./time";
 import { MAX_CARS, TRAIN_SPEED } from "./train";
 import {
@@ -100,6 +100,20 @@ function shuffle<T>(items: T[], rng: () => number): T[] {
 export const MAX_BRIDGE = 8;
 /** In the generator's walks, each tile of bridge counts as this many tiles of track on land. */
 const BRIDGE_WEIGHT = 8;
+/** Tunnels, likewise: the longest the generator digs, and what each tile of one counts as. */
+const MAX_TUNNEL = 10;
+const TUNNEL_WEIGHT = 10;
+
+/** Water a bridge spans, or a mountain a tunnel goes through: a straight run of track of its own. */
+function isSpan(world: World, tile: number): boolean {
+  return world.terrain[tile] === "water" || world.terrain[tile] === "mountain";
+}
+function spanLimit(kind: Terrain): number {
+  return kind === "mountain" ? MAX_TUNNEL : MAX_BRIDGE;
+}
+function spanWeight(kind: Terrain): number {
+  return kind === "mountain" ? TUNNEL_WEIGHT : BRIDGE_WEIGHT;
+}
 /** Smallest island that may have a town on it. */
 const MIN_ISLAND = 40;
 
@@ -192,7 +206,9 @@ function layOut(seed: number, config: ScenarioConfig): World | null {
       let roomy = true;
       for (let oy = -HOUSE_RADIUS; oy <= HOUSE_RADIUS && roomy; oy++) {
         for (let ox = -HOUSE_RADIUS; ox <= HOUSE_RADIUS && roomy; ox++) {
-          roomy = label[world.index(x + ox, y + oy)] === mass;
+          const t = world.index(x + ox, y + oy);
+          // Firm ground for houses: not mountain or marsh.
+          roomy = label[t] === mass && world.buildable(t);
         }
       }
       if (roomy) (mass === main ? candidates : islandSites).push([x, y]);
@@ -393,7 +409,7 @@ function placeFactories(world: World, land: Uint8Array, rng: () => number, count
       for (let oy = 0; oy < FACTORY_SIZE && clear; oy++) {
         for (let ox = 0; ox < FACTORY_SIZE && clear; ox++) {
           const t = world.index(x + ox, y + oy);
-          clear = land[t] === 1 && world.buildingOf[t] === -1;
+          clear = land[t] === 1 && world.buildingOf[t] === -1 && world.buildable(t);
         }
       }
       if (clear) candidates.push([x, y]);
@@ -414,6 +430,7 @@ function placeFactories(world: World, land: Uint8Array, rng: () => number, count
 function passable(world: World, tile: number): boolean {
   return (
     world.terrain[tile] !== "water" &&
+    world.terrain[tile] !== "mountain" &&
     world.buildingOf[tile] === -1 &&
     world.factoryOf[tile] === -1 &&
     world.stationOf[tile] === -1 &&
@@ -496,18 +513,19 @@ function walkOver(
           next = beyond * 2 + 1;
           over = [n];
         }
-      } else if (bridges && world.terrain[n] === "water") {
-        // Straight across to open land, over water no other track uses.
+      } else if (bridges && isSpan(world, n)) {
+        // Straight across to open land, over water or through a mountain no other track uses.
+        const kind = world.terrain[n]!;
         const span: number[] = [];
         let w = n;
-        while (w >= 0 && world.terrain[w] === "water" && world.track[w] === 0 && span.length < MAX_BRIDGE) {
+        while (w >= 0 && world.terrain[w] === kind && world.track[w] === 0 && span.length < spanLimit(kind)) {
           span.push(w);
           w = world.neighbor(w, d);
         }
-        if (w >= 0 && world.terrain[w] !== "water" && open(w)) {
+        if (w >= 0 && world.terrain[w] !== kind && open(w)) {
           next = w * 2 + crossed;
           over = span.reverse();
-          step = 1 + BRIDGE_WEIGHT * span.length;
+          step = 1 + spanWeight(kind) * span.length;
         }
       }
       if (next < 0) continue;
@@ -823,18 +841,19 @@ function branchWalkOver(
           next = beyond * 2 + 1;
           over = [n];
         }
-      } else if (bridges && world.terrain[n] === "water" && !blocked.has(n)) {
-        // Straight across to open ground, over water no other track uses.
+      } else if (bridges && isSpan(world, n) && !blocked.has(n)) {
+        // Straight across to open ground, over water or through a mountain no other track uses.
+        const kind = world.terrain[n]!;
         const span: number[] = [];
         let w = n;
-        while (w >= 0 && world.terrain[w] === "water" && world.track[w] === 0 && !blocked.has(w) && span.length < MAX_BRIDGE) {
+        while (w >= 0 && world.terrain[w] === kind && world.track[w] === 0 && !blocked.has(w) && span.length < spanLimit(kind)) {
           span.push(w);
           w = world.neighbor(w, d);
         }
-        if (w >= 0 && world.terrain[w] !== "water" && open(w) && !own.has(w)) {
+        if (w >= 0 && world.terrain[w] !== kind && open(w) && !own.has(w)) {
           next = w * 2 + crossed;
           over = span.reverse();
-          step = 1 + BRIDGE_WEIGHT * span.length;
+          step = 1 + spanWeight(kind) * span.length;
         }
       }
       if (next < 0) continue;

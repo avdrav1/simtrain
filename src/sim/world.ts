@@ -22,6 +22,8 @@ import {
   UPKEEP_PER_STATION,
   UPKEEP_PER_TRACK_TILE,
   UPKEEP_PER_BRIDGE_TILE,
+  UPKEEP_PER_TUNNEL_TILE,
+  UPKEEP_MARSH_EXTRA,
   emptyLedger,
   emptyTrainDay,
   fare,
@@ -109,7 +111,14 @@ export const COSTS = {
   signal: 10_000,
   /** Per new connection onto or across a water tile: a span of bridge, instead of track's price. */
   bridge: 40_000,
+  /** Per new connection into or through a mountain tile: a length of tunnel, instead of track's price. */
+  tunnel: 60_000,
 } as const;
+
+/** Extra per tile of track laid over rough ground: a cutting through a hill, rock blasted, marsh drained. */
+export const ROUGH_GROUND: Partial<Record<Terrain, number>> = { hill: 4_000, rock: 3_000, marsh: 3_000 };
+/** What each of the spans that need a straight run of their own is called. */
+const SPAN: Partial<Record<Terrain, "bridge" | "tunnel">> = { water: "bridge", mountain: "tunnel" };
 
 /** Price of a train of `cars` cars of `model` (a Local unless said). */
 export function trainCost(cars: number, model: ModelId = "local"): number {
@@ -459,7 +468,7 @@ export class World implements TrainWorld {
       for (let ox = 0; ox < FACTORY_SIZE; ox++) {
         const tile = this.index(x + ox, y + oy);
         if (tile < 0) throw new Error(`factory ${name} is off the map`);
-        if (this.terrain[tile] === "water" || this.buildingOf[tile] !== -1 || this.factoryOf[tile] !== -1 || this.businessOf[tile] !== -1) {
+        if (!this.buildable(tile) || this.buildingOf[tile] !== -1 || this.factoryOf[tile] !== -1 || this.businessOf[tile] !== -1) {
           throw new Error(`factory ${name} is not on clear ground`);
         }
         tiles.push(tile);
@@ -642,7 +651,7 @@ export class World implements TrainWorld {
     const tiles = this.businessTiles(x, y, kind);
     if (!tiles) return "It must fit on the map";
     for (const tile of tiles) {
-      if (this.terrain[tile] === "water") return "Cannot build on water";
+      if (!this.buildable(tile)) return `Cannot build on ${this.terrain[tile]}`;
       const reason = this.buildingReason(tile);
       if (reason) return reason;
       if (this.stationOf[tile] !== -1) return "A station is in the way";
@@ -778,10 +787,14 @@ export class World implements TrainWorld {
       const b = this.index(bx, by);
       const d = dirBetween(ax, ay, bx, by);
       if (a < 0 || b < 0 || d === null || (this.track[a]! & bit(d)) !== 0) continue;
-      cost += this.terrain[a] === "water" || this.terrain[b] === "water" ? COSTS.bridge : COSTS.track;
-      for (const t of [a, b]) if (this.terrain[t] === "forest") cleared.add(t);
+      const span = SPAN[this.terrain[a]!] ?? SPAN[this.terrain[b]!];
+      cost += span === "bridge" ? COSTS.bridge : span === "tunnel" ? COSTS.tunnel : COSTS.track;
+      for (const t of [a, b]) if (this.terrain[t] !== "grass") cleared.add(t);
     }
-    return cost + cleared.size * COSTS.clearing;
+    // Each tile of forest cleared or rough ground worked once, however many connections it gets.
+    let extra = 0;
+    for (const t of cleared) extra += this.terrain[t] === "forest" ? COSTS.clearing : (ROUGH_GROUND[this.terrain[t]!] ?? 0);
+    return cost + extra;
   }
 
   /** Why the track along `path` cannot be laid, or null if it can. */
@@ -791,16 +804,19 @@ export class World implements TrainWorld {
       const [x, y] = path[i]!;
       const tile = this.index(x, y);
       if (tile < 0) return "Track must stay on the map";
-      if (this.terrain[tile] === "water") {
-        // A bridge: straight across, from land to land, carrying nothing but its own line.
+      const span = SPAN[this.terrain[tile]!];
+      if (span) {
+        // A bridge or a tunnel: straight across or through, from open land to open land, carrying
+        // nothing but its own line.
+        const what = span === "bridge" ? "A bridge" : "A tunnel";
         const before = path[i - 1];
         const after = path[i + 1];
-        if (!before || !after) return "A bridge must reach land at both ends";
+        if (!before || !after) return span === "bridge" ? "A bridge must reach land at both ends" : "A tunnel must come out on open land at both ends";
         const din = dirBetween(before[0], before[1], x, y);
         const dout = dirBetween(x, y, after[0], after[1]);
-        if (din === null || dout === null || din !== dout) return "A bridge must run straight across the water";
+        if (din === null || dout === null || din !== dout) return span === "bridge" ? "A bridge must run straight across the water" : "A tunnel must run straight through the mountain";
         const mask = this.track[tile]!;
-        if (mask !== 0 && mask !== (bit(din) | bit(opposite(din)))) return "Track cannot cross or branch off a bridge";
+        if (mask !== 0 && mask !== (bit(din) | bit(opposite(din)))) return `Track cannot cross or branch off ${what.toLowerCase()}`;
       }
       const houses = this.buildingReason(tile);
       if (houses) return houses;
@@ -856,8 +872,9 @@ export class World implements TrainWorld {
     this.version++;
     if (cost > 0) {
       const bridge = tiles.some((t) => this.terrain[t] === "water");
+      const tunnel = tiles.some((t) => this.terrain[t] === "mountain");
       this.remember({
-        label: `${path.length} tiles of ${bridge ? "track and bridge" : "track"}`,
+        label: `${path.length} tiles of ${bridge ? "track and bridge" : tunnel ? "track and tunnel" : "track"}`,
         cost,
         check: () => restorer.check(),
         revert: () => restorer.restore(),
@@ -893,6 +910,7 @@ export class World implements TrainWorld {
     if (!tiles) return "Station must fit on the map";
     for (const tile of tiles) {
       if (this.terrain[tile] === "water") return "Cannot build a station on water";
+      if (this.terrain[tile] === "mountain") return "Cannot build a station on a mountain";
       if (!railway && this.mainLine.has(tile)) return MAIN_LINE_STATION;
       if (this.signals.has(tile)) return "A signal is in the way; bulldoze it first";
       const houses = this.buildingReason(tile);
@@ -908,6 +926,7 @@ export class World implements TrainWorld {
         const y2 = this.neighbor(tile, yard);
         if (y2 < 0) return "The freight yard must fit on the map";
         if (this.terrain[y2] === "water") return "Cannot build a freight yard on water";
+        if (this.terrain[y2] === "mountain") return "Cannot build a freight yard on a mountain";
         const houses = this.buildingReason(y2);
         if (houses) return houses;
         if (this.stationOf[y2] !== -1) return "The freight yard overlaps another station";
@@ -1082,6 +1101,7 @@ export class World implements TrainWorld {
     if (this.mainLine.has(tile)) return MAIN_LINE_TRACK;
     if (this.stationOf[tile] !== -1) return "A platform end works as a signal already; put this on the line beside it";
     if (this.terrain[tile] === "water") return "Signals go on land, not on a bridge";
+    if (this.terrain[tile] === "mountain") return "Signals go on open land, not in a tunnel";
     return this.unaffordable(COSTS.signal);
   }
 
@@ -1931,15 +1951,23 @@ export class World implements TrainWorld {
     if (this.money !== null) {
       let trackTiles = 0;
       let bridgeTiles = 0;
+      let tunnelTiles = 0;
+      let marshTiles = 0;
       for (let t = 0; t < this.track.length; t++) {
         if (this.track[t] === 0 || this.mainLine.has(t)) continue;
         if (this.terrain[t] === "water") bridgeTiles++;
+        else if (this.terrain[t] === "mountain") tunnelTiles++;
         else trackTiles++;
+        if (this.terrain[t] === "marsh") marshTiles++;
       }
       const stations = [...this.stations.values()].filter((s) => !this.onMainLine(s)).length;
       this.charge(
         "upkeep",
-        trackTiles * UPKEEP_PER_TRACK_TILE + bridgeTiles * UPKEEP_PER_BRIDGE_TILE + stations * UPKEEP_PER_STATION,
+        trackTiles * UPKEEP_PER_TRACK_TILE +
+          bridgeTiles * UPKEEP_PER_BRIDGE_TILE +
+          tunnelTiles * UPKEEP_PER_TUNNEL_TILE +
+          marshTiles * UPKEEP_MARSH_EXTRA +
+          stations * UPKEEP_PER_STATION,
       );
       this.charge("interest", Math.ceil(this.loan * LOAN_INTEREST_PER_DAY));
     }
@@ -2247,10 +2275,16 @@ export class World implements TrainWorld {
     return this.isOpen(tile);
   }
 
-  /** Whether a town could put a new house on `tile`: dry land with nothing built on it. */
+  /** Ground that can be built on: not water, and not mountain or marsh. */
+  buildable(tile: number): boolean {
+    const t = this.terrain[tile];
+    return t !== "water" && t !== "mountain" && t !== "marsh";
+  }
+
+  /** Whether a town could put a new house on `tile`: dry, firm land with nothing built on it. */
   private isOpen(tile: number): boolean {
     return (
-      this.terrain[tile] !== "water" &&
+      this.buildable(tile) &&
       this.track[tile] === 0 &&
       this.stationOf[tile] === -1 &&
       this.yardOf[tile] === -1 &&

@@ -16,8 +16,8 @@ import { type Result, STATION_LENGTH, type Station, World, axisOf, yardSides } f
 export const SAVE_FORMAT = "simtrain-save";
 export const SAVE_VERSION = 6;
 
-const TERRAIN_CODE: Record<Terrain, string> = { grass: "g", water: "w", forest: "f" };
-const TERRAIN_BY_CODE: Record<string, Terrain> = { g: "grass", w: "water", f: "forest" };
+const TERRAIN_CODE: Record<Terrain, string> = { grass: "g", water: "w", forest: "f", hill: "h", mountain: "m", rock: "r", marsh: "s" };
+const TERRAIN_BY_CODE: Record<string, Terrain> = Object.fromEntries(Object.entries(TERRAIN_CODE).map(([t, c]) => [c, t as Terrain]));
 
 const dir = z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]);
 const tile = z.number().int().nonnegative();
@@ -90,7 +90,7 @@ const saveSchema = z.object({
   version: z.number().int(),
   width: z.number().int().min(1).max(512),
   height: z.number().int().min(1).max(512),
-  terrain: z.string().regex(/^[gwf]*$/),
+  terrain: z.string().regex(/^[gwfhmrs]*$/),
   track: z.string().regex(/^[0-9a-f]*$/),
   mainLine: z.array(tile),
   // Missing from games saved before signals.
