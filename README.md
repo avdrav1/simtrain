@@ -122,9 +122,9 @@ The game saves to the browser every 30 seconds, when the tab is hidden or closed
 | `N` Train | Click a station to place a passenger or freight train (1–3 cars) there; each kind only goes on its own kind of station, never on the main line |
 | Right/middle drag, arrow keys | Pan |
 | Wheel, `+`/`-` | Zoom |
-| `Space` | Pause; speed buttons run at 1×–8× (1× = 2 game minutes per second, so a game day is 12 real minutes) |
+| `Space` | Pause or resume; the speed button beside it steps through 1×, 2×, 4× and 8× (1× = 2 game minutes per second, so a game day is 12 real minutes). The clock reads like "Mar Y1 08:00" and turns amber in the rush hours |
 | `Esc` or ✕ | Close the panel |
-| `M` or 🔊 | Sound effects on or off (remembered) |
+| `M`, or Sound in the Game menu | Sound effects on or off (remembered) |
 
 The **Game** menu holds Finances, Lines, Save, Export, Import, New game, New scenario…, Take the tour and How to play. **New scenario…** builds the address for you: a game, a showcase or a developed showcase; a map number (blank for random, or roll the dice); and for showcases the money to start with (free, a preset, or a typed sum such as `750k`). Start it straight away, or copy the link to share or come back to (`src/ui/scenario.ts`).
 
@@ -132,7 +132,9 @@ The **Game** menu holds Finances, Lines, Save, Export, Import, New game, New sce
 
 **Goal checklist:** the panel on the left walks a new player through a first line (a station in a town, a second, track between them, a train, its timetable, a run), each step with a button that picks the right tool. Then it counts every town (tap one to look at it) and offers a bonus freight step. Steps are worked out from the map as it stands (`src/ui/objectives.ts`); the panel folds away and remembers that. While it is open, a glowing pointer shows where the step at hand happens: the tool to pick, then the town, station or button to tap.
 
-**Tour:** a new game opens with a seven-stop tour that highlights one part of the screen at a time (a town, the checklist, the tools, money and time, the clock, the Game menu). Once seen or skipped, later new games open with a one-card welcome instead. The game stays paused until the player starts the clock. Pointers and the tour live in `src/ui/coach.ts`.
+**Tour:** a new game opens with an eight-stop tour that highlights one part of the screen at a time (a town, the checklist, the tools, Undo, money and time, the clock, the Game menu). Once seen or skipped, later new games open with a one-card welcome instead. The game stays paused until the player starts the clock. The first time Signal, Business or Train is picked, a one-off card says what it is for. How to play (Game menu) has a short section on each part of the game, in showcases too. Pointers and the tour live in `src/ui/coach.ts`.
+
+**Toolbar:** one row on an iPad in landscape; the current tool's choices (kind of station, train model and cars, kind of business) appear in a small bar under it.
 
 **Sound:** building, buying, bulldozing, refusals, tool changes, ticked-off steps, newly connected towns and the end of the game each have a short effect, synthesised with Web Audio (`src/ui/sound.ts`), so there are no audio files. Browsers only allow sound after the first tap, click or key press.
 

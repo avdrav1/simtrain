@@ -1,7 +1,7 @@
 import type { Dir } from "../sim/dir";
 import { BUILD_INTERVAL } from "../sim/growth";
 import { FACTORY_OUTPUT, OFF_MAP_MINUTES, STOCKPILE_CAPACITY } from "../sim/industry";
-import { MINUTES_PER_DAY, dayName, formatClock, formatDateTime, minuteOfDay, parseDepartures, yearOf } from "../sim/time";
+import { MINUTES_PER_DAY, MONTHS, YEAR_DAYS, dayName, formatClock, formatDateTime, minuteOfDay, parseDepartures, yearOf } from "../sim/time";
 import { type FreightAction, MAX_CARS, type Train, type TrainKind, cargoCapacity } from "../sim/train";
 import { COSTS, type GoalStatus, type Station, type StopInput, type World, trainCost, trainRefund } from "../sim/world";
 import { type Controller, STATION_TURNS, type Tool, type UiState } from "./controller";
@@ -110,7 +110,10 @@ export interface GameActions {
 /** HTML toolbar, clock and the side panel for the selected train or station. */
 export class Hud {
   private readonly toolButtons = new Map<Tool, HTMLButtonElement>();
-  private readonly speedButtons = new Map<number, HTMLButtonElement>();
+  /** Cycles the game speed through SPEEDS. */
+  private readonly speedButton: HTMLButtonElement;
+  /** Under the toolbar: the current tool's options (kind of station, train model…), shown only when it has some. */
+  private readonly toolOptions: HTMLDivElement;
   private readonly pauseButton: HTMLButtonElement;
   private readonly undoButton: HTMLButtonElement;
   /** Turns the next station: its platform direction and, for freight, the side of its yard. */
@@ -145,7 +148,7 @@ export class Hud {
   private stepButton: HTMLButtonElement | null = null;
   private addStopButton: HTMLButtonElement | null = null;
   private readonly menuButton: HTMLButtonElement;
-  private readonly muteButton: HTMLButtonElement;
+  private readonly muteItem: HTMLButtonElement;
   /** Towns connected when last looked, so each new one rings a bell. */
   private connectedCount: number;
   private readonly coach: Coach;
@@ -158,6 +161,8 @@ export class Hud {
   private wasRed = false;
   /** When the company went bankrupt, as last seen, so that is announced once. */
   private seenBankruptAt: number | null;
+  /** The tool picked last frame, to notice a tool being picked for the first time. */
+  private lastTool: Tool | null = null;
   /** Year reports already shown; a new one opens its card. */
   private seenYears: number;
   /** Goal status last seen, so the end screen shows once, when it changes. */
@@ -213,30 +218,28 @@ export class Hud {
       title: "Model of train",
       onchange: () => (ui.models[ui.trainKind] = this.modelSelect.value as ModelId),
     });
-    toolbar.append(
-      el("span", { className: "sep" }),
+    // The tool's own choices sit in a bar of their own under the toolbar, so the toolbar keeps to one row on an iPad.
+    this.toolOptions = el("div", { className: "toolbar tool-options" }, [
       this.stationKindSelect,
       this.businessSelect,
       this.turnButton,
       this.kindSelect,
       this.modelSelect,
       this.carsSelect,
-      el("span", { className: "sep" }),
-    );
+    ]);
+    toolbar.append(el("span", { className: "sep" }));
 
     this.undoButton = el("button", { className: "undo", onclick: () => controller.undo() }, ["↶ Undo"]);
     this.pauseButton = el("button", { title: "Pause (Space)", onclick: () => (ui.paused = !ui.paused) });
-    toolbar.append(this.undoButton, this.pauseButton);
-    for (const speed of SPEEDS) {
-      const button = el("button", {
-        onclick: () => {
-          ui.speed = speed;
-          ui.paused = false;
-        },
-      }, [`${speed}×`]);
-      this.speedButtons.set(speed, button);
-      toolbar.append(button);
-    }
+    this.speedButton = el("button", {
+      className: "speed",
+      title: "Game speed: tap for the next",
+      onclick: () => {
+        ui.speed = SPEEDS[(SPEEDS.indexOf(ui.speed) + 1) % SPEEDS.length]!;
+        ui.paused = false;
+      },
+    });
+    toolbar.append(this.undoButton, this.pauseButton, this.speedButton);
     this.clock = el("span", { className: "clock" });
     this.funds = el("button", {
       className: "funds",
@@ -245,7 +248,7 @@ export class Hud {
     });
     this.goalChip = el("button", {
       className: "goal",
-      title: "Show or hide the goal checklist",
+      title: "Towns connected, and time left before the deadline: tap to show or hide the goal checklist",
       onclick: () => this.foldGuide(!this.guideFolded),
     });
     toolbar.append(this.clock, this.funds, this.goalChip);
@@ -280,18 +283,15 @@ export class Hud {
       menuItem(nightLabel(actions.nightShading()), "Darken the map at night, or keep it light all day", () => {
         nightItem.textContent = nightLabel(actions.toggleNight());
       }),
+      (this.muteItem = menuItem(soundLabel(controller.sound.muted), "Sound on or off (M)", () =>
+        controller.sound.setMuted(!controller.sound.muted),
+      )),
       menuItem("Take the tour", "A quick look round the controls", () => this.startTour(true)),
       menuItem("How to play", "The goal, controls and rules", () => this.showIntro()),
     );
     const nightItem = [...menu.children].find((b) => b.textContent?.startsWith("Night shading"))!;
     const menuButton = el("button", { title: "Save, load, new game", onclick: () => (menu.hidden = !menu.hidden) }, ["Game ▾"]);
     this.menuButton = menuButton;
-    this.muteButton = el("button", {
-      className: "mute",
-      title: "Sound on or off (M)",
-      onclick: () => controller.sound.setMuted(!controller.sound.muted),
-    });
-    toolbar.append(this.muteButton);
     toolbar.append(el("span", { className: "menu-anchor" }, [menuButton, menu]), fileInput);
     document.addEventListener("pointerdown", (e) => {
       if (!menu.hidden && !(e.target instanceof Node && menuButton.parentElement!.contains(e.target))) menu.hidden = true;
@@ -304,7 +304,7 @@ export class Hud {
     this.guide = el("div", { className: "guide" });
     this.guideFolded = readFolded();
     this.root = root;
-    root.append(toolbar, el("div", { className: "main" }, [this.guide, this.panel]), this.hint, this.message, this.modal);
+    root.append(toolbar, this.toolOptions, el("div", { className: "main" }, [this.guide, this.panel]), this.hint, this.message, this.modal);
     this.coach = new Coach(root);
     this.seenGoalStatus = world.goal?.status ?? null;
     this.seenBankruptAt = world.bankruptAt;
@@ -470,7 +470,6 @@ export class Hud {
   /** The goal briefing: shown at the start of a new game and from the goal chip. */
   showIntro(): void {
     const goal = this.world.goal;
-    if (!goal) return;
     const names = this.world.towns.map((t) => t.name);
     const list = `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
     const railway = this.world.trains.find((t) => t.railway);
@@ -481,8 +480,14 @@ export class Hud {
     this.openModal(
       "How to play",
       [
-        `Link ${list} by rail before the end of ${dayName(goal.deadlineDay)}.`,
-        "The checklist on the left takes you through your first line one step at a time; its buttons pick the tool you need, and a pointer shows where to go next. Tap a town's name there to find it on the map.",
+        goal
+          ? `Link ${list} by rail before the end of ${dayName(goal.deadlineDay)}.`
+          : "A showcase: a railway already running, to watch or build on. There's no deadline.",
+        ...(goal
+          ? [
+              "The checklist on the left takes you through your first line one step at a time; its buttons pick the tool you need, and a pointer shows where to go next. Tap a town's name there to find it on the map.",
+            ]
+          : []),
         TOUCH
           ? "Tap to build and to select. Drag with one finger to lay track or bulldoze, or to move the map with the Select tool. Drag with two fingers to move the map and pinch to zoom. Nothing is built until you lift your finger, so put a second finger down to call it off."
           : "Click to build and to select; drag to lay track. Right-drag or the arrow keys move the map, the wheel zooms. Each tool's key is shown on its button.",
@@ -494,12 +499,31 @@ export class Hud {
           `The main line runs off the map at both ends and belongs to the railway. Its ${railway?.name ?? "Main Line"} train brings materials in from off the map and unloads them at ${depot?.name ?? "its depot"}, from where they go on to any freight station of yours within 3 tiles of it: an interchange, outlined in blue while the Station tool is selected. Your trains can't run on the main line or call at its stations; your track can cross it, straight across, but can't join it.`,
         ]),
         more("Passengers and service", [
-          `People in a town with a passenger station set out by train every hour, more from bigger towns. They wait on the platform and give up after ${PATIENCE / 60} hours if no train comes. A train seats ${SEATS_PER_CAR} a car; riders get off at its next stop in another town and pay a fare by the distance.`,
+          `People in a town with a passenger station set out by train every hour, more from bigger towns, twice as many in the rush hours (07:00–09:00 and 17:00–19:00, when the clock turns amber) and half as many at night. Each wants a particular town your trains go to, more often big, near ones, and only boards a train heading there. They give up after ${PATIENCE / 60} hours if none comes. A Local seats ${SEATS_PER_CAR} a car; riders pay a fare by the distance when they reach their town. Tap a station to see who is waiting for where.`,
           "Each town has a service rating. Good service lets it grow at full pace with materials, fair at half pace, and poor not at all; poor service for long and it starts to shrink. Tap a town's houses to see how it is doing.",
         ]),
         more("Money", [
-          `You have ${formatMoney(goal.startingFunds)}: about enough for a first line and a train, so the fares have to pay for the rest. Track costs ${formatMoney(COSTS.track)} a tile (+${formatMoney(COSTS.clearing)} to clear woods), passenger stations ${formatMoney(COSTS.station)}, freight stations ${formatMoney(COSTS.freightStation)}, a 1-car train ${formatMoney(trainCost(1))}. Removing a train refunds half its price; demolition refunds nothing.`,
+          `${goal ? `You have ${formatMoney(goal.startingFunds)}: about enough for a first line and a train, so the fares have to pay for the rest. ` : ""} Track costs ${formatMoney(COSTS.track)} a tile (+${formatMoney(COSTS.clearing)} to clear woods; bridges ${formatMoney(COSTS.bridge)} a span), passenger stations ${formatMoney(COSTS.station)}, freight stations ${formatMoney(COSTS.freightStation)}, a 1-car train ${formatMoney(trainCost(1))}. Removing a train refunds half its price; demolition refunds nothing.`,
           `Running a train costs ${formatMoney(runningCost(1))} an hour for one car, more for longer ones; track and stations cost upkeep every midnight. Towns pay for the materials you deliver. Borrow from Finances (tap your money) if you need to. Two midnights in a row in the red and the company is bankrupt.`,
+        ]),
+        more("Signals and passing loops", [
+          `Two trains meeting head-on on single track stop for good. A signal (${formatMoney(COSTS.signal)}) on a straight piece of your track holds a train while the track beyond it has another train on it. Build a passing loop, a second track beside the line, longer than your trains, with a signal at each end of each side, and trains wait at the loop and pass there.`,
+        ]),
+        more("Train models", [
+          "Pick a model next to the kind with the Train tool: the Local, the roomy Commuter (from February), the fast Express (from March); for freight the Hauler and the Heavy hauler (from April). A train's panel can change its model while it stands at a platform.",
+        ]),
+        more("Businesses", [
+          "The Business tool buys a shop, hotel or office on open land near one of your passenger stations (shaded gold). They earn from the riders getting off there, cost upkeep every hour, and are worth more as the town grows. Sell one from its panel or by bulldozing it.",
+        ]),
+        more("Bridges", [
+          `Drag track straight across water, from bank to bank, for a bridge at ${formatMoney(COSTS.bridge)} a span. It can't turn or branch on the water. Some maps have a town on an island; Island town in New scenario asks for one.`,
+        ]),
+        more("Years and tax", [
+          "Each game day counts as a month. At the end of December the year's books close: a report shows how you did, and 30% of a profitable year's running profit goes in tax. Finances shows the year so far and past years.",
+        ]),
+        more("Undo, and night", [
+          "Undo (or U) takes back the last thing you built, with all the money back, within two game hours and while it is unused.",
+          "The map darkens through the evening and town windows light up; turn it off with Night shading in the Game menu.",
         ]),
         "The clock is stopped while this is open. You can build while paused.",
       ],
@@ -552,8 +576,13 @@ export class Hud {
           },
           {
             title: "Tools",
-            text: `Lay track, build stations and buy trains here. The bar at the bottom of the screen shows what something will cost before it is built.`,
+            text: `Lay track, build stations and buy trains here. Later on, Signal lets two trains share a line, and Business buys shops and hotels by your stations. The bar at the bottom of the screen shows what something will cost before it is built.`,
             target: () => tools,
+          },
+          {
+            title: "Undo",
+            text: "Built something in the wrong place? Undo takes back the last thing you built, with all your money back, while it is still unused.",
+            target: () => [this.undoButton],
           },
           {
             title: "Money and time",
@@ -562,8 +591,8 @@ export class Hud {
           },
           {
             title: "The clock",
-            text: "Time is stopped, and you can build while it is. When your first train is ready, press 1× (or faster) to set it going.",
-            target: () => [this.pauseButton, ...this.speedButtons.values()],
+            text: "Time is stopped, and you can build while it is. When your first train is ready, press Resume to set it going; the button beside it changes the speed. Each day is a month, and the books close at the end of December.",
+            target: () => [this.pauseButton, this.speedButton],
           },
           {
             title: "Game menu",
@@ -572,6 +601,32 @@ export class Hud {
           },
         ];
     this.coach.startTour(stops, () => setFlag(TOUR_SEEN_KEY));
+  }
+
+  /** The first time Signal, Business or Train is picked, a card on what it is for. Shown once per browser. */
+  private firstUseTip(tool: Tool): void {
+    const tips: Partial<Record<Tool, { title: string; text: string; target: () => HTMLElement[] }>> = {
+      signal: {
+        title: "Signals",
+        text: `A signal (${formatMoney(COSTS.signal)}) goes on a straight piece of your track and holds a train while the track beyond has another train on it. Put one at each end of each side of a passing loop, and two trains can share a line.`,
+        target: () => [this.toolButtons.get("signal")!],
+      },
+      business: {
+        title: "Businesses",
+        text: "Buy a shop, hotel or office on the gold-shaded land near one of your passenger stations. They earn from the riders getting off there, cost upkeep, and grow in value with the town. Undo takes one back if you change your mind.",
+        target: () => [this.businessSelect],
+      },
+      train: {
+        title: "Trains",
+        text: "Choose passenger or freight, the model and the number of cars here, then tap a station. Bigger and faster models cost more to buy and to run; new ones go on sale as the year goes on.",
+        target: () => [this.kindSelect, this.modelSelect, this.carsSelect],
+      },
+    };
+    const tip = tips[tool];
+    const key = `simtrain.tip.${tool}`;
+    if (!tip || readFlag(key) || this.coach.touring || !this.modal.hidden) return;
+    setFlag(key);
+    this.coach.startTour([tip], () => {});
   }
 
   /** Where the in-play pointer goes: the control or the spot on the map for the step at hand. */
@@ -616,7 +671,7 @@ export class Hud {
         return this.stepButton?.isConnected ? { target: [this.stepButton], text: "Open its timetable" } : null;
       }
       case "run":
-        return this.ui.paused ? { target: [this.speedButtons.get(1)!], text: "Press 1× to start the clock" } : null;
+        return this.ui.paused ? { target: [this.pauseButton], text: "Press Resume to start the clock" } : null;
       default:
         return null;
     }
@@ -844,21 +899,23 @@ export class Hud {
   private goalText(): string {
     const goal = this.world.goal;
     if (!goal) return "";
-    const progress = `${goal.connected.length}/${this.world.towns.length} towns`;
-    if (goal.status === "won") return `✓ Won · ${progress}`;
-    if (goal.status === "lost") return `✗ Time's up · ${progress}`;
+    // Short, to keep the toolbar to one row; the chip's title says it in full.
+    const progress = `${goal.connected.length}/${this.world.towns.length}`;
+    if (goal.status === "won") return `✓ Won · ${progress} towns`;
+    if (goal.status === "lost") return `✗ Time's up · ${progress} towns`;
     const left = goal.deadlineDay * MINUTES_PER_DAY - this.world.time;
     const days = Math.floor(left / MINUTES_PER_DAY);
     const hours = Math.floor((left % MINUTES_PER_DAY) / 60);
-    return `${progress} · ${days}d ${hours}h left`;
+    return `${progress} · ${days}d ${hours}h`;
   }
 
   update(): void {
     for (const [tool, button] of this.toolButtons) button.classList.toggle("active", this.ui.tool === tool);
-    for (const [speed, button] of this.speedButtons) {
-      button.classList.toggle("active", !this.ui.paused && this.ui.speed === speed);
-    }
-    this.muteButton.textContent = this.controller.sound.muted ? "🔇" : "🔊";
+    const speedText = `${this.ui.speed}× ▸`;
+    if (this.speedButton.textContent !== speedText) this.speedButton.textContent = speedText;
+    this.speedButton.classList.toggle("active", !this.ui.paused);
+    const sound = soundLabel(this.controller.sound.muted);
+    if (this.muteItem.textContent !== sound) this.muteItem.textContent = sound;
     this.pauseButton.textContent = this.ui.paused ? "▶ Resume" : "⏸ Pause";
     const next = this.world.nextUndo();
     this.undoButton.disabled = next === null;
@@ -877,7 +934,18 @@ export class Hud {
     this.kindSelect.hidden = this.ui.tool !== "train";
     this.modelSelect.hidden = this.ui.tool !== "train";
     if (this.ui.tool === "train") this.syncModels();
-    this.clock.textContent = formatDateTime(this.world.time) + (isRushHour(minuteOfDay(this.world.time)) ? " · Rush hour" : "");
+    this.toolOptions.hidden = !["station", "train", "business"].includes(this.ui.tool);
+    if (this.ui.tool !== this.lastTool) {
+      this.lastTool = this.ui.tool;
+      this.firstUseTip(this.ui.tool);
+    }
+    // Short, so the toolbar keeps to one row: "Mar Y1 08:00", amber in the rush hours.
+    const day = Math.floor(this.world.time / MINUTES_PER_DAY);
+    const rush = isRushHour(minuteOfDay(this.world.time));
+    const clock = `${MONTHS[day % YEAR_DAYS]!.slice(0, 3)} Y${yearOf(this.world.time)} ${formatClock(this.world.time)}`;
+    if (this.clock.textContent !== clock) this.clock.textContent = clock;
+    this.clock.classList.toggle("rush", rush);
+    this.clock.title = `${formatDateTime(this.world.time)}${isRushHour(minuteOfDay(this.world.time)) ? ", rush hour: twice the riders" : ""}`;
     const money = this.world.money;
     this.funds.textContent = money === null ? "" : `${formatMoney(money)}${this.world.loan > 0 ? ` · owe ${formatMoney(this.world.loan)}` : ""}`;
     this.funds.hidden = money === null;
@@ -1759,4 +1827,8 @@ function setFlag(key: string): void {
 
 function nightLabel(on: boolean): string {
   return `Night shading: ${on ? "on" : "off"}`;
+}
+
+function soundLabel(muted: boolean): string {
+  return `Sound: ${muted ? "off" : "on"}`;
 }

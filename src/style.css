@@ -113,6 +113,20 @@ kbd {
   border-radius: 6px;
 }
 
+/* The current tool's choices, in a small bar of their own under the toolbar. */
+.toolbar.tool-options {
+  margin-top: -2px;
+}
+
+.toolbar[hidden] {
+  display: none;
+}
+
+.toolbar .speed {
+  min-width: 56px;
+  font-variant-numeric: tabular-nums;
+}
+
 .toolbar .sep {
   width: 1px;
   align-self: stretch;
@@ -124,6 +138,11 @@ kbd {
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   min-width: 110px;
+}
+
+/* Rush hour: twice the riders. */
+.toolbar .clock.rush {
+  color: #ffcf66;
 }
 
 .toolbar .funds {
@@ -516,6 +535,13 @@ button.primary {
 
   .toolbar {
     gap: 4px;
+  }
+
+  /* A little tighter in the toolbar, so it keeps to one row across an iPad. */
+  .toolbar > button,
+  .toolbar .menu-anchor > button {
+    padding: 8px 9px;
+    font-size: 14px;
   }
 
   .toolbar .clock {

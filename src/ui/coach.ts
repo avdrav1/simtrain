@@ -128,10 +128,11 @@ export class Coach {
       el("h2", "", [stop.title]),
       el("p", "", [stop.text]),
       el("div", "coach-actions", [
-        el("span", "coach-count", [`${tour.index + 1} of ${tour.stops.length}`]),
+        // A single card is a tip, not a tour: no count, and a plain "Got it".
+        el("span", "coach-count", [tour.stops.length > 1 ? `${tour.index + 1} of ${tour.stops.length}` : ""]),
         ...(last ? [] : [button("Skip", "link", () => this.finish())]),
         ...(tour.index > 0 ? [button("Back", "", () => this.go(-1))] : []),
-        button(last ? "Let's go" : "Next", "primary", () => this.go(1)),
+        button(tour.stops.length === 1 ? "Got it" : last ? "Let's go" : "Next", "primary", () => this.go(1)),
       ]),
     );
   }
