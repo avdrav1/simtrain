@@ -3,9 +3,71 @@ export const BUILD_INTERVAL = 15;
 /** Tonnes of materials per storey: a new house costs this, raising a building to height h costs h times this. */
 export const STOREY_COST = 10;
 export const MAX_LEVEL = 4;
-/** Towns build within this Chebyshev distance of their centre. */
-export const GROWTH_RADIUS = 6;
-/** Tallest building allowed at Chebyshev distance `dist` from a town centre: 4 near the middle, down to 1 at the edge. */
-export function maxLevelAt(dist: number): number {
-  return Math.max(1, MAX_LEVEL - Math.floor(dist / 2));
+/** Towns look this far (Chebyshev) from their centre for room to grow; their shape keeps them well inside it. */
+export const GROWTH_RADIUS = 12;
+/** A town's reach, in tiles, on average round its edge. */
+const TOWN_SIZE = 7.5;
+/** Share of a town's ground left open as parks and gardens. */
+const PARK_SHARE = 0.05;
+
+/** A number from 0 to 1, the same every time for the same arguments. */
+export function hash(a: number, b: number, c = 0): number {
+  let h = Math.imul(a ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(b + 0x632be5ab, 0xc2b2ae35) ^ Math.imul(c + 0x27d4eb2f, 0x165667b1);
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x2c1b3c6d);
+  h ^= h >>> 12;
+  h = Math.imul(h, 0x297a2d39);
+  h ^= h >>> 15;
+  return (h >>> 0) / 4294967296;
+}
+
+interface Place {
+  id: number;
+  x: number;
+  y: number;
+}
+
+/** What makes each town's outline its own, worked out from where it stands. */
+function townSeed(town: Place): number {
+  return town.id * 7919 + town.x * 104_729 + town.y * 31;
+}
+
+/**
+ * How far out (x, y) lies in town `town`'s outline: 0 at its centre, 1 at its edge. Each town has an
+ * outline of its own: stretched one way (up to 1.6 times as long as it is wide), at an angle, with a
+ * few lobes and bays, so towns grow into rounded, uneven shapes rather than squares.
+ */
+export function townReach(town: Place, x: number, y: number): number {
+  const seed = townSeed(town);
+  const stretch = Math.sqrt(1 + 0.6 * hash(seed, 1));
+  const angle = hash(seed, 2) * Math.PI;
+  const dx = x - town.x;
+  const dy = y - town.y;
+  const u = (dx * Math.cos(angle) + dy * Math.sin(angle)) / stretch;
+  const v = (-dx * Math.sin(angle) + dy * Math.cos(angle)) * stretch;
+  const theta = Math.atan2(v, u);
+  const edge =
+    TOWN_SIZE *
+    (1 + 0.2 * hash(seed, 3) * Math.sin(3 * theta + 6.283 * hash(seed, 4)) + 0.1 * hash(seed, 5) * Math.sin(5 * theta + 6.283 * hash(seed, 6)));
+  return Math.hypot(u, v) / edge;
+}
+
+/** Tallest building allowed at `reach` (see `townReach`): 4 storeys in the middle, down to 1 near the edge. */
+export function maxLevelAt(reach: number): number {
+  return reach < 0.3 ? 4 : reach < 0.5 ? 3 : reach < 0.75 ? 2 : 1;
+}
+
+/** Tallest building a town allows on `tile` at `reach`: as `maxLevelAt`, give or take, so the skyline is uneven. */
+export function heightLimit(town: Place, tile: number, reach: number): number {
+  return maxLevelAt(Math.max(0, reach + (hash(townSeed(town), tile, 8) - 0.5) * 0.3));
+}
+
+/** Whether a town leaves `tile` open, as a park or garden, rather than build a house there. */
+export function isPark(town: Place, tile: number): boolean {
+  return hash(townSeed(town), tile, 9) < PARK_SHARE;
+}
+
+/** A small, fixed nudge for each tile, so a town's edge grows raggedly rather than ring by ring. */
+export function growthJitter(town: Place, tile: number): number {
+  return hash(townSeed(town), tile, 7);
 }

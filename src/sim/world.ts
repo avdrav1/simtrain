@@ -44,7 +44,7 @@ import {
   emptyTrainYear,
   operatingProfit,
 } from "./economy";
-import { BUILD_INTERVAL, GROWTH_RADIUS, STOREY_COST, maxLevelAt } from "./growth";
+import { BUILD_INTERVAL, GROWTH_RADIUS, STOREY_COST, growthJitter, heightLimit, isPark, townReach } from "./growth";
 import {
   FACTORY_CATCHMENT,
   FACTORY_OUTPUT,
@@ -2240,13 +2240,16 @@ export class World implements TrainWorld {
       for (let x = town.x - GROWTH_RADIUS; x <= town.x + GROWTH_RADIUS; x++) {
         const t = this.index(x, y);
         if (t < 0) continue;
-        const dist = Math.max(Math.abs(x - town.x), Math.abs(y - town.y));
+        const reach = townReach(town, x, y);
+        if (reach > 1) continue;
+        // Inside out, with a nudge per tile so the edge grows raggedly, towards the railway, and onto hills last.
+        const place = () => reach * 14 + growthJitter(town, t) * 2.5 - this.railwayPull(x, y) + (this.terrain[t] === "hill" ? 1 : 0);
         let job: { cost: number; cargo: Cargo; score: number; raise: boolean } | null = null;
         if (this.buildingOf[t] === town.id) {
           const level = this.buildingLevel[t]!;
-          if (level < maxLevelAt(dist)) job = { cost: STOREY_COST * (level + 1), cargo: storeyCargo(level + 1), score: dist * 2 + level * 3, raise: true };
-        } else if (this.isOpen(t) && this.besideTown(x, y, town.id)) {
-          job = { cost: STOREY_COST, cargo: storeyCargo(1), score: dist * 2, raise: false };
+          if (level < heightLimit(town, t, reach)) job = { cost: STOREY_COST * (level + 1), cargo: storeyCargo(level + 1), score: place() + level * 3, raise: true };
+        } else if (this.isOpen(t) && this.besideTown(x, y, town.id) && (reach < 0.15 || !isPark(town, t))) {
+          job = { cost: STOREY_COST, cargo: storeyCargo(1), score: place(), raise: false };
         }
         // Each job is built of one cargo, Timber low and Stone high, and needs enough of it. Stone stands
         // in for Timber when there isn't enough timber; nothing stands in for Stone.
@@ -2255,6 +2258,20 @@ export class World implements TrainWorld {
       }
     }
     return best;
+  }
+
+  /** How much a town wants to build at (x, y) for being near the railway: most beside a station, some beside track. */
+  private railwayPull(x: number, y: number): number {
+    let pull = 0;
+    for (let oy = -2; oy <= 2; oy++) {
+      for (let ox = -2; ox <= 2; ox++) {
+        const n = this.index(x + ox, y + oy);
+        if (n < 0) continue;
+        if (this.stationOf[n] !== -1) return 2;
+        if (Math.abs(ox) <= 1 && Math.abs(oy) <= 1 && this.track[n] !== 0 && !this.mainLine.has(n)) pull = 1;
+      }
+    }
+    return pull;
   }
 
   private buildJob(town: Town, job: { tile: number; raise: boolean }): void {
@@ -2275,7 +2292,7 @@ export class World implements TrainWorld {
    */
   private shrinkTown(town: Town): void {
     if (this.population(town) / PEOPLE_PER_STOREY <= town.minStoreys) return;
-    const dist = (t: number) => Math.max(Math.abs((t % this.width) - town.x), Math.abs(Math.floor(t / this.width) - town.y));
+    const dist = (t: number) => townReach(town, t % this.width, Math.floor(t / this.width));
     const tallest = [...town.buildings].sort((a, b) => this.buildingLevel[b]! - this.buildingLevel[a]! || dist(b) - dist(a))[0];
     if (tallest === undefined) return;
     if (this.buildingLevel[tallest]! > 1) {

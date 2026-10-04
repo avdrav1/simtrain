@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { S } from "../src/sim/dir";
-import { GROWTH_RADIUS, MAX_LEVEL, maxLevelAt } from "../src/sim/growth";
+import { MAX_LEVEL, heightLimit, townReach } from "../src/sim/growth";
 import { STOCKPILE_CAPACITY } from "../src/sim/industry";
 import { SHOWCASE_FUNDS, createShowcase } from "../src/sim/scenario";
 import { World } from "../src/sim/world";
@@ -36,10 +36,13 @@ describe("town growth", () => {
     const { world, town, goods } = hillby();
     goods.stock = { timber: 30, stone: 0 };
     run(world, 30);
-    expect(town.buildings).toEqual([world.index(10, 10), world.index(9, 9)]);
+    const beside = (t: number) => Math.max(Math.abs((t % world.width) - 10), Math.abs(Math.floor(t / world.width) - 10)) === 1;
+    expect(town.buildings).toHaveLength(2);
+    expect(beside(town.buildings[1]!)).toBe(true);
     expect(goods.stock.timber).toBe(20);
     run(world, 30);
-    expect(town.buildings.at(-1)).toBe(world.index(10, 9));
+    expect(town.buildings).toHaveLength(3);
+    expect(beside(town.buildings[2]!)).toBe(true);
     expect(goods.stock.timber).toBe(10);
     run(world, 30);
     expect(goods.stock.timber).toBe(0);
@@ -47,16 +50,16 @@ describe("town growth", () => {
     expect(town.buildings).toHaveLength(4);
   });
 
-  it("keeps buildings within the town's radius and height limits, tallest in the middle", () => {
+  it("keeps buildings within the town's outline and height limits, tallest in the middle", () => {
     const { world, town, goods } = hillby();
     for (let hour = 0; hour < 96; hour++) {
       goods.stock = { timber: STOCKPILE_CAPACITY, stone: STOCKPILE_CAPACITY };
       run(world, 60);
     }
     for (const tile of town.buildings) {
-      const dist = Math.max(Math.abs((tile % world.width) - town.x), Math.abs(Math.floor(tile / world.width) - town.y));
-      expect(dist).toBeLessThanOrEqual(GROWTH_RADIUS);
-      expect(world.buildingLevel[tile]).toBeLessThanOrEqual(maxLevelAt(dist));
+      const reach = townReach(town, tile % world.width, Math.floor(tile / world.width));
+      expect(reach).toBeLessThanOrEqual(1);
+      expect(world.buildingLevel[tile]).toBeLessThanOrEqual(heightLimit(town, tile, reach));
       expect(world.track[tile]).toBe(0);
       expect(world.stationOf[tile]).toBe(-1);
       expect(world.yardOf[tile]).toBe(-1);

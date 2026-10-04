@@ -63,19 +63,17 @@ describe("two cargoes", () => {
   it("houses and the first two storeys are Timber, taller storeys Stone", () => {
     expect([1, 2, 3, 4].map(storeyCargo)).toEqual(["timber", "timber", "stone", "stone"]);
     const world = new World(30, 20);
-    const centre = world.index(10, 10);
-    const town = world.addTown("Hillby", 10, 10, [centre]);
+    const town = world.addTown("Hillby", 10, 10, [world.index(10, 10)]);
     const goods = unwrap(world.placeStation(10, 14, "x", S));
     // Timber alone builds houses and second storeys, but never a third.
     goods.stock = { timber: 1000, stone: 0 };
     run(world, 60 * 24);
     expect(Math.max(...town.buildings.map((t) => world.buildingLevel[t]!))).toBe(2);
     expect(goods.stock.timber).toBeLessThan(1000);
-    // Stone then raises the centre.
-    goods.stock = { timber: 1000, stone: 3 * STOREY_COST };
-    run(world, 60);
-    expect(world.buildingLevel[centre]).toBe(3);
-    expect(goods.stock.stone).toBe(0);
+    // Stone then builds taller in the middle.
+    goods.stock = { timber: 0, stone: 1000 };
+    run(world, 60 * 24);
+    expect(Math.max(...town.buildings.map((t) => world.buildingLevel[t]!))).toBeGreaterThan(2);
   });
 
   it("builds low with Stone when a town has no Timber", () => {
