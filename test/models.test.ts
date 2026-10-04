@@ -63,8 +63,8 @@ describe("train models", () => {
   it("go on sale on their day in a game, and from the start in a showcase", () => {
     const { world, a } = line();
     world.goal = { deadlineDay: 9, startingFunds: 0, status: "playing", connected: [], endedAt: null, bankrupt: false };
-    expect(world.checkTrain(a.id, 1, "passenger", "express")).toMatch(/Day 3/);
-    expect(world.checkTrain(a.id, 1, "passenger", "commuter")).toMatch(/Day 2/);
+    expect(world.checkTrain(a.id, 1, "passenger", "express")).toMatch(/March, Year 1/);
+    expect(world.checkTrain(a.id, 1, "passenger", "commuter")).toMatch(/February, Year 1/);
     expect(world.checkTrain(a.id, 1, "freight", "local")).not.toBeNull();
     world.time = 2 * MINUTES_PER_DAY;
     expect(world.checkTrain(a.id, 1, "passenger", "express")).toBeNull();

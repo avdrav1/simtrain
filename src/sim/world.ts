@@ -24,6 +24,11 @@ import {
   type TrainDay,
   runningCost,
   serviceOf,
+  CORPORATE_TAX,
+  type YearReport,
+  addLedger,
+  emptyTrainYear,
+  operatingProfit,
 } from "./economy";
 import { BUILD_INTERVAL, GROWTH_RADIUS, STOREY_COST, maxLevelAt } from "./growth";
 import {
@@ -39,7 +44,7 @@ import { MODELS, type ModelId, defaultModel } from "./models";
 import { type Arrivals, BUSINESSES, BUSINESS_REACH, type BusinessKind, hourlyIncome, saleValue } from "./business";
 import type { RouteStep } from "./route";
 import type { Terrain } from "./terrain";
-import { MINUTES_PER_DAY, minuteOfDay, nextDeparture } from "./time";
+import { MINUTES_PER_DAY, YEAR_DAYS, dayName, minuteOfDay, nextDeparture, yearOf } from "./time";
 import {
   type FreightAction,
   MAX_CARS,
@@ -169,10 +174,11 @@ export interface Business {
   townId: number;
   /** That town's people when it was bought; its sale value follows the town from there. */
   boughtPopulation: number;
-  /** Earned less upkeep: in the last full hour, today so far, and yesterday. */
+  /** Earned less upkeep: in the last full hour, today so far, yesterday, and this year so far. */
   lastHour: number;
   earnedToday: number;
   earnedYesterday: number;
+  earnedYear: number;
 }
 
 /** Riders who came to a station together, bound for town `to` (null: any other town, from older saves). */
@@ -264,6 +270,12 @@ export class World implements TrainWorld {
   loan = 0;
   /** Takings and spending today, and all of yesterday's. */
   ledger: { today: Ledger; yesterday: Ledger } = { today: emptyLedger(), yesterday: emptyLedger() };
+  /** This year's books so far, added up from each day's at midnight. */
+  yearLedger: Ledger = emptyLedger();
+  /** Every closed year, oldest first. */
+  years: YearReport[] = [];
+  /** Each town's people when this year began, by town id, to measure its growth over the year. */
+  yearStartPopulation: Record<number, number> = {};
   /** Midnights in a row the company has been in the red. */
   redMidnights = 0;
   /** When the company went bankrupt, if it has; with no goal in play (a showcase) it carries on regardless. */
@@ -553,6 +565,7 @@ export class World implements TrainWorld {
       lastHour: 0,
       earnedToday: 0,
       earnedYesterday: 0,
+      earnedYear: 0,
     };
     for (const tile of tiles) {
       this.businessOf[tile] = business.id;
@@ -617,6 +630,7 @@ export class World implements TrainWorld {
       }
       business.lastHour = net;
       business.earnedToday += net;
+      business.earnedYear += net;
     }
     for (const station of this.stations.values()) station.arrived = { riders: 0, riderTiles: 0 };
   }
@@ -1042,7 +1056,7 @@ export class World implements TrainWorld {
   private modelReason(model: ModelId, kind: TrainKind): string | null {
     const m = MODELS[model];
     if (m.kind !== kind) return `The ${m.name} is a ${m.kind} train`;
-    if (!this.modelUnlocked(model)) return `The ${m.name} is on sale from Day ${m.unlockDay}`;
+    if (!this.modelUnlocked(model)) return `The ${m.name} is on sale from ${dayName(m.unlockDay)}`;
     return null;
   }
 
@@ -1229,7 +1243,7 @@ export class World implements TrainWorld {
     for (let hour = Math.floor(before / 60) + 1; hour <= Math.floor(this.time / 60); hour++) {
       this.produce();
       this.closeHour(hour * 60);
-      if ((hour * 60) % MINUTES_PER_DAY === 0) this.closeDay();
+      if ((hour * 60) % MINUTES_PER_DAY === 0) this.closeDay(hour * 60);
     }
     for (let q = Math.floor(before / BUILD_INTERVAL) + 1; q <= Math.floor(this.time / BUILD_INTERVAL); q++) {
       this.growTowns(q);
@@ -1471,6 +1485,8 @@ export class World implements TrainWorld {
 
   /** On the hour: new riders, running costs, and each town's service rating moves and may shrink it. */
   private closeHour(at: number): void {
+    // A town first seen this year counts its growth from now.
+    for (const town of this.towns) this.yearStartPopulation[town.id] ??= this.population(town);
     for (const train of this.trains) {
       if (train.railway || train.status === "idle" || this.money === null) continue;
       this.charge("running", runningCost(train.cars, train.model));
@@ -1507,23 +1523,37 @@ export class World implements TrainWorld {
   }
 
   /** At midnight: upkeep and interest are paid, the day's books close, and a company in the red too long goes bankrupt. */
-  private closeDay(): void {
+  private closeDay(at: number): void {
     for (const town of this.towns) {
       town.servedToday = 0;
       town.lostToday = 0;
     }
-    for (const train of this.trains) train.stats = { today: emptyTrainDay(), yesterday: train.stats.today };
+    for (const train of this.trains) {
+      const day = train.stats.today;
+      train.year.earned += day.earned;
+      train.year.running += day.running;
+      train.year.riders += day.riders;
+      train.year.delivered += day.delivered;
+      train.stats = { today: emptyTrainDay(), yesterday: day };
+    }
     for (const business of this.businesses) {
       business.earnedYesterday = business.earnedToday;
       business.earnedToday = 0;
     }
-    if (this.money === null) return;
-    let trackTiles = 0;
-    for (let t = 0; t < this.track.length; t++) if (this.track[t] !== 0 && !this.mainLine.has(t)) trackTiles++;
-    const stations = [...this.stations.values()].filter((s) => !this.onMainLine(s)).length;
-    this.charge("upkeep", trackTiles * UPKEEP_PER_TRACK_TILE + stations * UPKEEP_PER_STATION);
-    this.charge("interest", Math.ceil(this.loan * LOAN_INTEREST_PER_DAY));
+    if (this.money !== null) {
+      let trackTiles = 0;
+      for (let t = 0; t < this.track.length; t++) if (this.track[t] !== 0 && !this.mainLine.has(t)) trackTiles++;
+      const stations = [...this.stations.values()].filter((s) => !this.onMainLine(s)).length;
+      this.charge("upkeep", trackTiles * UPKEEP_PER_TRACK_TILE + stations * UPKEEP_PER_STATION);
+      this.charge("interest", Math.ceil(this.loan * LOAN_INTEREST_PER_DAY));
+    }
+    addLedger(this.yearLedger, this.ledger.today);
     this.ledger = { today: emptyLedger(), yesterday: this.ledger.today };
+    if (Math.round(at / MINUTES_PER_DAY) % YEAR_DAYS === 0) this.closeYear(at);
+    if (this.money === null) {
+      this.version++;
+      return;
+    }
     this.redMidnights = this.money < 0 ? this.redMidnights + 1 : 0;
     if (this.redMidnights >= RED_MIDNIGHTS_TO_BANKRUPTCY && this.bankruptAt === null) {
       this.bankruptAt = this.time;
@@ -1535,6 +1565,51 @@ export class World implements TrainWorld {
       }
     }
     this.version++;
+  }
+
+  /**
+   * The midnight that ends December: corporate tax on the year's operating profit, charged to the new
+   * day's books, and the year's report; then the year's tallies start again.
+   */
+  private closeYear(at: number): void {
+    const profit = operatingProfit(this.yearLedger);
+    const tax = this.money !== null && profit > 0 ? Math.round(profit * CORPORATE_TAX) : 0;
+    if (tax > 0) {
+      this.money! -= tax;
+      this.ledger.today.tax += tax;
+    }
+    const lines = this.trains
+      .filter((t) => !t.railway)
+      .map((t) => ({ trainId: t.id, name: t.name, profit: t.year.earned - t.year.running }))
+      .sort((a, b) => b.profit - a.profit);
+    let grew: YearReport["grew"] = null;
+    for (const town of this.towns) {
+      const from = this.yearStartPopulation[town.id] ?? this.population(town);
+      const to = this.population(town);
+      if (to > from && (!grew || to - from > grew.to - grew.from)) grew = { townId: town.id, name: town.name, from, to };
+    }
+    const businessValue = this.money === null ? null : this.businesses.reduce((sum, b) => sum + this.businessValue(b), 0);
+    const trainValue = this.trains.filter((t) => !t.railway).reduce((sum, t) => sum + trainRefund(t.cars, t.model), 0);
+    this.years.push({
+      year: yearOf(at - 1),
+      ledger: { ...this.yearLedger },
+      operatingProfit: profit,
+      tax,
+      netWorth: this.money === null ? null : this.money + businessValue! + trainValue - this.loan,
+      businessValue,
+      population: this.towns.reduce((sum, t) => sum + this.population(t), 0),
+      populationBefore: this.towns.reduce((sum, t) => sum + (this.yearStartPopulation[t.id] ?? this.population(t)), 0),
+      riders: this.trains.reduce((sum, t) => sum + t.year.riders, 0),
+      tonnes: this.trains.filter((t) => !t.railway).reduce((sum, t) => sum + t.year.delivered, 0),
+      best: lines[0] ?? null,
+      worst: lines.length > 1 ? lines.at(-1)! : null,
+      grew,
+    });
+    this.yearLedger = emptyLedger();
+    for (const train of this.trains) train.year = emptyTrainYear();
+    for (const business of this.businesses) business.earnedYear = 0;
+    this.yearStartPopulation = {};
+    for (const town of this.towns) this.yearStartPopulation[town.id] = this.population(town);
   }
 
   /**

@@ -10,8 +10,27 @@ export function formatClock(minutes: number): string {
   return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 }
 
+/** A game year is twelve days, each counted as a month: day 1 is January of Year 1, day 13 January of Year 2. */
+export const YEAR_DAYS = 12;
+export const MONTHS = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+] as const;
+
+/** "September, Year 1" for day `day` (1-based, as goals and unlocks count days); "Sep, Year 1" when `short`. */
+export function dayName(day: number, short = false): string {
+  const index = Math.max(0, day - 1);
+  const month = MONTHS[index % YEAR_DAYS]!;
+  return `${short ? month.slice(0, 3) : month}, Year ${Math.floor(index / YEAR_DAYS) + 1}`;
+}
+
+/** The year (from 1) that game time `time` falls in. */
+export function yearOf(time: number): number {
+  return Math.floor(Math.floor(time / MINUTES_PER_DAY) / YEAR_DAYS) + 1;
+}
+
 export function formatDateTime(time: number): string {
-  return `Day ${Math.floor(time / MINUTES_PER_DAY) + 1} ${formatClock(time)}`;
+  return `${dayName(Math.floor(time / MINUTES_PER_DAY) + 1, true)} ${formatClock(time)}`;
 }
 
 /**

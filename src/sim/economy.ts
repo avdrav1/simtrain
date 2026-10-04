@@ -95,11 +95,21 @@ export interface Ledger {
   building: number;
   /** Businesses' earnings less their upkeep. */
   business: number;
+  /** Corporate tax, charged when a year closes; not part of operating profit. */
+  tax: number;
 }
 
 export function emptyLedger(): Ledger {
-  return { fares: 0, freight: 0, running: 0, upkeep: 0, interest: 0, building: 0, business: 0 };
+  return { fares: 0, freight: 0, running: 0, upkeep: 0, interest: 0, building: 0, business: 0, tax: 0 };
 }
+
+/** Adds `day` into `total`, kind by kind. */
+export function addLedger(total: Ledger, day: Ledger): void {
+  for (const key of Object.keys(total) as Array<keyof Ledger>) total[key] += day[key];
+}
+
+/** Share of a year's operating profit taken as corporate tax when the year closes; nothing on a loss. */
+export const CORPORATE_TAX = 0.3;
 
 /** What a day's running of the railway made or lost: takings less running costs, upkeep and interest. */
 export function operatingProfit(l: Ledger): number {
@@ -136,6 +146,39 @@ export interface TrainDay {
   running: number;
   /** By station id. */
   stops: Record<string, StopTally>;
+}
+
+/** A train's year so far, for the annual report. */
+export interface TrainYear {
+  earned: number;
+  running: number;
+  riders: number;
+  delivered: number;
+}
+
+export function emptyTrainYear(): TrainYear {
+  return { earned: 0, running: 0, riders: 0, delivered: 0 };
+}
+
+/**
+ * The close of a year: its books, the tax charged on them, and how the railway and its towns did.
+ * Money figures are null where there is no money (free building).
+ */
+export interface YearReport {
+  year: number;
+  ledger: Ledger;
+  operatingProfit: number;
+  tax: number;
+  /** Cash plus what the businesses and trains would sell for, less the loan. */
+  netWorth: number | null;
+  businessValue: number | null;
+  population: number;
+  populationBefore: number;
+  riders: number;
+  tonnes: number;
+  best: { trainId: number; name: string; profit: number } | null;
+  worst: { trainId: number; name: string; profit: number } | null;
+  grew: { townId: number; name: string; from: number; to: number } | null;
 }
 
 export function emptyTrainDay(): TrainDay {

@@ -1,7 +1,7 @@
 import type { Dir } from "../sim/dir";
 import { BUILD_INTERVAL } from "../sim/growth";
 import { FACTORY_OUTPUT, OFF_MAP_MINUTES, STOCKPILE_CAPACITY } from "../sim/industry";
-import { MINUTES_PER_DAY, formatClock, formatDateTime, minuteOfDay, parseDepartures } from "../sim/time";
+import { MINUTES_PER_DAY, dayName, formatClock, formatDateTime, minuteOfDay, parseDepartures, yearOf } from "../sim/time";
 import { type FreightAction, MAX_CARS, type Train, type TrainKind, cargoCapacity } from "../sim/train";
 import { COSTS, type GoalStatus, type Station, type StopInput, type World, trainCost, trainRefund } from "../sim/world";
 import { type Controller, STATION_TURNS, type Tool, type UiState } from "./controller";
@@ -16,6 +16,9 @@ import {
   SHRINK_AFTER,
   type Service,
   isRushHour,
+  CORPORATE_TAX,
+  type YearReport,
+  addLedger,
   operatingProfit,
   runningCost,
   serviceOf,
@@ -154,6 +157,8 @@ export class Hud {
   private wasRed = false;
   /** When the company went bankrupt, as last seen, so that is announced once. */
   private seenBankruptAt: number | null;
+  /** Year reports already shown; a new one opens its card. */
+  private seenYears: number;
   /** Goal status last seen, so the end screen shows once, when it changes. */
   private seenGoalStatus: GoalStatus | null;
 
@@ -301,6 +306,7 @@ export class Hud {
     this.coach = new Coach(root);
     this.seenGoalStatus = world.goal?.status ?? null;
     this.seenBankruptAt = world.bankruptAt;
+    this.seenYears = world.years.length;
     this.connectedCount = world.goal?.connected.length ?? 0;
   }
 
@@ -473,7 +479,7 @@ export class Hud {
     this.openModal(
       "How to play",
       [
-        `Link ${list} by rail before the end of Day ${goal.deadlineDay}.`,
+        `Link ${list} by rail before the end of ${dayName(goal.deadlineDay)}.`,
         "The checklist on the left takes you through your first line one step at a time; its buttons pick the tool you need, and a pointer shows where to go next. Tap a town's name there to find it on the map.",
         TOUCH
           ? "Tap to build and to select. Drag with one finger to lay track or bulldoze, or to move the map with the Select tool. Drag with two fingers to move the map and pinch to zoom. Nothing is built until you lift your finger, so put a second finger down to call it off."
@@ -513,8 +519,8 @@ export class Hud {
     const welcome: TourStop = {
       title: "Connect the towns",
       text: full
-        ? `Link ${list} by rail before the end of Day ${goal.deadlineDay}. Here's a quick look round first.`
-        : `Link ${list} by rail before the end of Day ${goal.deadlineDay}. The checklist on the left shows what to do next; the tour is in the Game menu.`,
+        ? `Link ${list} by rail before the end of ${dayName(goal.deadlineDay)}. Here's a quick look round first.`
+        : `Link ${list} by rail before the end of ${dayName(goal.deadlineDay)}. The checklist on the left shows what to do next; the tour is in the Game menu.`,
       target: () => null,
     };
     const town = this.world.towns[0];
@@ -730,6 +736,64 @@ export class Hud {
     );
   }
 
+  /** The annual report: shown when a year closes, and from Past years in Finances. */
+  showYear(report: YearReport): void {
+    const world = this.world;
+    const money = world.money !== null;
+    const previous = world.years.find((y) => y.year === report.year - 1);
+    const row = (label: string, n: number, className = "") =>
+      el("tr", { className }, [el("td", {}, [label]), el("td", { className: n < 0 ? "neg" : "" }, [formatMoney(n)])]);
+    const l = report.ledger;
+    const books = el("table", { className: "ledger" }, [
+      el("tbody", {}, [
+        row("Fares", l.fares),
+        row("Freight delivered", l.freight),
+        row("Businesses", l.business),
+        row("Running trains", -l.running),
+        row("Upkeep", -l.upkeep),
+        row("Loan interest", -l.interest),
+        row("Running profit", report.operatingProfit, "total"),
+        row(`Tax (${Math.round(CORPORATE_TAX * 100)}% of a profit)`, -report.tax),
+        row("Profit after tax", report.operatingProfit - report.tax, "total"),
+      ]),
+    ]);
+    const lineButton = (line: NonNullable<YearReport["best"]>) =>
+      el("button", {
+        className: "link",
+        onclick: () => {
+          this.closeModal(false);
+          if (world.trains.some((t) => t.id === line.trainId)) this.controller.select({ kind: "train", id: line.trainId });
+        },
+      }, [line.name]);
+    const people = report.population - report.populationBefore;
+    const facts: Array<string | Node> = [
+      `${report.riders.toLocaleString("en-US")} riders carried and ${report.tonnes.toLocaleString("en-US")} t delivered. The towns are home to ${report.population.toLocaleString("en-US")} people, ${people >= 0 ? `${people.toLocaleString("en-US")} more` : `${(-people).toLocaleString("en-US")} fewer`} than a year ago.`,
+    ];
+    if (report.netWorth !== null) {
+      const change = previous?.netWorth != null ? report.netWorth - previous.netWorth : null;
+      facts.push(
+        `Net worth ${formatMoney(report.netWorth)}${change === null ? "" : `, ${change >= 0 ? "up" : "down"} ${formatMoney(Math.abs(change))} on last year`}: cash, plus what your trains${report.businessValue ? ` and businesses (${formatMoney(report.businessValue)})` : ""} would sell for, less the loan.`,
+      );
+    }
+    if (report.best) {
+      facts.push(
+        el("p", {}, [
+          "Best line: ",
+          lineButton(report.best),
+          money ? ` (${formatMoney(report.best.profit)})` : "",
+          ...(report.worst ? ["; weakest: ", lineButton(report.worst), money ? ` (${formatMoney(report.worst.profit)})` : ""] : []),
+          ".",
+        ]),
+      );
+    }
+    if (report.grew) facts.push(`${report.grew.name} grew the most, from ${report.grew.from.toLocaleString("en-US")} to ${report.grew.to.toLocaleString("en-US")} people.`);
+    const wasPaused = this.ui.paused;
+    this.controller.sound.play("won");
+    this.openModal(`Year ${report.year}: the books are closed`, [...(money ? [books] : []), ...facts], [
+      el("button", { className: "primary", onclick: () => this.closeModal(!wasPaused) }, ["Carry on"]),
+    ]);
+  }
+
   private showBankrupt(): void {
     this.controller.sound.play("lost");
     this.openModal(
@@ -757,7 +821,7 @@ export class Hud {
           ]
         : goal.bankrupt
           ? [`The company spent two midnights in a row in the red and went bankrupt on ${when}, with ${goal.connected.length} of ${total} towns connected.`]
-          : [`Time ran out at the end of Day ${goal.deadlineDay} with ${goal.connected.length} of ${total} towns connected.`];
+          : [`Time ran out at the end of ${dayName(goal.deadlineDay)} with ${goal.connected.length} of ${total} towns connected.`];
     const title = status === "won" ? "All towns connected!" : goal.bankrupt ? "Bankrupt" : "Time's up";
     const after = status === "won" ? "Keep playing, or start a new map." : "You can keep playing this map without a goal, or start a new one.";
     this.openModal(title, [...body, after], [
@@ -816,6 +880,10 @@ export class Hud {
       if (status === "won" || status === "lost") this.showEnd(status);
     }
     // Bankrupt with no goal in play (a showcase, or after winning): say so, and carry on.
+    if (this.world.years.length > this.seenYears) {
+      this.seenYears = this.world.years.length;
+      this.showYear(this.world.years.at(-1)!);
+    }
     if (this.world.bankruptAt !== this.seenBankruptAt) {
       this.seenBankruptAt = this.world.bankruptAt;
       if (this.world.bankruptAt !== null && !this.world.goal?.bankrupt) this.showBankrupt();
@@ -1175,24 +1243,89 @@ export class Hud {
       ["Upkeep", (l) => -l.upkeep],
       ["Loan interest", (l) => -l.interest],
     ];
-    const cells = rows.map(([label]) => [el("td", {}, [label]), el("td"), el("td")] as const);
-    const profit = [el("td", {}, ["Running profit"]), el("td"), el("td")] as const;
-    const building = [el("td", {}, ["Building, trains and businesses"]), el("td"), el("td")] as const;
+    const cells = rows.map(([label]) => [el("td", {}, [label]), el("td"), el("td"), el("td")] as const);
+    const profit = [el("td", {}, ["Running profit"]), el("td"), el("td"), el("td")] as const;
+    const tax = [el("td", {}, ["Tax on last year's profit"]), el("td"), el("td"), el("td")] as const;
+    const building = [el("td", {}, ["Building, trains and businesses"]), el("td"), el("td"), el("td")] as const;
+    // This year's column: the closed days so far plus today.
+    const thisYear = () => {
+      const sum = { ...world.yearLedger };
+      addLedger(sum, world.ledger.today);
+      return sum;
+    };
     const loanLine = el("p", { className: "status" });
+    // Each business's takings, and all of them together; a row opens the business.
+    const businessRows: Array<() => void> = [];
+    const businessSection: HTMLElement[] = [el("h3", {}, ["Your businesses"])];
+    if (world.businesses.length === 0) {
+      businessSection.push(el("p", { className: "hint" }, ["None yet. Buy a shop, hotel or office near one of your passenger stations with the Business tool (H)."]));
+    } else {
+      const line = (b: (typeof world.businesses)[number] | null) => {
+        const tds = [el("td"), el("td"), el("td"), el("td")] as const;
+        const label = b
+          ? el("button", { className: "link", onclick: () => this.controller.select({ kind: "business", id: b.id }) }, [
+              `${BUSINESSES[b.kind].name}, ${world.towns.find((t) => t.id === b.townId)?.name ?? "?"}`,
+            ])
+          : "All businesses";
+        businessRows.push(() => {
+          const list = b ? [b] : world.businesses;
+          money(tds[0], list.reduce((s, x) => s + x.earnedToday, 0));
+          money(tds[1], list.reduce((s, x) => s + x.earnedYesterday, 0));
+          money(tds[2], list.reduce((s, x) => s + x.earnedYear, 0));
+          money(tds[3], list.reduce((s, x) => s + world.businessValue(x), 0));
+        });
+        return el("tr", { className: b ? "" : "total" }, [el("td", {}, [label]), tds[0], tds[1], tds[2], tds[3]]);
+      };
+      businessSection.push(
+        el("table", { className: "ledger" }, [
+          el("thead", {}, [el("tr", {}, [el("th"), el("th", {}, ["Today"]), el("th", {}, ["Yesterday"]), el("th", {}, ["This year"]), el("th", {}, ["Worth"])])]),
+          el("tbody", {}, [...world.businesses.map((b) => line(b)), line(null)]),
+        ]),
+      );
+    }
+    const pastYears: HTMLElement[] =
+      world.years.length === 0
+        ? []
+        : [
+            el("h3", {}, ["Past years"]),
+            el("table", { className: "ledger" }, [
+              el("thead", {}, [el("tr", {}, [el("th"), el("th", {}, ["Profit"]), el("th", {}, ["Tax"]), el("th", {}, ["Net worth"])])]),
+              el(
+                "tbody",
+                {},
+                [...world.years].reverse().map((y) =>
+                  el("tr", {}, [
+                    el("td", {}, [el("button", { className: "link", onclick: () => this.showYear(y) }, [`Year ${y.year}`])]),
+                    el("td", { className: y.operatingProfit < 0 ? "neg" : "" }, [formatMoney(y.operatingProfit)]),
+                    el("td", {}, [formatMoney(-y.tax)]),
+                    el("td", {}, [y.netWorth === null ? "–" : formatMoney(y.netWorth)]),
+                  ]),
+                ),
+              ),
+            ]),
+          ];
     const money = (td: HTMLElement, n: number) => {
       td.textContent = formatMoney(n);
       td.classList.toggle("neg", n < 0);
     };
     this.live = () => {
       const { today, yesterday } = world.ledger;
+      const year = thisYear();
       rows.forEach(([, of], i) => {
         money(cells[i]![1], of(today));
         money(cells[i]![2], of(yesterday));
+        money(cells[i]![3], of(year));
       });
       money(profit[1], operatingProfit(today));
       money(profit[2], operatingProfit(yesterday));
+      money(profit[3], operatingProfit(year));
+      money(tax[1], -today.tax);
+      money(tax[2], -yesterday.tax);
+      money(tax[3], -year.tax);
       money(building[1], -today.building);
       money(building[2], -yesterday.building);
+      money(building[3], -year.building);
+      for (const update of businessRows) update();
       loanLine.textContent = `Cash ${formatMoney(world.money ?? 0)} · loan ${formatMoney(world.loan)} of ${formatMoney(LOAN_LIMIT)}`;
     };
     const act = (run: () => { ok: boolean; reason?: string }) => () => {
@@ -1202,11 +1335,18 @@ export class Hud {
     this.panel.append(
       el("h2", {}, ["Finances"]),
       el("table", { className: "ledger" }, [
-        el("thead", {}, [el("tr", {}, [el("th"), el("th", {}, ["Today"]), el("th", {}, ["Yesterday"])])]),
-        el("tbody", {}, [...cells.map((c) => el("tr", {}, [...c])), el("tr", { className: "total" }, [...profit]), el("tr", { className: "aside" }, [...building])]),
+        el("thead", {}, [el("tr", {}, [el("th"), el("th", {}, ["Today"]), el("th", {}, ["Yesterday"]), el("th", {}, [`Year ${yearOf(world.time)}`])])]),
+        el("tbody", {}, [
+          ...cells.map((c) => el("tr", {}, [...c])),
+          el("tr", { className: "total" }, [...profit]),
+          el("tr", {}, [...tax]),
+          el("tr", { className: "aside" }, [...building]),
+        ]),
       ]),
+      ...businessSection,
+      ...pastYears,
       el("p", { className: "hint" }, [
-        `Trains cost money every hour they run; track and stations cost upkeep at midnight. Two midnights in a row in the red and the company is bankrupt.`,
+        `Trains cost money every hour they run; track and stations cost upkeep at midnight. Two midnights in a row in the red and the company is bankrupt. Each game day is a month: at the end of December the year's books close and ${Math.round(CORPORATE_TAX * 100)}% of a year's running profit is paid in tax.`,
       ]),
       loanLine,
       el("div", { className: "actions" }, [
@@ -1309,7 +1449,7 @@ export class Hud {
       this.modelSelect.replaceChildren(
         ...models.map((m) =>
           el("option", { value: m.id, disabled: !this.world.modelUnlocked(m.id) }, [
-            this.world.modelUnlocked(m.id) ? m.name : `${m.name} (Day ${m.unlockDay})`,
+            this.world.modelUnlocked(m.id) ? m.name : `${m.name} (${dayName(m.unlockDay, true)})`,
           ]),
         ),
       );
@@ -1327,7 +1467,7 @@ export class Hud {
       { title: "Model to change to" },
       others.map((m) =>
         el("option", { value: m.id, disabled: !this.world.modelUnlocked(m.id) }, [
-          `${m.name}: ${modelSummary(m, train.cars)}${this.world.modelUnlocked(m.id) ? "" : ` (from Day ${m.unlockDay})`}`,
+          `${m.name}: ${modelSummary(m, train.cars)}${this.world.modelUnlocked(m.id) ? "" : ` (from ${dayName(m.unlockDay)})`}`,
         ]),
       ),
     );

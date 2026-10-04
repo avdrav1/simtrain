@@ -22,7 +22,7 @@ Release notes for players live at **https://simtrain.pages.dev/notes**, built fr
 
 ## The goal: connect the towns
 
-Every new game places five towns, two factories and the railway's main line, which runs off the map at both ends. Link the towns by rail before the end of Day 5.
+Every new game places five towns, two factories and the railway's main line, which runs off the map at both ends. Link the towns by rail before the end of May, Year 1 (the fifth game day; see *Years*).
 
 - A town counts as **connected** once one of your trains runs between it and another town: it arrives at that town's station having last called at a different town. Passenger and freight trains both count.
 - There are two kinds of station. **Passenger** trains stop only at passenger stations and **freight** trains only at freight stations.
@@ -66,6 +66,17 @@ Numbers live in `src/sim/economy.ts`; they are balance choices, and the tests pi
 - **On the map**, waiting riders stand on the platform, one figure per 5 up to 18, green, amber and then red as they near giving up; a dot above each town's name shows its service. Tap a town's houses for its people, riders and growth.
 - **Lines:** every train runs a line of its own, and keeps a tally of today and yesterday (`TrainDay` in `src/sim/economy.ts`): round trips, departures, riders carried and boarded with the minutes they had waited, riders left behind when it left a stop full, tonnes loaded and delivered, how full it left its stops (freight: its Load stops only), fares or freight pay, running costs, and riders or tonnes on and off at each stop. Game menu → **Lines** (also linked from Finances) lists every line with what it carried, how full it ran, the wait, the profit and a verdict; tap one for its train, whose panel shows the same for today and yesterday, with advice and the per-stop tallies. Verdicts, in order (`src/ui/lines.ts`): no timetable, no route, held up, no runs yet; for passengers, full with riders left behind, then long waits (60% of patience); losing money; mostly empty (under 25% full); for freight, nothing delivered, then running light (under 30%); busy (85% full or more); otherwise healthy.
 - Showcases run the full economy too (see *Showcase*); a developed showcase's towns never shrink below the size they start at. With no goal in play, or after winning, bankruptcy is announced and play carries on.
+
+## Years and the annual report
+
+- **Calendar:** each game day counts as a month, twelve to a year, so the clock reads "Mar, Year 1 08:00" (`dayName` and `YEAR_DAYS` in `src/sim/time.ts`). Goal deadlines and train models' sale dates are given as months.
+- **Year to date:** each midnight the day's books are added to the year's (`World.yearLedger`), and each train and business keeps its takings for the year.
+- **Year end:** at the midnight that ends December the year closes (`closeYear` in `src/sim/world.ts`):
+  - **Tax:** 30% of the year's running profit (`CORPORATE_TAX`), nothing on a loss. It is charged to the first day of the new year as "Tax on last year's profit", before the check for bankruptcy.
+  - **Report:** a year report goes in `World.years`, with the year's books, the tax, net worth, riders carried, tonnes delivered, population then and now, the best and weakest lines by the year's profit, and the town that grew most.
+  - **Net worth:** cash, plus what the businesses and trains would sell for, less the loan.
+- **The report card** pauses the game. Finances shows a column for the year so far, every business's takings (today, yesterday, this year) and value, and **Past years**, where tapping a year reopens its report.
+- **Free building:** where building is free the report still counts riders, tonnes and growth, with no money or tax.
 
 ## Businesses
 
@@ -132,11 +143,11 @@ Every train is one of these models (`src/sim/models.ts`). Pick the model next to
 
 | Model | Kind | Speed | Per car | Price | Running an hour | On sale |
 |---|---|---|---|---|---|---|
-| Local | passenger | 1 tile a minute | 40 seats | $60,000 + $40,000 a car | $2,500 + $1,500 a car | Day 1 |
-| Commuter | passenger | 0.9 | 70 seats | $80,000 + $55,000 a car | $3,000 + $2,200 a car | Day 2 |
-| Express | passenger | 1.6 | 30 seats | $140,000 + $70,000 a car | $4,500 + $2,500 a car | Day 3 |
-| Hauler | freight | 1 | 20 t | $60,000 + $40,000 a car | $2,500 + $1,500 a car | Day 1 |
-| Heavy hauler | freight | 0.8 | 35 t | $90,000 + $55,000 a car | $3,200 + $2,000 a car | Day 4 |
+| Local | passenger | 1 tile a minute | 40 seats | $60,000 + $40,000 a car | $2,500 + $1,500 a car | January |
+| Commuter | passenger | 0.9 | 70 seats | $80,000 + $55,000 a car | $3,000 + $2,200 a car | February |
+| Express | passenger | 1.6 | 30 seats | $140,000 + $70,000 a car | $4,500 + $2,500 a car | March |
+| Hauler | freight | 1 | 20 t | $60,000 + $40,000 a car | $2,500 + $1,500 a car | January |
+| Heavy hauler | freight | 0.8 | 35 t | $90,000 + $55,000 a car | $3,200 + $2,000 a car | April |
 
 **Change model**, in a train's panel, turns it into another model of its kind while it stands at a platform, keeping its cars and timetable. It costs the new model's price less the usual half refund on the old one (it can come out as money back), and is refused if more are aboard than the new model holds. Trains from games saved before models existed are Locals and Haulers.
 
@@ -164,6 +175,6 @@ test/        vitest, simulation only
 3. Save/load ← done
 4. Materials: factories produce, freight trains carry, stations stockpile ← done
 5. City growth that uses up stockpiles ← done (towns build from delivered materials); passengers from population ← done, with destinations and rush hours
-6. Income: fares, running costs, loans, bankruptcy ← done (daily books; no yearly close yet)
+6. Income: fares, running costs, loans, bankruptcy ← done, with a yearly close, tax and annual report
 7. Subsidiaries (shops, hotels, offices) and land value ← done; day and night ← done
 8. Train models and upgrades ← done

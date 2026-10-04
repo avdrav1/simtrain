@@ -162,7 +162,7 @@ describe("money", () => {
     unwrap(world.setTimetable(train.id, [{ stationId: b.id, dwell: 0, departures: [] }]));
     run(world, 120);
     expect(world.money).toBeNull();
-    expect(world.ledger.today).toEqual({ fares: 0, freight: 0, running: 0, upkeep: 0, interest: 0, building: 0, business: 0 });
+    expect(world.ledger.today).toEqual({ fares: 0, freight: 0, running: 0, upkeep: 0, interest: 0, building: 0, business: 0, tax: 0 });
   });
 });
 

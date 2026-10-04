@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { DIRS, E, S, bit, edgesOf, opposite } from "./dir";
-import { emptyTrainDay } from "./economy";
+import { emptyLedger, emptyTrainDay, emptyTrainYear } from "./economy";
 import { MAX_LEVEL } from "./growth";
 import { MODELS, defaultModel, isModelId } from "./models";
 import { STOCKPILE_CAPACITY } from "./industry";
@@ -43,7 +43,33 @@ const trainDay = z.object({
   stops: z.record(z.string(), z.object({ on: count, off: count })),
 });
 // `business` is missing from games saved before businesses.
-const ledger = z.object({ fares: money, freight: money, running: money, upkeep: money, interest: money, building: money, business: money.default(0) });
+// `tax` is missing from games saved before the yearly close.
+const ledger = z.object({
+  fares: money,
+  freight: money,
+  running: money,
+  upkeep: money,
+  interest: money,
+  building: money,
+  business: money.default(0),
+  tax: money.default(0),
+});
+const lineResult = z.object({ trainId: z.number().int().positive(), name, profit: money }).nullable();
+const yearReport = z.object({
+  year: z.number().int().positive(),
+  ledger,
+  operatingProfit: money,
+  tax: money,
+  netWorth: money.nullable(),
+  businessValue: money.nullable(),
+  population: count,
+  populationBefore: count,
+  riders: count,
+  tonnes: count,
+  best: lineResult,
+  worst: lineResult,
+  grew: z.object({ townId: z.number().int().positive(), name, from: count, to: count }).nullable(),
+});
 
 const saveSchema = z.object({
   format: z.literal(SAVE_FORMAT),
@@ -72,12 +98,17 @@ const saveSchema = z.object({
         lastHour: z.number().int(),
         earnedToday: z.number().int(),
         earnedYesterday: z.number().int(),
+        earnedYear: z.number().int().default(0),
       }),
     )
     .default([]),
   money: z.number().int().nullable(),
   loan: count,
   ledger: z.object({ today: ledger, yesterday: ledger }),
+  // Missing from games saved before the yearly close: their first year counts from where they are.
+  yearLedger: ledger.default(() => emptyLedger()),
+  years: z.array(yearReport).default([]),
+  yearStartPopulation: z.record(z.string(), count).default({}),
   redMidnights: count,
   bankruptAt: minutes.nullable(),
   towns: z.array(
@@ -146,6 +177,7 @@ const saveSchema = z.object({
       passengers: z.array(z.object({ count, from: z.number().int().positive(), to: z.number().int().positive().nullable().default(null) })),
       // Missing from games saved before the Lines report; they start it from nothing.
       stats: z.object({ today: trainDay, yesterday: trainDay }).default(() => ({ today: emptyTrainDay(), yesterday: emptyTrainDay() })),
+      year: z.object({ earned: money, running: money, riders: count, delivered: count }).default(() => emptyTrainYear()),
       path: z.array(seg).min(1),
       progress: z.number().min(0).max(1),
       stops: z.array(
@@ -204,10 +236,14 @@ export function serializeWorld(world: World): SaveData {
       lastHour: b.lastHour,
       earnedToday: b.earnedToday,
       earnedYesterday: b.earnedYesterday,
+      earnedYear: b.earnedYear,
     })),
     money: world.money,
     loan: world.loan,
     ledger: { today: { ...world.ledger.today }, yesterday: { ...world.ledger.yesterday } },
+    yearLedger: { ...world.yearLedger },
+    years: structuredClone(world.years),
+    yearStartPopulation: Object.fromEntries(Object.entries(world.yearStartPopulation).map(([k, v]) => [k, v])),
     redMidnights: world.redMidnights,
     bankruptAt: world.bankruptAt,
     towns: world.towns.map((t) => ({
@@ -251,6 +287,7 @@ export function serializeWorld(world: World): SaveData {
       cargo: t.cargo,
       passengers: t.passengers.map((g) => ({ ...g })),
       stats: structuredClone(t.stats),
+      year: { ...t.year },
       path: t.path.map(segToTuple),
       progress: t.progress,
       stops: t.stops.map((s) => ({ ...s, departures: [...s.departures] })),
@@ -416,6 +453,7 @@ export function deserializeWorld(json: unknown): Result<World> {
       cargo: t.cargo,
       passengers: t.passengers.map((g) => ({ ...g })),
       stats: structuredClone(t.stats),
+      year: { ...t.year },
       path: t.path.map(tupleToSeg),
       progress: t.progress,
       stops: t.stops.map((s) => ({ ...s, departures: [...s.departures] })),
@@ -454,6 +492,13 @@ export function deserializeWorld(json: unknown): Result<World> {
   world.money = data.money;
   world.loan = data.loan;
   world.ledger = { today: { ...data.ledger.today }, yesterday: { ...data.ledger.yesterday } };
+  world.yearLedger = { ...data.yearLedger };
+  world.years = structuredClone(data.years);
+  world.yearStartPopulation = {};
+  for (const [id, people] of Object.entries(data.yearStartPopulation)) {
+    if (!townExists(Number(id))) return damaged("a year's tally names a missing town");
+    world.yearStartPopulation[Number(id)] = people;
+  }
   world.redMidnights = data.redMidnights;
   world.bankruptAt = data.bankruptAt;
   world.goal = data.goal ? { ...data.goal, connected: [...data.goal.connected] } : null;
