@@ -185,6 +185,25 @@ export interface YearReport {
   targets: Array<{ name: string; met: boolean }>;
 }
 
+/** One day's numbers, kept at midnight for the charts. Money figures are null where there is no money. */
+export interface DaySnapshot {
+  /** The day that ended, counting from 1. */
+  day: number;
+  money: number | null;
+  netWorth: number | null;
+  /** The day's operating profit. */
+  profit: number;
+  riders: number;
+  tonnes: number;
+  /** Each town's people, by town id. */
+  population: Record<number, number>;
+  /** Each train's profit for the day, by train id. */
+  lines: Record<number, number>;
+}
+
+/** Days of history kept for the charts: ten years. */
+export const HISTORY_DAYS = 120;
+
 /** What the company aims for in a year once the goal is behind it (see World.targetProgress). */
 export interface YearTargets {
   year: number;

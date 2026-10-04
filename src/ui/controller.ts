@@ -19,6 +19,7 @@ export type Selection =
   | { kind: "finances"; id: 0 }
   | { kind: "lines"; id: 0 }
   | { kind: "years"; id: 0 }
+  | { kind: "history"; id: 0 }
   | null;
 
 /** UI state shared between the canvas controller and the HTML HUD. */

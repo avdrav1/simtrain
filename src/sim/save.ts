@@ -55,6 +55,17 @@ const ledger = z.object({
   tax: money.default(0),
 });
 const lineResult = z.object({ trainId: z.number().int().positive(), name, profit: money }).nullable();
+const daySnapshot = z.object({
+  day: z.number().int().positive(),
+  money: z.number().nullable(),
+  netWorth: z.number().nullable(),
+  profit: z.number(),
+  riders: count,
+  tonnes: z.number().nonnegative(),
+  population: z.record(z.string(), count),
+  lines: z.record(z.string(), z.number()),
+});
+
 const yearReport = z.object({
   year: z.number().int().positive(),
   ledger,
@@ -110,6 +121,8 @@ const saveSchema = z.object({
   // Missing from games saved before the yearly close: their first year counts from where they are.
   yearLedger: ledger.default(() => emptyLedger()),
   years: z.array(yearReport).default([]),
+  // Missing from games saved before the charts: their history starts from where they are.
+  history: z.array(daySnapshot).default([]),
   yearTargets: z.object({ year: z.number().int().positive(), netWorth: money, riders: count }).nullable().default(null),
   yearStartPopulation: z.record(z.string(), count).default({}),
   redMidnights: count,
@@ -246,6 +259,7 @@ export function serializeWorld(world: World): SaveData {
     ledger: { today: { ...world.ledger.today }, yesterday: { ...world.ledger.yesterday } },
     yearLedger: { ...world.yearLedger },
     years: structuredClone(world.years),
+    history: structuredClone(world.history),
     yearTargets: world.yearTargets ? { ...world.yearTargets } : null,
     yearStartPopulation: Object.fromEntries(Object.entries(world.yearStartPopulation).map(([k, v]) => [k, v])),
     redMidnights: world.redMidnights,
@@ -498,6 +512,11 @@ export function deserializeWorld(json: unknown): Result<World> {
   world.ledger = { today: { ...data.ledger.today }, yesterday: { ...data.ledger.yesterday } };
   world.yearLedger = { ...data.yearLedger };
   world.years = structuredClone(data.years);
+  world.history = data.history.map((d) => ({
+    ...d,
+    population: Object.fromEntries(Object.entries(d.population).map(([k, v]) => [Number(k), v])),
+    lines: Object.fromEntries(Object.entries(d.lines).map(([k, v]) => [Number(k), v])),
+  }));
   world.yearTargets = data.yearTargets ? { ...data.yearTargets } : null;
   world.yearStartPopulation = {};
   for (const [id, people] of Object.entries(data.yearStartPopulation)) {

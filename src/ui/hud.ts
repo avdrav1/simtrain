@@ -29,6 +29,8 @@ import { type LineReport, formatMinutes, lineReport } from "./lines";
 import { MODELS, type ModelId, defaultModel, modelSummary, modelsOf } from "../sim/models";
 import { BUSINESSES, BUSINESS_KINDS, type BusinessKind } from "../sim/business";
 import { type IconName, icon } from "./icons";
+import { type Series, chart } from "./chart";
+import type { DaySnapshot } from "../sim/economy";
 import { type Objectives, type Step, type StepAction, objectives, playerStations } from "./objectives";
 import { MAX_SEED, MONEY_PRESETS, type ScenarioChoice, type ScenarioMode, parseMoney, parseSeed, scenarioQuery } from "./scenario";
 
@@ -1131,6 +1133,7 @@ export class Hud {
       if (current?.kind === "finances") this.buildFinancesPanel();
       if (current?.kind === "lines") this.buildLinesPanel();
       if (current?.kind === "years") this.buildYearsPanel();
+      if (current?.kind === "history") this.buildHistoryPanel();
       if (current) {
         this.panel.prepend(el("button", { className: "close", title: "Close (Esc)", onclick: () => this.controller.select(null) }, ["✕"]));
       }
@@ -1675,11 +1678,12 @@ export class Hud {
 
   /** Every line at a glance: what it carried, how full and how long riders waited, what it made, and a verdict. */
   /** Finances, Lines and Years: one Reports panel, a tab for each. */
-  private reportTabs(current: "finances" | "lines" | "years"): HTMLElement {
+  private reportTabs(current: "finances" | "lines" | "years" | "history"): HTMLElement {
     const tabs: Array<[typeof current, string]> = [
       ...(this.world.money === null ? [] : ([["finances", "Finances"]] as Array<[typeof current, string]>)),
       ["lines", "Lines"],
       ["years", "Years"],
+      ["history", "History"],
     ];
     return el(
       "div",
@@ -1691,6 +1695,136 @@ export class Hud {
   }
 
   /** Every closed year at a glance; tap one for its report. */
+  /** Reports → History: charts of the last days, picked from a strip, over the last year or all of it. */
+  private buildHistoryPanel(): void {
+    const world = this.world;
+    const all = world.history;
+    this.panel.append(el("h2", {}, ["Reports"]), this.reportTabs("history"));
+    if (all.length === 0) {
+      this.panel.append(el("p", { className: "hint" }, ["Charts start after the first midnight: come back tomorrow."]));
+      return;
+    }
+    const money = world.money !== null;
+    type Pick = { id: string; label: string; make: (days: DaySnapshot[]) => HTMLElement };
+    const labels = (days: DaySnapshot[]) => days.map((d) => dayName(d.day));
+    const kinds: Pick[] = [
+      ...(money
+        ? [
+            {
+              id: "money",
+              label: "Money",
+              make: (days: DaySnapshot[]) =>
+                chart({
+                  labels: labels(days),
+                  format: formatMoney,
+                  series: [
+                    { name: "Cash", colour: "var(--accent-strong)", values: days.map((d) => d.money) },
+                    { name: "Net worth", colour: "var(--gold)", values: days.map((d) => d.netWorth) },
+                  ],
+                }),
+            },
+            {
+              id: "profit",
+              label: "Profit",
+              make: (days: DaySnapshot[]) =>
+                chart({ labels: labels(days), format: formatMoney, bars: true, series: [{ name: "Profit", colour: "var(--good)", values: days.map((d) => d.profit) }] }),
+            },
+          ]
+        : []),
+      {
+        id: "riders",
+        label: "Riders",
+        make: (days) =>
+          chart({
+            labels: labels(days),
+            format: (n) => Math.round(n).toLocaleString("en-US"),
+            series: [
+              { name: "Riders", colour: "var(--accent-strong)", values: days.map((d) => d.riders) },
+              { name: "Tonnes", colour: "var(--warn)", values: days.map((d) => d.tonnes) },
+            ],
+          }),
+      },
+      {
+        id: "towns",
+        label: "Towns",
+        make: (days) =>
+          chart({
+            labels: labels(days),
+            format: (n) => `${Math.round(n).toLocaleString("en-US")} people`,
+            series: world.towns.map((t, i) => ({
+              name: t.name,
+              colour: PALETTE[i % PALETTE.length]!,
+              values: days.map((d) => d.population[t.id] ?? null),
+            })),
+          }),
+      },
+      {
+        id: "lines",
+        label: "By line",
+        make: (days) => {
+          const totals = new Map<number, number>();
+          for (const d of days) for (const [id, p] of Object.entries(d.lines)) totals.set(Number(id), (totals.get(Number(id)) ?? 0) + p);
+          const ranked = [...totals.keys()].sort((a, b) => totals.get(b)! - totals.get(a)!);
+          const top = ranked.slice(0, 6);
+          const rest = ranked.slice(6);
+          const series: Series[] = top.map((id, i) => {
+            const train = world.trains.find((t) => t.id === id);
+            return {
+              name: train?.name ?? "Sold train",
+              colour: train ? `#${train.color.toString(16).padStart(6, "0")}` : PALETTE[i % PALETTE.length]!,
+              values: days.map((d) => d.lines[id] ?? null),
+            };
+          });
+          if (rest.length > 0) {
+            series.push({
+              name: "Others",
+              colour: "var(--text-dim)",
+              values: days.map((d) => {
+                const here = rest.filter((id) => id in d.lines);
+                return here.length ? here.reduce((sum, id) => sum + d.lines[id]!, 0) : null;
+              }),
+            });
+          }
+          return chart({ labels: labels(days), format: money ? formatMoney : (n) => `${Math.round(n)}`, series });
+        },
+      },
+    ];
+    const chosen = kinds.find((k) => k.id === this.panelTabs.get("history.chart")) ?? kinds[0]!;
+    let kind = chosen;
+    let range = this.panelTabs.get("history.range") ?? "year";
+    const body = el("div", { className: "chart-body" });
+    const legend = el("div", { className: "chart-note" });
+    const draw = () => {
+      const days = range === "year" ? all.slice(-YEAR_DAYS) : all;
+      const made = kind.make(days);
+      body.replaceChildren(made);
+      legend.textContent = `${days.length === 1 ? "1 day" : `${days.length} days`}: ${dayName(days[0]!.day)} to ${dayName(days.at(-1)!.day)}. Tap the chart for a day's numbers.`;
+    };
+    const strip = (id: string, items: Array<{ id: string; label: string }>, current: string, choose: (id: string) => void) => {
+      const buttons = items.map((item) =>
+        el("button", {
+          className: item.id === current ? "tab active" : "tab",
+          onclick: () => {
+            this.panelTabs.set(id, item.id);
+            buttons.forEach((b) => b.classList.toggle("active", b === buttons[items.indexOf(item)]));
+            choose(item.id);
+            draw();
+          },
+        }, [item.label]),
+      );
+      return el("div", { className: "tabs small", role: "tablist" }, buttons);
+    };
+    this.panel.append(
+      strip("history.chart", kinds, kind.id, (id) => (kind = kinds.find((k) => k.id === id)!)),
+      body,
+      el("div", { className: "chart-foot" }, [
+        legend,
+        strip("history.range", [{ id: "year", label: "Last 12 days" }, { id: "all", label: "All" }], range, (id) => (range = id)),
+      ]),
+    );
+    draw();
+  }
+
   private buildYearsPanel(): void {
     const world = this.world;
     const money = world.money !== null;
@@ -2116,4 +2250,5 @@ function setFlag(key: string): void {
 
 /** "40 seats a car, normal speed" and so on. */
 
-
+/** Colours for chart lines that have none of their own (towns). */
+const PALETTE = ["#6ea2ff", "#ffc75f", "#7fe0a0", "#ff8a80", "#c79bff", "#5fd4e0", "#ff9f5f", "#e0e0e0"];

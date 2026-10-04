@@ -75,7 +75,7 @@ Numbers live in `src/sim/economy.ts`; they are balance choices, and the tests pi
   - **Tax:** 30% of the year's running profit (`CORPORATE_TAX`), nothing on a loss. It is charged to the first day of the new year as "Tax on last year's profit", before the check for bankruptcy.
   - **Report:** a year report goes in `World.years`, with the year's books, the tax, net worth, riders carried, tonnes delivered, population then and now, the best and weakest lines by the year's profit, and the town that grew most.
   - **Net worth:** cash, plus what the businesses and trains would sell for, less the loan.
-- **The report card** pauses the game. Finances shows a column for the year so far and every business's takings (today, yesterday, this year) and value. Reports → **Years** lists each closed year (profit, tax, net worth, riders, targets met); tapping one reopens its report.
+- **The report card** pauses the game. Finances shows a column for the year so far and every business's takings (today, yesterday, this year) and value. Reports → **Years** lists each closed year (profit, tax, net worth, riders, targets met); tapping one reopens its report. Reports → **History** charts the last 120 days (`World.history`, a `DaySnapshot` taken at each midnight): cash and net worth, daily profit as bars, riders and tonnes, each town's population, and each of the player's trains' profit (top six, then the rest together), over the last 12 days or all. The charts are plain SVG (`src/ui/chart.ts`); tap or hover for a day's numbers.
 - **Free building:** where building is free the report still counts riders, tonnes and growth, with no money or tax.
 - **Yearly targets:** once the connect goal is won (or from the start in a showcase with money), each year has three targets, set from where the company stands (`setYearTargets` in `src/sim/world.ts`): a net worth 25% higher (at least $500,000 more, and at least a tenth more than the company's recent pace: last year's profit after tax, or yesterday's running profit over the months left), every town with a passenger station at Fair service or better at the year's close, and a tenth more riders than last year (for a first or part year, half of what the towns could send). Over a part year the gain asked is scaled to the months left. The checklist shows them with progress; the year's report scores them with a star each.
 
@@ -186,3 +186,5 @@ test/        vitest, simulation only
 7. Subsidiaries (shops, hotels, offices) and land value ← done; day and night ← done
 8. Train models and upgrades ← done
 9. Bridges, and towns on islands ← done
+10. Charts of the company's history ← done
+11. A campaign of maps

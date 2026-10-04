@@ -32,6 +32,8 @@ import {
   TARGET_PACE,
   TARGET_RIDER_GROWTH,
   type YearReport,
+  type DaySnapshot,
+  HISTORY_DAYS,
   type YearTargets,
   addLedger,
   emptyTrainYear,
@@ -300,6 +302,8 @@ export class World implements TrainWorld {
   yearLedger: Ledger = emptyLedger();
   /** Every closed year, oldest first. */
   years: YearReport[] = [];
+  /** The last HISTORY_DAYS days' numbers, oldest first, for the charts. */
+  history: DaySnapshot[] = [];
   /** This year's targets, once the goal is behind the company (or from the start in a showcase with money). */
   yearTargets: YearTargets | null = null;
   /** Each town's people when this year began, by town id, to measure its growth over the year. */
@@ -1748,8 +1752,17 @@ export class World implements TrainWorld {
       town.servedToday = 0;
       town.lostToday = 0;
     }
+    const lines: Record<number, number> = {};
+    let riders = 0;
+    let tonnes = 0;
     for (const train of this.trains) {
       const day = train.stats.today;
+      // The charts follow the player's own trains, not the railway's.
+      if (!train.railway) {
+        lines[train.id] = day.earned - day.running;
+        riders += day.riders;
+        tonnes += day.delivered;
+      }
       train.year.earned += day.earned;
       train.year.running += day.running;
       train.year.riders += day.riders;
@@ -1775,6 +1788,17 @@ export class World implements TrainWorld {
       );
       this.charge("interest", Math.ceil(this.loan * LOAN_INTEREST_PER_DAY));
     }
+    this.history.push({
+      day: Math.round(at / MINUTES_PER_DAY),
+      money: this.money,
+      netWorth: this.netWorth(),
+      profit: operatingProfit(this.ledger.today),
+      riders,
+      tonnes,
+      population: Object.fromEntries(this.towns.map((t) => [t.id, this.population(t)])),
+      lines,
+    });
+    if (this.history.length > HISTORY_DAYS) this.history.splice(0, this.history.length - HISTORY_DAYS);
     addLedger(this.yearLedger, this.ledger.today);
     this.ledger = { today: emptyLedger(), yesterday: this.ledger.today };
     if (Math.round(at / MINUTES_PER_DAY) % YEAR_DAYS === 0) this.closeYear(at);
