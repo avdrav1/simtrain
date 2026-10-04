@@ -396,6 +396,7 @@ export class Renderer {
           sig = Math.imul(sig ^ (buildingOf[t]! >= 0 ? buildingLevel[t]! + 1 : 0), 16777619);
           sig = Math.imul(sig ^ businessOf[t]!, 16777619);
           sig = Math.imul(sig ^ factoryOf[t]!, 16777619);
+          sig = Math.imul(sig ^ (this.occupied(t) ? 1 : 0), 16777619);
         }
       }
       if (sig === c.objectSig) continue;
@@ -403,6 +404,11 @@ export class Renderer {
       this.drawObjectsInto(c.objects, c);
       c.nightDirty = true;
     }
+  }
+
+  /** Whether track, a platform or a yard is on `tile`. */
+  private occupied(tile: number): boolean {
+    return this.world.track[tile] !== 0 || this.world.stationOf[tile] !== -1 || this.world.yardOf[tile] !== -1;
   }
 
   /**
@@ -441,6 +447,8 @@ export class Renderer {
           this.drawPeak(objects, x, y, tile, paint);
           continue;
         }
+        // Hill, rock and marsh keep their ground colour under track and stations, but nothing that would hide them.
+        if ((ground === "hill" || ground === "rock" || ground === "marsh") && this.occupied(tile)) continue;
         if (ground === "hill") {
           drawMound(objects, x, y, tileNoise(tile), paint);
           continue;
