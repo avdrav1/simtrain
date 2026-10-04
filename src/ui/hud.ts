@@ -152,6 +152,7 @@ export class Hud {
   private stepButton: HTMLButtonElement | null = null;
   private addStopButton: HTMLButtonElement | null = null;
   private readonly menuButton: HTMLButtonElement;
+  private shownMessage: unknown = null;
   private readonly muteItem: HTMLButtonElement;
   /** Towns connected when last looked, so each new one rings a bell. */
   private connectedCount: number;
@@ -165,6 +166,8 @@ export class Hud {
   private wasRed = false;
   /** When the company went bankrupt, as last seen, so that is announced once. */
   private seenBankruptAt: number | null;
+  /** The tab last picked in each kind of panel. */
+  private readonly panelTabs = new Map<string, string>();
   /** The tool picked last frame, to notice a tool being picked for the first time. */
   private lastTool: Tool | null = null;
   /** Year reports already shown; a new one opens its card. */
@@ -287,25 +290,44 @@ export class Hud {
           run();
         },
       }, [label]);
+    const small = (label: string, title: string, run: () => void) => {
+      const b = menuItem(label, title, run);
+      b.className = "small";
+      return b;
+    };
+    const toggle = (label: string, title: string, on: boolean, flip: () => boolean) => {
+      const b: HTMLButtonElement = el("button", {
+        className: "switch-row",
+        title,
+        role: "switch",
+        onclick: () => b.setAttribute("aria-checked", String(flip())),
+      }, [el("span", {}, [label]), el("span", { className: "switch" })]);
+      b.setAttribute("aria-checked", String(on));
+      return b;
+    };
+    const heading = (text: string) => el("div", { className: "menu-heading" }, [text]);
+    this.muteItem = toggle("Sound", "Sound on or off (M)", !controller.sound.muted, () => {
+      controller.sound.setMuted(!controller.sound.muted);
+      return !controller.sound.muted;
+    });
     menu.append(
-      menuItem("Save", "Save now (the game also saves itself every 30 seconds)", () => actions.save()),
-      menuItem("Export", "Download this game as a file", () => actions.exportFile()),
-      menuItem("Import", "Load a game from a file", () => fileInput.click()),
-      menuItem("New game", "Start again on a new map", () => actions.newGame()),
-      menuItem("New scenario…", "Pick a game or showcase, a map and the money to start with", () => this.showScenario()),
-      menuItem("Finances", "Takings, costs and loans", () => controller.select({ kind: "finances", id: 0 })),
-      menuItem("Lines", "How each train's line is doing", () => controller.select({ kind: "lines", id: 0 })),
-      menuItem(nightLabel(actions.nightShading()), "Darken the map at night, or keep it light all day", () => {
-        nightItem.textContent = nightLabel(actions.toggleNight());
-      }),
-      (this.muteItem = menuItem(soundLabel(controller.sound.muted), "Sound on or off (M)", () =>
-        controller.sound.setMuted(!controller.sound.muted),
-      )),
-      menuItem("Take the tour", "A quick look round the controls", () => this.startTour(true)),
+      menuItem("New game…", "Pick a game or showcase, a map and the money to start with", () => this.showScenario()),
+      menuItem("Reports", "Finances, lines and past years", () =>
+        controller.select({ kind: this.world.money === null ? "lines" : "finances", id: 0 }),
+      ),
+      el("div", { className: "menu-row" }, [
+        menuItem("Save", "Save now (the game also saves itself every 30 seconds)", () => actions.save()),
+        small("Export", "Download this game as a file", () => actions.exportFile()),
+        small("Import", "Load a game from a file", () => fileInput.click()),
+      ]),
+      heading("Settings"),
+      toggle("Night shading", "Darken the map at night, or keep it light all day", actions.nightShading(), () => actions.toggleNight()),
+      this.muteItem,
+      heading("Help"),
       menuItem("How to play", "The goal, controls and rules", () => this.showIntro()),
+      menuItem("Take the tour", "A quick look round the controls", () => this.startTour(true)),
     );
-    const nightItem = [...menu.children].find((b) => b.textContent?.startsWith("Night shading"))!;
-    const menuButton = el("button", { className: "menu-button", title: "Save, load, new game", onclick: () => (menu.hidden = !menu.hidden) }, [
+    const menuButton = el("button", { className: "menu-button", title: "New game, reports, save, settings and help", onclick: () => (menu.hidden = !menu.hidden) }, [
       icon("menu"),
       el("span", { className: "label" }, ["Game"]),
     ]);
@@ -316,7 +338,7 @@ export class Hud {
     });
 
     this.hint = el("div", { className: "hint-bar" });
-    this.message = el("div", { className: "message" });
+    this.message = el("div", { className: "toasts", role: "status", ariaLive: "polite" });
     this.panel = el("div", { className: "panel", hidden: true });
     this.modal = el("div", { className: "modal-backdrop", hidden: true });
     this.guide = el("div", { className: "guide" });
@@ -592,7 +614,7 @@ export class Hud {
           "The Business tool buys a shop, hotel or office on open land near one of your passenger stations (shaded gold). They earn from the riders getting off there, cost upkeep every hour, and are worth more as the town grows. Sell one from its panel or by bulldozing it.",
         ]),
         more("Bridges", [
-          `Drag track straight across water, from bank to bank, for a bridge at ${formatMoney(COSTS.bridge)} a span. It can't turn or branch on the water. Some maps have a town on an island; Island town in New scenario asks for one.`,
+          `Drag track straight across water, from bank to bank, for a bridge at ${formatMoney(COSTS.bridge)} a span. It can't turn or branch on the water. Some maps have a town on an island; Island town in New game… asks for one.`,
         ]),
         more("Years and tax", [
           "Each game day counts as a month. At the end of December the year's books close: a report shows how you did, and 30% of a profitable year's running profit goes in tax. Finances shows the year so far and past years.",
@@ -861,7 +883,7 @@ export class Hud {
     }, ["Copy link"]);
     update();
     this.openModal(
-      "New scenario",
+      "New game",
       [
         el("div", { className: "field-row" }, [el("label", {}, ["Start"]), mode]),
         modeHint,
@@ -994,13 +1016,27 @@ export class Hud {
     return `${progress} · ${days}d ${hours}h`;
   }
 
+  /** Shows a message in the corner: at most three at once, each fading after a few seconds. */
+  private toast(text: string, kind: "info" | "good" | "error"): void {
+    const last = this.message.lastElementChild;
+    if (last && last.textContent === text && !last.classList.contains("leaving")) last.remove();
+    const item = el("div", { className: `toast ${kind}` }, [text]);
+    this.message.append(item);
+    const live = [...this.message.children].filter((c) => !c.classList.contains("leaving"));
+    for (const old of live.slice(0, Math.max(0, live.length - 3))) old.remove();
+    window.setTimeout(() => {
+      item.classList.add("leaving");
+      window.setTimeout(() => item.remove(), 300);
+    }, MESSAGE_MS);
+  }
+
   update(): void {
     for (const [tool, button] of this.toolButtons) button.classList.toggle("active", this.ui.tool === tool);
     const speedText = `${this.ui.speed}×`;
     if (this.speedLabel.textContent !== speedText) this.speedLabel.textContent = speedText;
     this.speedButton.classList.toggle("active", !this.ui.paused);
-    const sound = soundLabel(this.controller.sound.muted);
-    if (this.muteItem.textContent !== sound) this.muteItem.textContent = sound;
+    const soundOn = String(!this.controller.sound.muted);
+    if (this.muteItem.getAttribute("aria-checked") !== soundOn) this.muteItem.setAttribute("aria-checked", soundOn);
     const pauseText = this.ui.paused ? "Resume" : "Pause";
     if (this.pauseLabel.textContent !== pauseText) {
       this.pauseLabel.textContent = pauseText;
@@ -1062,9 +1098,10 @@ export class Hud {
     }
 
     const msg = this.ui.message;
-    const visible = msg !== null && performance.now() - msg.at < MESSAGE_MS;
-    this.message.textContent = visible ? msg.text : "";
-    this.message.hidden = !visible;
+    if (msg !== null && msg !== this.shownMessage) {
+      this.shownMessage = msg;
+      this.toast(msg.text, msg.kind);
+    }
 
     this.syncPanel();
     this.syncGuide();
@@ -1093,6 +1130,7 @@ export class Hud {
       if (current?.kind === "business") this.buildBusinessPanel(current.id);
       if (current?.kind === "finances") this.buildFinancesPanel();
       if (current?.kind === "lines") this.buildLinesPanel();
+      if (current?.kind === "years") this.buildYearsPanel();
       if (current) {
         this.panel.prepend(el("button", { className: "close", title: "Close (Esc)", onclick: () => this.controller.select(null) }, ["✕"]));
       }
@@ -1264,18 +1302,30 @@ export class Hud {
 
     const swatch = el("span", { className: "swatch" });
     swatch.style.background = `#${train.color.toString(16).padStart(6, "0")}`;
-    this.panel.append(
-      el("h2", {}, [swatch, train.name]),
+    const chip = el("span", { className: "chip" });
+    const tiles = this.trainTiles(train);
+    const liveBefore = this.live;
+    this.live = () => {
+      liveBefore?.();
+      tiles.refresh();
+      const health = lineReport(this.world, train, "today").health;
+      chip.textContent = health.label;
+      chip.className = `chip ${health.tone}`;
+    };
+    const overview = [
       el("div", { className: "meta" }, [
         `${MODELS[train.model].name} ${freight ? "freight" : "passenger"} train, ${train.cars} car${train.cars > 1 ? "s" : ""}: `,
         modelSummary(MODELS[train.model], train.cars),
         this.world.money === null ? "" : `, ${formatMoney(runningCost(train.cars, train.model))} an hour to run`,
       ]),
-      this.modelChanger(train),
       status,
       cargo,
+      tiles.element,
       performance.element,
-      el("h3", {}, ["Timetable"]),
+      el("h3", {}, ["Model"]),
+      this.modelChanger(train),
+    ];
+    const timetable = [
       el("p", { className: "hint" }, ["Stops run in order and repeat. The train leaves at the first listed time after its dwell, or straight away if none are listed."]),
       ...(freight
         ? [
@@ -1287,6 +1337,8 @@ export class Hud {
       rows,
       addStop,
       ...(draft.length > 0 ? [this.everyPicker(draft, apply)] : []),
+    ];
+    const tools = [
       el("h3", {}, ["Line tools"]),
       el("div", { className: "actions" }, [
         el("button", {
@@ -1311,7 +1363,67 @@ export class Hud {
           },
         }, [this.world.money === null ? "Remove train" : `Sell train (${formatMoney(trainRefund(train.cars, train.model))})`]),
       ]),
+    ];
+    // A train without a working timetable opens on it, where the next thing to do is.
+    const fresh = new Set(train.stops.map((s) => this.world.stations.get(s.stationId)?.townId)).size < 2;
+    this.panel.append(
+      el("h2", {}, [swatch, train.name, chip]),
+      ...this.tabs("train", [
+        { id: "overview", label: "Overview", content: overview },
+        { id: "timetable", label: `Timetable (${train.stops.length})`, content: timetable },
+        { id: "tools", label: "Tools", content: tools },
+      ], fresh ? "timetable" : undefined),
     );
+  }
+
+  /**
+   * Tabs over a panel's sections: a strip of buttons and the sections, one shown at a time. The tab
+   * picked is remembered for this kind of panel, as panels are rebuilt whenever the world changes.
+   */
+  private tabs(kind: string, tabs: Array<{ id: string; label: string; content: HTMLElement[] }>, force?: string): HTMLElement[] {
+    const chosen = force ?? this.panelTabs.get(kind) ?? tabs[0]!.id;
+    const current = tabs.some((t) => t.id === chosen) ? chosen : tabs[0]!.id;
+    const strip = el("div", { className: "tabs", role: "tablist" });
+    const sections = tabs.map((t) => el("div", { className: "tab-section", hidden: t.id !== current }, t.content));
+    const buttons = tabs.map((t, i) =>
+      el("button", {
+        className: t.id === current ? "tab active" : "tab",
+        onclick: () => {
+          this.panelTabs.set(kind, t.id);
+          buttons.forEach((b, j) => b.classList.toggle("active", j === i));
+          sections.forEach((sec, j) => (sec.hidden = j !== i));
+        },
+      }, [t.label]),
+    );
+    strip.append(...buttons);
+    return [strip, ...sections];
+  }
+
+  /** Number tiles for a train's day so far, each with yesterday's figure beneath. */
+  private trainTiles(train: Train): { element: HTMLElement; refresh: () => void } {
+    const passenger = train.kind === "passenger";
+    const money = this.world.money !== null;
+    const defs: Array<{ label: string; of: (r: LineReport) => string; tone?: (r: LineReport) => string }> = [
+      { label: passenger ? "Riders" : "Delivered", of: (r) => (passenger ? r.day.riders.toLocaleString("en-US") : `${r.day.delivered.toLocaleString("en-US")} t`) },
+      ...(money ? [{ label: "Profit", of: (r: LineReport) => formatMoney(r.profit ?? 0), tone: (r: LineReport) => ((r.profit ?? 0) < 0 ? "bad" : (r.profit ?? 0) > 0 ? "good" : "") }] : []),
+      { label: "Full", of: (r) => (r.load === null ? "–" : `${Math.round(r.load * 100)}%`) },
+      ...(passenger ? [{ label: "Wait", of: (r: LineReport) => (r.wait === null ? "–" : formatMinutes(r.wait)) }] : [{ label: "Trips", of: (r: LineReport) => String(r.day.trips) }]),
+    ];
+    const tiles = defs.map((d) => {
+      const value = el("div", { className: "value" });
+      const sub = el("div", { className: "sub" });
+      return { d, value, sub, tile: el("div", { className: "tile" }, [el("div", { className: "label" }, [d.label]), value, sub]) };
+    });
+    const refresh = () => {
+      const today = lineReport(this.world, train, "today");
+      const yesterday = lineReport(this.world, train, "yesterday");
+      for (const t of tiles) {
+        t.value.textContent = t.d.of(today);
+        t.value.className = `value ${t.d.tone?.(today) ?? ""}`;
+        t.sub.textContent = `yesterday ${t.d.of(yesterday)}`;
+      }
+    };
+    return { element: el("div", { className: "tiles" }, tiles.map((t) => t.tile)), refresh };
   }
 
   /** Buys another train like `train` on its line, the same way round or the other way from the far end. */
@@ -1506,27 +1618,6 @@ export class Hud {
         ]),
       );
     }
-    const pastYears: HTMLElement[] =
-      world.years.length === 0
-        ? []
-        : [
-            el("h3", {}, ["Past years"]),
-            el("table", { className: "ledger" }, [
-              el("thead", {}, [el("tr", {}, [el("th"), el("th", {}, ["Profit"]), el("th", {}, ["Tax"]), el("th", {}, ["Net worth"])])]),
-              el(
-                "tbody",
-                {},
-                [...world.years].reverse().map((y) =>
-                  el("tr", {}, [
-                    el("td", {}, [el("button", { className: "link", onclick: () => this.showYear(y) }, [`Year ${y.year}`])]),
-                    el("td", { className: y.operatingProfit < 0 ? "neg" : "" }, [formatMoney(y.operatingProfit)]),
-                    el("td", {}, [formatMoney(-y.tax)]),
-                    el("td", {}, [y.netWorth === null ? "–" : formatMoney(y.netWorth)]),
-                  ]),
-                ),
-              ),
-            ]),
-          ];
     const money = (td: HTMLElement, n: number) => {
       td.textContent = formatMoney(n);
       td.classList.toggle("neg", n < 0);
@@ -1556,7 +1647,8 @@ export class Hud {
       if (!result.ok) this.controller.refuse(result.reason ?? "");
     };
     this.panel.append(
-      el("h2", {}, ["Finances"]),
+      el("h2", {}, ["Reports"]),
+      this.reportTabs("finances"),
       el("table", { className: "ledger" }, [
         el("thead", {}, [el("tr", {}, [el("th"), el("th", {}, ["Today"]), el("th", {}, ["Yesterday"]), el("th", {}, [`Year ${yearOf(world.time)}`])])]),
         el("tbody", {}, [
@@ -1567,7 +1659,7 @@ export class Hud {
         ]),
       ]),
       ...businessSection,
-      ...pastYears,
+
       el("p", { className: "hint" }, [
         `Trains cost money every hour they run; track and stations cost upkeep at midnight. Two midnights in a row in the red and the company is bankrupt. Each game day is a month: at the end of December the year's books close and ${Math.round(CORPORATE_TAX * 100)}% of a year's running profit is paid in tax.`,
       ]),
@@ -1582,6 +1674,64 @@ export class Hud {
   }
 
   /** Every line at a glance: what it carried, how full and how long riders waited, what it made, and a verdict. */
+  /** Finances, Lines and Years: one Reports panel, a tab for each. */
+  private reportTabs(current: "finances" | "lines" | "years"): HTMLElement {
+    const tabs: Array<[typeof current, string]> = [
+      ...(this.world.money === null ? [] : ([["finances", "Finances"]] as Array<[typeof current, string]>)),
+      ["lines", "Lines"],
+      ["years", "Years"],
+    ];
+    return el(
+      "div",
+      { className: "tabs", role: "tablist" },
+      tabs.map(([kind, label]) =>
+        el("button", { className: kind === current ? "tab active" : "tab", onclick: () => this.controller.select({ kind, id: 0 }) }, [label]),
+      ),
+    );
+  }
+
+  /** Every closed year at a glance; tap one for its report. */
+  private buildYearsPanel(): void {
+    const world = this.world;
+    const money = world.money !== null;
+    this.panel.append(
+      el("h2", {}, ["Reports"]),
+      this.reportTabs("years"),
+      world.years.length === 0
+        ? el("p", { className: "hint" }, [
+            `The books close at the end of December; each year's report will be here. ${world.yearTargets ? `This year's targets are in the checklist.` : ""}`,
+          ])
+        : el("table", { className: "ledger" }, [
+            el("thead", {}, [
+              el("tr", {}, [
+                el("th"),
+                ...(money ? [el("th", {}, ["Profit"]), el("th", {}, ["Tax"]), el("th", {}, ["Net worth"])] : []),
+                el("th", {}, ["Riders"]),
+                el("th", {}, ["Targets"]),
+              ]),
+            ]),
+            el(
+              "tbody",
+              {},
+              [...world.years].reverse().map((y) =>
+                el("tr", { className: "line-row", onclick: () => this.showYear(y) }, [
+                  el("td", {}, [el("button", { className: "link" }, [`Year ${y.year}`])]),
+                  ...(money
+                    ? [
+                        el("td", { className: y.operatingProfit < 0 ? "neg" : "" }, [formatMoney(y.operatingProfit)]),
+                        el("td", {}, [formatMoney(-y.tax)]),
+                        el("td", {}, [y.netWorth === null ? "–" : formatMoney(y.netWorth)]),
+                      ]
+                    : []),
+                  el("td", {}, [y.riders.toLocaleString("en-US")]),
+                  el("td", {}, [y.targets.length === 0 ? "–" : "★".repeat(y.targets.filter((t) => t.met).length) + "☆".repeat(y.targets.filter((t) => !t.met).length)]),
+                ]),
+              ),
+            ),
+          ]),
+    );
+  }
+
   private buildLinesPanel(): void {
     const world = this.world;
     let which: "today" | "yesterday" = "today";
@@ -1652,7 +1802,8 @@ export class Hud {
       summary.textContent = trains.length === 0 ? "No trains yet." : `${trains.length} line${trains.length === 1 ? "" : "s"}${bad ? `, ${bad} needing attention` : ""}. Tap a line for its stops and advice.`;
     };
     this.panel.append(
-      el("h2", {}, ["Lines"]),
+      el("h2", {}, ["Reports"]),
+      this.reportTabs("lines"),
       tabs,
       summary,
       el("table", { className: "lines" }, [el("thead", {}, [head]), body]),
@@ -1966,10 +2117,3 @@ function setFlag(key: string): void {
 /** "40 seats a car, normal speed" and so on. */
 
 
-function nightLabel(on: boolean): string {
-  return `Night shading: ${on ? "on" : "off"}`;
-}
-
-function soundLabel(muted: boolean): string {
-  return `Sound: ${muted ? "off" : "on"}`;
-}

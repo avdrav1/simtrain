@@ -129,7 +129,8 @@ function autosave(): void {
 const hud = new Hud(world, ui, controller, {
   save: () => {
     const result = saveToBrowser(world);
-    controller.say(result.ok ? "Game saved" : result.reason);
+    if (result.ok) controller.say("Game saved");
+    else controller.say(result.reason, "error");
   },
   exportFile: () => downloadSave(world),
   importFile: (file) => {

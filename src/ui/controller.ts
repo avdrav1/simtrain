@@ -18,6 +18,7 @@ export type Selection =
   | { kind: "business"; id: number }
   | { kind: "finances"; id: 0 }
   | { kind: "lines"; id: 0 }
+  | { kind: "years"; id: 0 }
   | null;
 
 /** UI state shared between the canvas controller and the HTML HUD. */
@@ -35,7 +36,7 @@ export interface UiState {
   speed: number;
   paused: boolean;
   selection: Selection;
-  message: { text: string; at: number } | null;
+  message: { text: string; at: number; kind: "info" | "good" | "error" } | null;
   /** What the current tool would do and cost at the cursor. */
   hint: string | null;
 }
@@ -121,13 +122,13 @@ export class Controller {
     this.renderer.invalidate();
   }
 
-  say(text: string): void {
-    this.ui.message = { text, at: performance.now() };
+  say(text: string, kind: "info" | "good" | "error" = text.startsWith("✓") ? "good" : "info"): void {
+    this.ui.message = { text, at: performance.now(), kind };
   }
 
   /** Says why something was refused, with a buzz. */
   refuse(reason: string): void {
-    this.say(reason);
+    this.say(reason, "error");
     this.sound.play("error");
   }
 
