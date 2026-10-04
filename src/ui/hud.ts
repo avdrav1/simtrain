@@ -137,7 +137,7 @@ export class Hud {
   private readonly guide: HTMLDivElement;
   private guideFolded: boolean;
   /** World.version the checklist was last built for, or -1 to rebuild. */
-  private guideVersion = -1;
+  private guideKey = "";
   /** Refreshes the parts of the checklist that change every frame (time left, a train's progress). */
   private guideLive: (() => void) | null = null;
   /** Steps already ticked, so finishing one is announced once. Null until the first look. */
@@ -314,7 +314,7 @@ export class Hud {
 
   private foldGuide(folded: boolean): void {
     this.guideFolded = folded;
-    this.guideVersion = -1;
+    this.guideKey = "";
     try {
       localStorage.setItem(GUIDE_FOLDED_KEY, folded ? "1" : "0");
     } catch {
@@ -335,16 +335,64 @@ export class Hud {
   /** The goal checklist: ticks off the steps to a first line, then counts the towns. */
   private syncGuide(): void {
     const goal = this.world.goal;
-    this.guide.hidden = goal === null;
-    if (!goal) return;
-    if (this.guideVersion !== this.world.version) {
-      this.guideVersion = this.world.version;
-      const obj = objectives(this.world);
-      this.obj = obj;
-      this.announce(obj);
-      this.buildGuide(obj);
+    const targets = this.world.yearTargets;
+    this.guide.hidden = goal === null && targets === null;
+    if (this.guide.hidden) return;
+    const key = `${this.world.version}:${targets?.year ?? 0}`;
+    if (this.guideKey !== key) {
+      this.guideKey = key;
+      if (goal) {
+        const obj = objectives(this.world);
+        this.obj = obj;
+        this.announce(obj);
+        this.buildGuide(obj);
+      } else {
+        this.obj = null;
+        this.buildTargetsGuide();
+      }
     }
     this.guideLive?.();
+  }
+
+  /** A showcase with money has no goal: the checklist shows just the year's targets. */
+  private buildTargetsGuide(): void {
+    const fold = el("button", {
+      className: "fold",
+      title: this.guideFolded ? "Show the targets" : "Hide the targets",
+      onclick: () => this.foldGuide(!this.guideFolded),
+    }, [this.guideFolded ? "▸" : "▾"]);
+    this.guideLive = null;
+    this.guide.replaceChildren(el("div", { className: "guide-head" }, [fold, el("strong", {}, [`Year ${this.world.yearTargets!.year} targets`])]));
+    this.guide.classList.toggle("folded", this.guideFolded);
+    if (this.guideFolded) return;
+    const { list, live } = this.targetsList();
+    const help = el("button", { className: "link", onclick: () => this.showIntro() }, ["How to play"]);
+    this.guide.append(list, el("div", { className: "guide-foot" }, [help]));
+    this.guideLive = live;
+  }
+
+  /** The year's targets as a checklist, kept up to date. */
+  private targetsList(): { list: HTMLElement; live: () => void } {
+    const list = el("ol", { className: "steps" });
+    const items = this.world.targetProgress().map(() => {
+      const title = el("span", { className: "title" });
+      const progress = el("p", {});
+      const item = el("li", {}, [title, progress]);
+      list.append(item);
+      return { item, title, progress };
+    });
+    const live = () => {
+      const now = this.world.targetProgress();
+      now.forEach((t, i) => {
+        const row = items[i];
+        if (!row) return;
+        row.item.className = t.met ? "done" : "current";
+        if (row.title.textContent !== t.name) row.title.textContent = t.name;
+        if (row.progress.textContent !== t.text) row.progress.textContent = t.text;
+      });
+    };
+    live();
+    return { list, live };
   }
 
   /** Says so when a step is ticked off in play (not when the game is first loaded). */
@@ -403,9 +451,19 @@ export class Hud {
     }
 
     const help = el("button", { className: "link", onclick: () => this.showIntro() }, ["How to play"]);
-    this.guide.append(list, el("div", { className: "guide-foot" }, [help]));
+    const year = this.world.yearTargets;
+    let targetsLive: (() => void) | null = null;
+    if (year && goal.status !== "playing") {
+      const { list: targets, live } = this.targetsList();
+      targetsLive = live;
+      this.guide.append(list, el("div", { className: "guide-head sub" }, [el("strong", {}, [`Year ${year.year} targets`])]), targets);
+    } else {
+      this.guide.append(list);
+    }
+    this.guide.append(el("div", { className: "guide-foot" }, [help]));
     this.guideLive = () => {
       for (const f of liveTrains) f();
+      targetsLive?.();
     };
   }
 
@@ -853,6 +911,15 @@ export class Hud {
       );
     }
     if (report.grew) facts.push(`${report.grew.name} grew the most, from ${report.grew.from.toLocaleString("en-US")} to ${report.grew.to.toLocaleString("en-US")} people.`);
+    if (report.targets.length > 0) {
+      const met = report.targets.filter((t) => t.met).length;
+      facts.push(
+        el("div", { className: "targets" }, [
+          el("p", {}, [`Targets: ${"★".repeat(met)}${"☆".repeat(report.targets.length - met)} (${met} of ${report.targets.length})`]),
+          el("ul", {}, report.targets.map((t) => el("li", { className: t.met ? "done" : "missed" }, [`${t.met ? "✓" : "✗"} ${t.name}`]))),
+        ]),
+      );
+    }
     const wasPaused = this.ui.paused;
     this.controller.sound.play("won");
     this.openModal(`Year ${report.year}: the books are closed`, [...(money ? [books] : []), ...facts], [

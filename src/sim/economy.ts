@@ -181,7 +181,23 @@ export interface YearReport {
   best: { trainId: number; name: string; profit: number } | null;
   worst: { trainId: number; name: string; profit: number } | null;
   grew: { townId: number; name: string; from: number; to: number } | null;
+  /** The year's targets and whether each was met; empty where there were none. */
+  targets: Array<{ name: string; met: boolean }>;
 }
+
+/** What the company aims for in a year once the goal is behind it (see World.targetProgress). */
+export interface YearTargets {
+  year: number;
+  netWorth: number;
+  riders: number;
+}
+
+/** A year's net worth target is at least this much more than at its start… */
+export const TARGET_GROWTH = 0.25;
+/** …and never less than this much more, for a full year. */
+export const TARGET_MIN_GAIN = 500_000;
+/** Riders to carry: this much more than the year before. */
+export const TARGET_RIDER_GROWTH = 1.1;
 
 export function emptyTrainDay(): TrainDay {
   return {

@@ -1161,6 +1161,8 @@ export function createShowcase(
   // Laid out for free; from here on it runs on money like any game, unless `funds` is null.
   best.world.money = funds;
   best.world.clearUndo();
+  // A showcase with money has no goal, so its first year has targets from the start.
+  best.world.setYearTargets();
   return best;
 }
 

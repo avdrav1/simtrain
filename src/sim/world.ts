@@ -26,7 +26,12 @@ import {
   runningCost,
   serviceOf,
   CORPORATE_TAX,
+  RATING_FAIR,
+  TARGET_GROWTH,
+  TARGET_MIN_GAIN,
+  TARGET_RIDER_GROWTH,
   type YearReport,
+  type YearTargets,
   addLedger,
   emptyTrainYear,
   operatingProfit,
@@ -294,6 +299,8 @@ export class World implements TrainWorld {
   yearLedger: Ledger = emptyLedger();
   /** Every closed year, oldest first. */
   years: YearReport[] = [];
+  /** This year's targets, once the goal is behind the company (or from the start in a showcase with money). */
+  yearTargets: YearTargets | null = null;
   /** Each town's people when this year began, by town id, to measure its growth over the year. */
   yearStartPopulation: Record<number, number> = {};
   /** Midnights in a row the company has been in the red. */
@@ -1437,6 +1444,8 @@ export class World implements TrainWorld {
     if (goal.connected.length === this.towns.length) {
       goal.status = "won";
       goal.endedAt = this.time;
+      // With the goal won, the rest of the year has targets of its own.
+      this.setYearTargets();
     }
     this.version++;
   }
@@ -1807,13 +1816,14 @@ export class World implements TrainWorld {
       if (to > from && (!grew || to - from > grew.to - grew.from)) grew = { townId: town.id, name: town.name, from, to };
     }
     const businessValue = this.money === null ? null : this.businesses.reduce((sum, b) => sum + this.businessValue(b), 0);
-    const trainValue = this.trains.filter((t) => !t.railway).reduce((sum, t) => sum + trainRefund(t.cars, t.model), 0);
+    const year = yearOf(at - 1);
+    const targets = this.yearTargets?.year === year ? this.targetProgress().map(({ name, met }) => ({ name, met })) : [];
     this.years.push({
-      year: yearOf(at - 1),
+      year,
       ledger: { ...this.yearLedger },
       operatingProfit: profit,
       tax,
-      netWorth: this.money === null ? null : this.money + businessValue! + trainValue - this.loan,
+      netWorth: this.netWorth(),
       businessValue,
       population: this.towns.reduce((sum, t) => sum + this.population(t), 0),
       populationBefore: this.towns.reduce((sum, t) => sum + (this.yearStartPopulation[t.id] ?? this.population(t)), 0),
@@ -1822,12 +1832,69 @@ export class World implements TrainWorld {
       best: lines[0] ?? null,
       worst: lines.length > 1 ? lines.at(-1)! : null,
       grew,
+      targets,
     });
     this.yearLedger = emptyLedger();
     for (const train of this.trains) train.year = emptyTrainYear();
     for (const business of this.businesses) business.earnedYear = 0;
     this.yearStartPopulation = {};
     for (const town of this.towns) this.yearStartPopulation[town.id] = this.population(town);
+    this.yearTargets = null;
+    this.setYearTargets();
+  }
+
+  /** Cash, plus what the businesses and trains would sell for, less the loan; null where there is no money. */
+  netWorth(): number | null {
+    if (this.money === null) return null;
+    const businesses = this.businesses.reduce((sum, b) => sum + this.businessValue(b), 0);
+    const trains = this.trains.filter((t) => !t.railway).reduce((sum, t) => sum + trainRefund(t.cars, t.model), 0);
+    return this.money + businesses + trains - this.loan;
+  }
+
+  /**
+   * Sets targets for the rest of this year, from where the company stands, once there is money and
+   * no goal still to play for. Over a part year they are scaled down to the months left.
+   */
+  setYearTargets(): void {
+    if (this.money === null || this.goal?.status === "playing") return;
+    const day = Math.floor(this.time / MINUTES_PER_DAY);
+    const year = yearOf(this.time);
+    if (this.yearTargets?.year === year) return;
+    const share = (YEAR_DAYS - (day % YEAR_DAYS)) / YEAR_DAYS;
+    const worth = this.netWorth()!;
+    const gain = Math.max(TARGET_MIN_GAIN, Math.abs(worth) * TARGET_GROWTH) * share;
+    const last = this.years.at(-1);
+    const people = this.towns.reduce((sum, t) => sum + this.population(t), 0);
+    // A full year after a full year: a tenth more riders. Otherwise half of what the towns could send.
+    const riders =
+      last && share === 1 && last.riders > 0
+        ? last.riders * TARGET_RIDER_GROWTH
+        : people * RIDERS_PER_PERSON_HOUR * 24 * YEAR_DAYS * share * 0.5;
+    this.yearTargets = { year, netWorth: Math.round((worth + gain) / 10_000) * 10_000, riders: Math.round(riders / 100) * 100 };
+  }
+
+  /** This year's targets, how far along each is, and whether it is met. */
+  targetProgress(): Array<{ name: string; text: string; met: boolean }> {
+    const t = this.yearTargets;
+    if (!t) return [];
+    const worth = this.netWorth() ?? 0;
+    const riders = this.trains.reduce((sum, train) => sum + train.year.riders + train.stats.today.riders, 0);
+    const served = this.towns.filter((town) => town.rating !== null);
+    const fair = served.filter((town) => town.rating! >= RATING_FAIR);
+    const dollars = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
+    return [
+      { name: `Net worth of ${dollars(t.netWorth)}`, text: `${dollars(worth)} of ${dollars(t.netWorth)}`, met: worth >= t.netWorth },
+      {
+        name: "Every town you serve at Fair or better",
+        text: served.length === 0 ? "No town has a passenger station yet" : `${fair.length} of ${served.length} towns`,
+        met: served.length > 0 && fair.length === served.length,
+      },
+      {
+        name: `Carry ${t.riders.toLocaleString("en-US")} riders`,
+        text: `${riders.toLocaleString("en-US")} of ${t.riders.toLocaleString("en-US")} so far`,
+        met: riders >= t.riders,
+      },
+    ];
   }
 
   /**

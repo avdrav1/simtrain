@@ -69,6 +69,8 @@ const yearReport = z.object({
   best: lineResult,
   worst: lineResult,
   grew: z.object({ townId: z.number().int().positive(), name, from: count, to: count }).nullable(),
+  // Missing from reports saved before yearly targets.
+  targets: z.array(z.object({ name: z.string(), met: z.boolean() })).default([]),
 });
 
 const saveSchema = z.object({
@@ -108,6 +110,7 @@ const saveSchema = z.object({
   // Missing from games saved before the yearly close: their first year counts from where they are.
   yearLedger: ledger.default(() => emptyLedger()),
   years: z.array(yearReport).default([]),
+  yearTargets: z.object({ year: z.number().int().positive(), netWorth: money, riders: count }).nullable().default(null),
   yearStartPopulation: z.record(z.string(), count).default({}),
   redMidnights: count,
   bankruptAt: minutes.nullable(),
@@ -243,6 +246,7 @@ export function serializeWorld(world: World): SaveData {
     ledger: { today: { ...world.ledger.today }, yesterday: { ...world.ledger.yesterday } },
     yearLedger: { ...world.yearLedger },
     years: structuredClone(world.years),
+    yearTargets: world.yearTargets ? { ...world.yearTargets } : null,
     yearStartPopulation: Object.fromEntries(Object.entries(world.yearStartPopulation).map(([k, v]) => [k, v])),
     redMidnights: world.redMidnights,
     bankruptAt: world.bankruptAt,
@@ -494,6 +498,7 @@ export function deserializeWorld(json: unknown): Result<World> {
   world.ledger = { today: { ...data.ledger.today }, yesterday: { ...data.ledger.yesterday } };
   world.yearLedger = { ...data.yearLedger };
   world.years = structuredClone(data.years);
+  world.yearTargets = data.yearTargets ? { ...data.yearTargets } : null;
   world.yearStartPopulation = {};
   for (const [id, people] of Object.entries(data.yearStartPopulation)) {
     if (!townExists(Number(id))) return damaged("a year's tally names a missing town");

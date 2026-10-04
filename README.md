@@ -77,6 +77,7 @@ Numbers live in `src/sim/economy.ts`; they are balance choices, and the tests pi
   - **Net worth:** cash, plus what the businesses and trains would sell for, less the loan.
 - **The report card** pauses the game. Finances shows a column for the year so far, every business's takings (today, yesterday, this year) and value, and **Past years**, where tapping a year reopens its report.
 - **Free building:** where building is free the report still counts riders, tonnes and growth, with no money or tax.
+- **Yearly targets:** once the connect goal is won (or from the start in a showcase with money), each year has three targets, set from where the company stands (`setYearTargets` in `src/sim/world.ts`): a net worth 25% higher (at least $500,000 more), every town with a passenger station at Fair service or better at the year's close, and a tenth more riders than last year (for a first or part year, half of what the towns could send). Over a part year the gain asked is scaled to the months left. The checklist shows them with progress; the year's report scores them with a star each.
 
 ## Businesses
 

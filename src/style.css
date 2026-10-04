@@ -399,6 +399,25 @@ button.primary {
   color: #fff2c4;
 }
 
+/* A second heading in the checklist: the year's targets after the goal. */
+.guide-head.sub {
+  margin-top: 10px;
+}
+
+.modal .targets ul {
+  list-style: none;
+  padding-left: 0;
+  margin: 4px 0 0;
+}
+
+.modal .targets li.done {
+  color: #9dff9d;
+}
+
+.modal .targets li.missed {
+  color: #ffb4b4;
+}
+
 
 .guide .fold {
   padding: 0 6px;
