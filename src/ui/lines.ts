@@ -1,5 +1,6 @@
 import { PATIENCE, type TrainDay } from "../sim/economy";
 import type { Train } from "../sim/train";
+import { ageYears } from "../sim/wear";
 import type { World } from "../sim/world";
 
 /** How a line is doing, from a day of its train's work. */
@@ -41,13 +42,19 @@ export function lineReport(world: World, train: Train, which: "today" | "yesterd
   const wait = passenger && day.boarded > 0 ? day.waited / day.boarded : null;
   const profit = world.money === null ? null : day.earned - day.running;
   const report = { day, carried: passenger ? day.riders : day.delivered, unit: passenger ? "riders" : "t", load, wait, profit } as const;
-  return { ...report, health: judge(train, report) };
+  return { ...report, health: judge(train, report, world.time) };
 }
 
-function judge(train: Train, r: Omit<LineReport, "health">): Health {
+/** Trains this many years old are wearing out: dearer to run and prone to breaking down. */
+const WORN_YEARS = 3;
+
+function judge(train: Train, r: Omit<LineReport, "health">, time: number): Health {
   const passenger = train.kind === "passenger";
   if (train.stops.length === 0) return { tone: "idle", label: "No timetable", advice: "Give it stops, or sell it: it costs nothing while idle." };
   if (train.status === "noRoute") return { tone: "bad", label: "No route", advice: "Track doesn't join its stops: lay the missing track." };
+  if (train.brokenUntil !== null && time < train.brokenUntil) {
+    return { tone: "bad", label: "Broken down", advice: "It stands where it broke down until it is repaired. Older trains break down more: an overhaul (Tools) makes it as good as new." };
+  }
   if (train.status === "blocked" && train.blockedBy !== null) {
     return {
       tone: "bad",
@@ -82,6 +89,9 @@ function judge(train: Train, r: Omit<LineReport, "health">): Health {
   }
   if (!passenger && r.load !== null && r.load < LIGHT) {
     return { tone: "warn", label: "Running light", advice: "It leaves stops mostly empty: a longer dwell at its Load stop, or fewer cars." };
+  }
+  if (ageYears(train.builtAt, time) >= WORN_YEARS) {
+    return { tone: "warn", label: "Wearing out", advice: "It costs more to run each year and breaks down more often: an overhaul (Tools) makes it as good as new." };
   }
   if (passenger && r.load !== null && r.load >= BUSY) return { tone: "good", label: "Busy", advice: "Nearly full: watch for riders being left behind as towns grow." };
   return { tone: "good", label: "Healthy", advice: "" };

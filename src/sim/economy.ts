@@ -13,6 +13,18 @@ export const PEOPLE_PER_STOREY = 10;
 /** Share of a town's people who set out by train each game hour, rounded up, from a town with a passenger station. */
 export const RIDERS_PER_PERSON_HOUR = 0.025;
 /**
+ * Demand levels off in big towns: beyond this many people, riders grow as people to the power
+ * DEMAND_EXPONENT, so a city of 2,500 sends about half the riders it would at the small-town rate.
+ */
+export const DEMAND_FULL_UP_TO = 300;
+export const DEMAND_EXPONENT = 0.7;
+
+/** People in a town who count towards its riders: all of them in a small town, fewer per head in a big one. */
+export function travellers(population: number): number {
+  if (population <= DEMAND_FULL_UP_TO) return population;
+  return DEMAND_FULL_UP_TO * (population / DEMAND_FULL_UP_TO) ** DEMAND_EXPONENT;
+}
+/**
  * How busy an hour is, by the minute of the day it starts at: half overnight (22:00–06:00), double in
  * the rush hours (07:00–09:00 and 17:00–19:00), normal otherwise. It averages 1 over a day.
  */
@@ -28,6 +40,9 @@ export function isRushHour(minuteOfDay: number): boolean {
   return hourFactor(minuteOfDay) > 1;
 }
 
+/** A journey with a change of train draws this share of the riders a straight one would. */
+export const TRANSFER_APPEAL = 0.5;
+
 /** Riders a passenger station holds; any more go home straight away. */
 export const MAX_WAITING = 300;
 /** Minutes a rider waits for a train before giving up: four game hours, two real minutes at 1×. */
@@ -36,10 +51,10 @@ export const PATIENCE = 300;
 export const SEATS_PER_CAR = MODELS.local.perCar;
 
 /** A fare is a flat part plus a part per tile, straight line, between the two stations. */
-export const FARE_BASE = 100;
-export const FARE_PER_TILE = 8;
+export const FARE_BASE = 40;
+export const FARE_PER_TILE = 3.2;
 /** Paid per tonne of materials a train of the player's unloads at a town's freight station. */
-export const FREIGHT_PAY_PER_TONNE = 1_000;
+export const FREIGHT_PAY_PER_TONNE = 400;
 
 /** Charged at midnight for each tile of the player's track and each of the player's stations. */
 export const UPKEEP_PER_TRACK_TILE = 100;
@@ -146,6 +161,8 @@ export interface TrainDay {
   /** Money: fares or freight pay earned, and running costs. Zero where there is no money. */
   earned: number;
   running: number;
+  /** Times it broke down. */
+  breakdowns: number;
   /** By station id. */
   stops: Record<string, StopTally>;
 }
@@ -234,6 +251,7 @@ export function emptyTrainDay(): TrainDay {
     seatsRun: 0,
     earned: 0,
     running: 0,
+    breakdowns: 0,
     stops: {},
   };
 }

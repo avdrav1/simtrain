@@ -69,6 +69,10 @@ export interface Train {
   lastTownId: number | null;
   /** Run by the railway, not the player: it cannot be sold and its timetable cannot be changed. */
   railway: boolean;
+  /** When it was built or last overhauled: how worn it is (see wear.ts). */
+  builtAt: number;
+  /** While broken down, when it can move again. */
+  brokenUntil: number | null;
 }
 
 /** Riders who boarded together at station `from`, bound for town `to` (null: any other town, from older saves). */
@@ -76,6 +80,8 @@ export interface RiderGroup {
   count: number;
   from: number;
   to: number | null;
+  /** The station they change trains at, or null once they are on the train to their town. */
+  via: number | null;
 }
 
 /** What train stepping needs from the world beyond track topology. */
@@ -323,6 +329,8 @@ export function createTrainAt(
     blockedBy: null,
     lastTownId: null,
     railway: false,
+    builtAt: 0,
+    brokenUntil: null,
   };
   trimPath(train);
   return train;

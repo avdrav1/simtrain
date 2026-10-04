@@ -57,7 +57,7 @@ describe("riders", () => {
 
   it("give up after waiting too long, and count against the town", () => {
     const { world, west, a } = twoTowns();
-    a.waiting.push({ count: 12, since: world.time, to: null });
+    a.waiting.push({ count: 12, since: world.time, to: null, via: null });
     run(world, PATIENCE);
     expect(a.waiting[0]!.count).toBe(12);
     run(world, 1);
@@ -67,7 +67,7 @@ describe("riders", () => {
 
   it("board oldest first as far as seats allow, and pay a fare by distance when they reach another town", () => {
     const { world, west, a, b } = twoTowns();
-    a.waiting.push({ count: 30, since: world.time - 50, to: null }, { count: 30, since: world.time - 10, to: null });
+    a.waiting.push({ count: 30, since: world.time - 50, to: null, via: null }, { count: 30, since: world.time - 10, to: null, via: null });
     const train = unwrap(world.addTrain(a.id, 1));
     unwrap(
       world.setTimetable(train.id, [
@@ -77,7 +77,7 @@ describe("riders", () => {
     );
     run(world, 0.5);
     expect(world.ridersAboard(train)).toBe(SEATS_PER_CAR);
-    expect(a.waiting).toEqual([{ count: 20, since: world.time - 10.5, to: null }]);
+    expect(a.waiting).toEqual([{ count: 20, since: world.time - 10.5, to: null, via: null }]);
     expect(west.servedToday).toBe(SEATS_PER_CAR);
     const before = world.money!;
     for (let t = 0; t < 120 && world.ridersAboard(train) > 0; t += 0.25) world.step(0.25);
@@ -88,7 +88,7 @@ describe("riders", () => {
 
   it("only board a train that goes on to another town", () => {
     const { world, a } = twoTowns();
-    a.waiting.push({ count: 10, since: world.time, to: null });
+    a.waiting.push({ count: 10, since: world.time, to: null, via: null });
     const train = unwrap(world.addTrain(a.id, 1));
     unwrap(world.setTimetable(train.id, [{ stationId: a.id, dwell: 30, departures: [] }]));
     run(world, 5);
@@ -158,7 +158,7 @@ describe("money", () => {
 
   it("costs and pays nothing where building is free", () => {
     const { world, a, b } = twoTowns(null);
-    a.waiting.push({ count: 10, since: world.time, to: null });
+    a.waiting.push({ count: 10, since: world.time, to: null, via: null });
     const train = unwrap(world.addTrain(a.id, 1));
     unwrap(world.setTimetable(train.id, [{ stationId: b.id, dwell: 0, departures: [] }]));
     run(world, 120);

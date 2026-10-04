@@ -30,6 +30,7 @@ import { MODELS, type ModelId, defaultModel, modelSummary, modelsOf } from "../s
 import { BUSINESSES, BUSINESS_KINDS, type BusinessKind } from "../sim/business";
 import { type IconName, icon } from "./icons";
 import { type Series, chart } from "./chart";
+import { ageYears, reliability, wearFactor } from "../sim/wear";
 import { CAMPAIGN, STAR_FUNDS_SHARE, campaignStars } from "../sim/campaign";
 import { campaignProgress, levelOpen, nextLevel, recordStars, starText } from "./progress";
 import type { DaySnapshot } from "../sim/economy";
@@ -76,6 +77,7 @@ function el<K extends keyof HTMLElementTagNameMap>(
 export function describeTrain(world: World, train: Train): string {
   const stop = train.stops[train.stopIndex];
   const name = stop ? (world.stations.get(stop.stationId)?.name ?? "?") : "";
+  if (train.brokenUntil !== null && world.time < train.brokenUntil) return `Broken down: running again at ${formatClock(train.brokenUntil)}`;
   switch (train.status) {
     case "idle":
       return "Idle — add stops to its timetable";
@@ -97,6 +99,15 @@ export function describeTrain(world: World, train: Train): string {
         ? `Off the map, back at ${formatClock(train.departAt)}${train.kind === "freight" ? " with a full load" : ""}`
         : "Waiting to come back onto the map: another train is on the platform";
   }
+}
+
+/** "2 years old, 88% reliable, running costs up 30%". */
+export function trainCondition(world: World, train: Train): string {
+  const age = ageYears(train.builtAt, world.time);
+  const years = Math.floor(age);
+  const old = years === 0 ? "Less than a year old" : `${years} year${years > 1 ? "s" : ""} old`;
+  const extra = wearFactor(age) - 1;
+  return `${old}, ${Math.round(reliability(age) * 100)}% reliable${extra > 0 ? `, running costs up ${Math.round(extra * 100)}%` : ""}`;
 }
 
 /** Whole-game commands the HUD offers; main.ts owns how they are carried out. */
@@ -157,6 +168,8 @@ export class Hud {
   private addStopButton: HTMLButtonElement | null = null;
   private readonly menuButton: HTMLButtonElement;
   private shownMessage: unknown = null;
+  /** Each train's breakdown last told about, so each is told once. */
+  private readonly seenBreakdowns = new Map<number, number>();
   private readonly muteItem: HTMLButtonElement;
   /** Towns connected when last looked, so each new one rings a bell. */
   private connectedCount: number;
@@ -601,12 +614,16 @@ export class Hud {
           `The main line runs off the map at both ends and belongs to the railway. Its ${railway?.name ?? "Main Line"} train brings materials in from off the map and unloads them at ${depot?.name ?? "its depot"}, from where they go on to any freight station of yours within 3 tiles of it: an interchange, outlined in blue while the Station tool is selected. Your trains can't run on the main line or call at its stations; your track can cross it, straight across, but can't join it.`,
         ]),
         more("Passengers and service", [
-          `People in a town with a passenger station set out by train every hour, more from bigger towns, twice as many in the rush hours (07:00–09:00 and 17:00–19:00, when the clock turns amber) and half as many at night. Each wants a particular town your trains go to, more often big, near ones, and only boards a train heading there. They give up after ${PATIENCE / 60} hours if none comes. A Local seats ${SEATS_PER_CAR} a car; riders pay a fare by the distance when they reach their town. Tap a station to see who is waiting for where.`,
+          `People in a town with a passenger station set out by train every hour, more from bigger towns, twice as many in the rush hours (07:00–09:00 and 17:00–19:00, when the clock turns amber) and half as many at night. Each wants a particular town your trains go to, more often big, near ones, and only boards a train heading there. They give up after ${PATIENCE / 60} hours if none comes. A Local seats ${SEATS_PER_CAR} a car; riders pay a fare by the distance when they reach their town. Big towns send fewer riders per head than small ones. Tap a station to see who is waiting for where.`,
+          "Riders can change trains once, at a station two of your lines both call at, to reach a town no single train goes to. Fewer make a journey with a change than a straight one, and each leg pays its own fare.",
           "Each town has a service rating. Good service lets it grow at full pace with materials, fair at half pace, and poor not at all; poor service for long and it starts to shrink. Tap a town's houses to see how it is doing.",
         ]),
         more("Money", [
           `${goal ? `You have ${formatMoney(goal.startingFunds)}: about enough for a first line and a train, so the fares have to pay for the rest. ` : ""} Track costs ${formatMoney(COSTS.track)} a tile (+${formatMoney(COSTS.clearing)} to clear woods; bridges ${formatMoney(COSTS.bridge)} a span), passenger stations ${formatMoney(COSTS.station)}, freight stations ${formatMoney(COSTS.freightStation)}, a 1-car train ${formatMoney(trainCost(1))}. Removing a train refunds half its price; demolition refunds nothing.`,
           `Running a train costs ${formatMoney(runningCost(1))} an hour for one car, more for longer ones; track and stations cost upkeep every midnight. Towns pay for the materials you deliver. Borrow from Finances (tap your money) if you need to. Two midnights in a row in the red and the company is bankrupt.`,
+        ]),
+        more("Wear and overhauls", [
+          "Trains wear out. Each full year of age puts their running costs up, and older trains break down more often: a broken-down train stands where it is for an hour and a half, holding up the line behind it, and the repair costs money. A train's panel shows its age and reliability; an overhaul (Tools tab) makes it as good as new, and changing its model gives you a new train.",
         ]),
         more("Signals and passing loops", [
           `Two trains meeting head-on on single track stop for good. A signal (${formatMoney(COSTS.signal)}) on a straight piece of your track holds a train while the track beyond it has another train on it. Build a passing loop, a second track beside the line, longer than your trains, with a signal at each end of each side, and trains wait at the loop and pass there.`,
@@ -1182,6 +1199,12 @@ export class Hud {
       if (this.world.bankruptAt !== null && !this.world.goal?.bankrupt) this.showBankrupt();
     }
 
+    for (const train of this.world.trains) {
+      const until = train.brokenUntil;
+      if (until === null || this.seenBreakdowns.get(train.id) === until) continue;
+      this.seenBreakdowns.set(train.id, until);
+      this.controller.say(`${train.name} has broken down: running again at ${formatClock(until)}`, "error");
+    }
     const msg = this.ui.message;
     if (msg !== null && msg !== this.shownMessage) {
       this.shownMessage = msg;
@@ -1232,10 +1255,12 @@ export class Hud {
     const stations = [...this.world.stations.values()].filter((s) => s.kind === train.kind && !this.world.onMainLine(s));
     const status = el("div", { className: "status" });
     const cargo = el("div", { className: "meta" });
+    const condition = el("div", { className: "meta" });
     const performance = this.linePerformance(train);
     this.live = () => {
       performance.refresh();
       status.textContent = describeTrain(this.world, train);
+      condition.textContent = trainCondition(this.world, train);
       cargo.textContent = freight
         ? `Carrying ${train.cargo} of ${cargoCapacity(train)} t of materials`
         : `${this.world.ridersAboard(train)} of ${this.world.seats(train)} seats taken`;
@@ -1402,8 +1427,9 @@ export class Hud {
       el("div", { className: "meta" }, [
         `${MODELS[train.model].name} ${freight ? "freight" : "passenger"} train, ${train.cars} car${train.cars > 1 ? "s" : ""}: `,
         modelSummary(MODELS[train.model], train.cars),
-        this.world.money === null ? "" : `, ${formatMoney(runningCost(train.cars, train.model))} an hour to run`,
+        this.world.money === null ? "" : `, ${formatMoney(Math.round(runningCost(train.cars, train.model) * wearFactor(ageYears(train.builtAt, this.world.time))))} an hour to run`,
       ]),
+      condition,
       status,
       cargo,
       tiles.element,
@@ -1424,7 +1450,24 @@ export class Hud {
       addStop,
       ...(draft.length > 0 ? [this.everyPicker(draft, apply)] : []),
     ];
+    const overhaul = this.world.overhaulCost(train.id);
+    const young = ageYears(train.builtAt, this.world.time) < 1 / YEAR_DAYS;
     const tools = [
+      el("h3", {}, ["Upkeep"]),
+      el("p", { className: "hint" }, [
+        "Trains wear out: each year of age adds to the running costs, and older trains break down more often. An overhaul makes a train as good as new.",
+      ]),
+      el("div", { className: "actions" }, [
+        el("button", {
+          title: young ? "It is less than a month old" : "As good as new: running costs back to normal and far fewer breakdowns",
+          disabled: young || !overhaul.ok,
+          onclick: () => {
+            const result = this.world.overhaulTrain(train.id);
+            if (!result.ok) this.controller.refuse(result.reason);
+            else this.controller.say(`✓ ${train.name} overhauled: as good as new${result.value ? ` for ${formatMoney(result.value)}` : ""}`);
+          },
+        }, [overhaul.ok && overhaul.value > 0 ? `Overhaul (${formatMoney(overhaul.value)})` : "Overhaul"]),
+      ]),
       el("h3", {}, ["Line tools"]),
       el("div", { className: "actions" }, [
         el("button", {
@@ -1571,11 +1614,15 @@ export class Hud {
       const waiting = this.world.waitingAt(station);
       const oldest = station.waiting[0];
       const longest = oldest ? Math.floor(this.world.time - oldest.since) : 0;
-      const bound = new Map<number | null, number>();
-      for (const g of station.waiting) bound.set(g.to, (bound.get(g.to) ?? 0) + g.count);
+      const bound = new Map<string, number>();
+      for (const g of station.waiting) {
+        const town = g.to === null ? "any town" : (this.world.towns.find((t) => t.id === g.to)?.name ?? "?");
+        const via = g.via === null ? "" : ` (change at ${this.world.stations.get(g.via)?.name ?? "?"})`;
+        bound.set(town + via, (bound.get(town + via) ?? 0) + g.count);
+      }
       const where = [...bound]
         .sort((a, b) => b[1] - a[1])
-        .map(([to, n]) => `${to === null ? "any town" : (this.world.towns.find((t) => t.id === to)?.name ?? "?")} ${n}`)
+        .map(([to, n]) => `${to} ${n}`)
         .join(" · ");
       riders.textContent =
         waiting === 0

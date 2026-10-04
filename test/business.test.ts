@@ -112,7 +112,7 @@ describe("business income", () => {
   it("comes from riders your trains bring", () => {
     const { world, a, b } = twoTowns();
     const shop = unwrap(world.placeBusiness(34, 8, "shop"));
-    a.waiting.push({ count: 40, since: world.time, to: null });
+    a.waiting.push({ count: 40, since: world.time, to: null, via: null });
     const train = unwrap(world.addTrain(a.id, 1));
     unwrap(world.setTimetable(train.id, [{ stationId: a.id, dwell: 0, departures: [] }, { stationId: b.id, dwell: 0, departures: [] }]));
     for (let t = 0; t < 120 && world.ridersAboard(train) + world.waitingAt(a) > 0; t += 0.25) world.step(0.25);

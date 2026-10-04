@@ -40,6 +40,7 @@ const trainDay = z.object({
   seatsRun: count,
   earned: money,
   running: money,
+  breakdowns: count.default(0),
   stops: z.record(z.string(), z.object({ on: count, off: count })),
 });
 // `business` is missing from games saved before businesses.
@@ -177,7 +178,9 @@ const saveSchema = z.object({
       factoryId: z.number().int().positive().nullable(),
       stock: tonnes.max(STOCKPILE_CAPACITY),
       // `to` is missing from games saved before riders had destinations: they take any train to another town.
-      waiting: z.array(z.object({ count, since: minutes, to: z.number().int().positive().nullable().default(null) })),
+      waiting: z.array(
+        z.object({ count, since: minutes, to: z.number().int().positive().nullable().default(null), via: z.number().int().positive().nullable().default(null) }),
+      ),
       arrived: z.object({ riders: count, riderTiles: z.number().nonnegative() }).default(() => ({ riders: 0, riderTiles: 0 })),
       exit: dir.nullable(),
     }),
@@ -192,7 +195,14 @@ const saveSchema = z.object({
       // Missing from games saved before train models: those trains are the first model of their kind.
       model: z.string().optional(),
       cargo: tonnes,
-      passengers: z.array(z.object({ count, from: z.number().int().positive(), to: z.number().int().positive().nullable().default(null) })),
+      passengers: z.array(
+        z.object({
+          count,
+          from: z.number().int().positive(),
+          to: z.number().int().positive().nullable().default(null),
+          via: z.number().int().positive().nullable().default(null),
+        }),
+      ),
       // Missing from games saved before the Lines report; they start it from nothing.
       stats: z.object({ today: trainDay, yesterday: trainDay }).default(() => ({ today: emptyTrainDay(), yesterday: emptyTrainDay() })),
       year: z.object({ earned: money, running: money, riders: count, delivered: count }).default(() => emptyTrainYear()),
@@ -214,6 +224,9 @@ const saveSchema = z.object({
       blockedBy: z.number().int().positive().nullable(),
       lastTownId: z.number().int().positive().nullable(),
       railway: z.boolean(),
+      // Missing from games saved before trains wore out: they count as new when loaded.
+      builtAt: minutes.optional(),
+      brokenUntil: minutes.nullable().default(null),
     }),
   ),
 });
@@ -320,6 +333,8 @@ export function serializeWorld(world: World): SaveData {
       blockedBy: t.blockedBy,
       lastTownId: t.lastTownId,
       railway: t.railway,
+      builtAt: t.builtAt,
+      brokenUntil: t.brokenUntil,
     })),
   };
 }
@@ -429,6 +444,7 @@ export function deserializeWorld(json: unknown): Result<World> {
     }
     if (s.kind !== "passenger" && s.waiting.length > 0) return damaged(`${s.name} has riders but is not a passenger station`);
     if (s.waiting.some((g) => g.to !== null && !townExists(g.to))) return damaged(`${s.name} has riders bound for a missing town`);
+    if (s.waiting.some((g) => g.via !== null && !data.stations.some((o) => o.id === g.via))) return damaged(`${s.name} has riders changing at a missing station`);
     const station: Station = { ...s, tiles: [...s.tiles], yard: [...s.yard], waiting: s.waiting.map((g) => ({ ...g })), arrived: { ...s.arrived } };
     for (const t of station.tiles) {
       if (world.stationOf[t] !== -1 || world.yardOf[t] !== -1) return damaged(`${s.name} overlaps another station`);
@@ -460,6 +476,7 @@ export function deserializeWorld(json: unknown): Result<World> {
     if (t.kind !== "passenger" && t.passengers.length > 0) return damaged(`${t.name} has riders but is not a passenger train`);
     if (t.passengers.some((g) => !data.stations.some((s) => s.id === g.from))) return damaged(`${t.name}'s riders came from a missing station`);
     if (t.passengers.some((g) => g.to !== null && !townExists(g.to))) return damaged(`${t.name}'s riders are bound for a missing town`);
+    if (t.passengers.some((g) => g.via !== null && !data.stations.some((o) => o.id === g.via))) return damaged(`${t.name}'s riders change at a missing station`);
     if (t.kind !== "freight" && t.stops.some((s) => s.freight !== "none")) return damaged(`${t.name} is not a freight train`);
     if (t.stops.some((s) => s.freight !== "none" && world.stations.get(s.stationId)!.exit !== null)) {
       return damaged(`${t.name} loads or unloads at a map exit`);
@@ -486,6 +503,8 @@ export function deserializeWorld(json: unknown): Result<World> {
       blockedBy: t.blockedBy,
       lastTownId: t.lastTownId,
       railway: t.railway,
+      builtAt: t.builtAt ?? data.time,
+      brokenUntil: t.brokenUntil,
     };
     world.trains.push(train);
   }

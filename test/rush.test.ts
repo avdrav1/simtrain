@@ -72,17 +72,18 @@ describe("destinations", () => {
     );
     const links = world.links().get(west.id)!;
     expect([...links].sort()).toEqual([mid.id, east.id].sort());
-    const split = new Map(world.destinations(west, links, 30));
+    const reach = world.routes().get(west.id)!;
+    const split = new Map(world.destinations(west, reach, 30).map(([to, , n]) => [to, n]));
     expect((split.get(mid.id) ?? 0) + (split.get(east.id) ?? 0)).toBe(30);
     // Same size, Midby is half as far.
     expect(split.get(mid.id)!).toBeGreaterThan(split.get(east.id)!);
     // Bigger draws more.
     grow(world, east, 4);
-    const bigger = new Map(world.destinations(west, links, 30));
+    const bigger = new Map(world.destinations(west, reach, 30).map(([to, , n]) => [to, n]));
     expect(bigger.get(east.id)!).toBeGreaterThan(split.get(east.id)!);
     expect(split.has(far.id)).toBe(false);
     // With no train calling, riders take any train.
-    expect(world.destinations(far, world.links().get(far.id), 5)).toEqual([[null, 5]]);
+    expect(world.destinations(far, world.routes().get(far.id), 5)).toEqual([[null, null, 5]]);
   });
 
   it("board only a train going on to their town, and aren't counted as left behind by one going elsewhere", () => {
@@ -96,13 +97,13 @@ describe("destinations", () => {
         { stationId: w.id, dwell: 1, departures: [] },
       ]),
     );
-    m.waiting.push({ count: 15, since: world.time, to: west.id }, { count: 50, since: world.time, to: east.id });
+    m.waiting.push({ count: 15, since: world.time, to: west.id, via: null }, { count: 50, since: world.time, to: east.id, via: null });
     run(world, 0.5);
     expect(world.ridersAboard(train)).toBe(40);
-    expect(train.passengers).toEqual([{ count: 40, from: m.id, to: east.id }]);
+    expect(train.passengers).toEqual([{ count: 40, from: m.id, to: east.id, via: null }]);
     expect(m.waiting).toEqual([
-      { count: 15, since: world.time - 0.5, to: west.id },
-      { count: 10, since: world.time - 0.5, to: east.id },
+      { count: 15, since: world.time - 0.5, to: west.id, via: null },
+      { count: 10, since: world.time - 0.5, to: east.id, via: null },
     ]);
     run(world, 1);
     expect(train.status).not.toBe("dwelling");
@@ -119,7 +120,7 @@ describe("destinations", () => {
         { stationId: e.id, dwell: 1, departures: [] },
       ]),
     );
-    w.waiting.push({ count: 12, since: world.time, to: east.id });
+    w.waiting.push({ count: 12, since: world.time, to: east.id, via: null });
     run(world, 0.5);
     expect(world.ridersAboard(train)).toBe(12);
     let passedMid = false;
@@ -135,12 +136,12 @@ describe("destinations", () => {
   it("are saved, and riders from older saves take any train", () => {
     const { world, east, w } = threeTowns();
     const train = unwrap(world.addTrain(w.id, 1));
-    w.waiting.push({ count: 7, since: world.time, to: east.id });
-    train.passengers.push({ count: 3, from: w.id, to: east.id });
+    w.waiting.push({ count: 7, since: world.time, to: east.id, via: null });
+    train.passengers.push({ count: 3, from: w.id, to: east.id, via: null });
     const data = JSON.parse(JSON.stringify(serializeWorld(world)));
     const loaded = unwrap(deserializeWorld(data));
-    expect(loaded.stations.get(w.id)!.waiting).toEqual([{ count: 7, since: world.time, to: east.id }]);
-    expect(loaded.trains[0]!.passengers).toEqual([{ count: 3, from: w.id, to: east.id }]);
+    expect(loaded.stations.get(w.id)!.waiting).toEqual([{ count: 7, since: world.time, to: east.id, via: null }]);
+    expect(loaded.trains[0]!.passengers).toEqual([{ count: 3, from: w.id, to: east.id, via: null }]);
     for (const s of data.stations) for (const g of s.waiting) delete g.to;
     for (const t of data.trains) for (const g of t.passengers) delete g.to;
     const old = unwrap(deserializeWorld(data));
