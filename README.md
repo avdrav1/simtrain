@@ -98,6 +98,15 @@ Numbers live in `src/sim/business.ts`. The **Business** tool (`H`) buys one of t
 - Earnings less upkeep go in the books as **Businesses**, part of the running profit; buying and selling count with building. Where building is free, businesses cost and earn nothing.
 - Towns never build over a business, and nothing else can be built on one. A developed showcase starts with a shop and a hotel beside its biggest town's station.
 
+## Town requests and happenings
+
+Once the company is in business (there is money, and the connect goal has been won or lost, or, with no goal, the year has targets), towns ask for things and things happen on the map. Both are rolled at midnight from the map and the day (`mapSalt` and `roll`), so a game replays the same. Numbers live in `src/sim/requests.ts` and `src/sim/events.ts`.
+
+- **Requests:** each midnight with fewer than 2 open, a 60% chance one town without a request asks for something: a kind is picked first, then a town. **Deliver** 100–250 t of Timber or Stone to its freight stations within 3 months ($1,200 a tonne asked for, on top of the usual freight pay; only that cargo, unloaded by your trains, counts). **Link** it by passenger train to the nearest town no train of yours links it to yet, within 3 months ($150,000 + $4,000 a tile, straight line). **Riders:** 60% of the riders the town sends over 2 months boarding in town, offered only where it has a passenger station ($300 a rider asked for).
+- Requests are checked on the hour. Met: the bonus goes in the books as **Town requests** (part of the running profit) and the town's rating rises by 0.05. Past due: no bonus, and its rating drops by 0.1. **Decline** in the checklist takes one off at no cost. The checklist lists open requests with live progress and **Happening now**; a town's panel shows its request.
+- **Happenings:** each midnight a 40% chance of one, picked by weight among those that can happen: a **fair** in a town with a passenger station (twice its riders until midnight), a factory something collects from working **double shifts** (twice its output for 2 months) or **stopping work** (nothing for a month), a **new factory** while fewer are open than towns + 1, or, from January of Year 3, a factory **closing** for good when another open one makes the same cargo. A new factory opens on open, firm land 10–20 tiles (Chebyshev) from the nearest town centre, 12 from other factories, with room for a freight station; it makes whichever cargo fewer factories make, is named after its nearest town, and any freight station of yours in reach that collects from nothing starts collecting from it. A closed factory stands grey with no chimney, labelled "(closed)"; its yards keep their stock, and new stations don't collect from it.
+- News of each request and happening shows as a toast. Requests, happenings and closed factories are saved; older saves load with none.
+
 ## Saving
 
 The game saves to the browser every 30 seconds, when the tab is hidden or closed, and when you press **Save**. Reloading the page resumes it.
@@ -196,3 +205,4 @@ test/        vitest, simulation only
 11. A campaign of maps ← done
 12. Mountains and tunnels, hills, rivers, rough ground ← done
 13. Two cargoes, Timber and Stone ← done
+14. Town requests and happenings on the map ← done

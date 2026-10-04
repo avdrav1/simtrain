@@ -100,6 +100,9 @@ const FACTORY_ROOF = 0x5d636b;
 const CHIMNEY_LIGHT = 0x9a9ea5;
 const CHIMNEY_DARK = 0x767b82;
 const CHIMNEY_TOP = 0x3d4247;
+/** A closed factory's walls: weathered grey, with no chimney. */
+const CLOSED_WALL_LIGHT = 0x8d8a86;
+const CLOSED_WALL_DARK = 0x6b6864;
 const MATERIALS = 0xc9a46b;
 /** Materials are drawn as plain white cubes, as in A-Train: one per this many tonnes, rounded up. */
 const TONNES_PER_CUBE = 10;
@@ -396,6 +399,7 @@ export class Renderer {
           sig = Math.imul(sig ^ (buildingOf[t]! >= 0 ? buildingLevel[t]! + 1 : 0), 16777619);
           sig = Math.imul(sig ^ businessOf[t]!, 16777619);
           sig = Math.imul(sig ^ factoryOf[t]!, 16777619);
+          sig = Math.imul(sig ^ (this.world.factories[factoryOf[t]! - 1]?.closed ? 1 : 0), 16777619);
           sig = Math.imul(sig ^ (this.occupied(t) ? 1 : 0), 16777619);
         }
       }
@@ -556,12 +560,13 @@ export class Renderer {
     const height = 16;
     const x0 = factory.x + inset;
     const y0 = factory.y + inset;
+    const closed = factory.closed;
     this.drawBox(g, x0, y0, factory.x + FACTORY_SIZE - inset, factory.y + FACTORY_SIZE - inset, 0, height, [
-      paint(FACTORY_WALL_LIGHT),
-      paint(FACTORY_WALL_DARK),
+      paint(closed ? CLOSED_WALL_LIGHT : FACTORY_WALL_LIGHT),
+      paint(closed ? CLOSED_WALL_DARK : FACTORY_WALL_DARK),
       paint(FACTORY_ROOF),
     ]);
-    this.drawBox(g, x0 + 0.15, y0 + 0.15, x0 + 0.45, y0 + 0.45, height, 22, [paint(CHIMNEY_LIGHT), paint(CHIMNEY_DARK), paint(CHIMNEY_TOP)]);
+    if (!closed) this.drawBox(g, x0 + 0.15, y0 + 0.15, x0 + 0.45, y0 + 0.45, height, 22, [paint(CHIMNEY_LIGHT), paint(CHIMNEY_DARK), paint(CHIMNEY_TOP)]);
   }
 
   private drawStations(selectedId: number | null): void {
@@ -573,7 +578,7 @@ export class Renderer {
     for (const factory of this.world.factories) {
       const anchor = toScreen(factory.x + FACTORY_SIZE / 2, factory.y + FACTORY_SIZE / 2);
       const label = new Text({
-        text: factory.name,
+        text: factory.closed ? `${factory.name} (closed)` : factory.name,
         style: { fontFamily: LABEL_FONT, fontSize: 14, fontWeight: "700", fill: FACTORY_OUTLINE, stroke: { color: 0x1b1f24, width: 5 } },
       });
       label.anchor.set(0.5, 1);
@@ -820,7 +825,7 @@ export class Renderer {
       for (const town of this.world.towns) {
         outline(town.x - CATCHMENT, town.y - CATCHMENT, town.x + CATCHMENT + 1, town.y + CATCHMENT + 1, TOWN_OUTLINE);
       }
-      for (const factory of this.world.factories) factoryCatchment(factory);
+      for (const factory of this.world.factories) if (!factory.closed) factoryCatchment(factory);
       // Where a freight station takes materials from the railway's depot.
       for (const depot of this.world.depots()) {
         const xs = depot.tiles.map((t) => t % this.world.width);
@@ -852,7 +857,7 @@ export class Renderer {
     }
     // A selected factory shows its catchment even when the Station tool is not drawing them all.
     const selected = this.world.factories.find((f) => f.id === overlay.selectedFactoryId);
-    if (selected && !overlay.showCatchments) factoryCatchment(selected);
+    if (selected && !selected.closed && !overlay.showCatchments) factoryCatchment(selected);
     if (overlay.hover !== null) {
       g.poly(this.tileCorners(overlay.hover)).stroke({ width: 1.5, color: 0xffffff, alpha: 0.8 });
     }

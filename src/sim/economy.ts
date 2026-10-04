@@ -118,12 +118,14 @@ export interface Ledger {
   building: number;
   /** Businesses' earnings less their upkeep. */
   business: number;
+  /** Bonuses for town requests met (see requests.ts). */
+  requests: number;
   /** Corporate tax, charged when a year closes; not part of operating profit. */
   tax: number;
 }
 
 export function emptyLedger(): Ledger {
-  return { fares: 0, freight: 0, running: 0, upkeep: 0, interest: 0, building: 0, business: 0, tax: 0 };
+  return { fares: 0, freight: 0, running: 0, upkeep: 0, interest: 0, building: 0, business: 0, requests: 0, tax: 0 };
 }
 
 /** Adds `day` into `total`, kind by kind. */
@@ -136,7 +138,7 @@ export const CORPORATE_TAX = 0.3;
 
 /** What a day's running of the railway made or lost: takings less running costs, upkeep and interest. */
 export function operatingProfit(l: Ledger): number {
-  return l.fares + l.freight + l.business - l.running - l.upkeep - l.interest;
+  return l.fares + l.freight + l.business + l.requests - l.running - l.upkeep - l.interest;
 }
 
 /** What a train did at one of its stops in a day: riders (or tonnes, for freight) on and off. */

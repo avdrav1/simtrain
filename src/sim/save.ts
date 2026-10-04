@@ -59,6 +59,8 @@ const ledger = z.object({
   interest: money,
   building: money,
   business: money.default(0),
+  // Missing from games saved before town requests.
+  requests: money.default(0),
   tax: money.default(0),
 });
 const lineResult = z.object({ trainId: z.number().int().positive(), name, profit: money }).nullable();
@@ -134,6 +136,35 @@ const saveSchema = z.object({
   yearStartPopulation: z.record(z.string(), count).default({}),
   // Missing from games saved before the campaign: they aren't campaign maps.
   campaign: z.object({ level: count }).nullable().default(null),
+  // Missing from games saved before town requests and happenings on the map: none open.
+  nextRequestId: z.number().int().positive().default(1),
+  requests: z
+    .array(
+      z.object({
+        id: z.number().int().positive(),
+        kind: z.enum(["deliver", "link", "riders"]),
+        townId: z.number().int().positive(),
+        cargo: z.enum(["timber", "stone"]).nullable(),
+        toTownId: z.number().int().positive().nullable(),
+        amount: count,
+        progress: count,
+        reward: money,
+        dueAt: minutes,
+      }),
+    )
+    .default([]),
+  nextEventId: z.number().int().positive().default(1),
+  events: z
+    .array(
+      z.object({
+        id: z.number().int().positive(),
+        kind: z.enum(["festival", "boom", "strike"]),
+        townId: z.number().int().positive().nullable(),
+        factoryId: z.number().int().positive().nullable(),
+        until: minutes,
+      }),
+    )
+    .default([]),
   redMidnights: count,
   bankruptAt: minutes.nullable(),
   towns: z.array(
@@ -160,6 +191,7 @@ const saveSchema = z.object({
       name,
       x: z.number().int().nonnegative(),
       y: z.number().int().nonnegative(),
+      closed: z.boolean().default(false),
     }),
   ),
   goal: z
@@ -286,6 +318,10 @@ export function serializeWorld(world: World): SaveData {
     yearTargets: world.yearTargets ? { ...world.yearTargets } : null,
     yearStartPopulation: Object.fromEntries(Object.entries(world.yearStartPopulation).map(([k, v]) => [k, v])),
     campaign: world.campaign ? { ...world.campaign } : null,
+    nextRequestId: world.nextRequestId,
+    requests: world.requests.map((r) => ({ ...r })),
+    nextEventId: world.nextEventId,
+    events: world.events.map((e) => ({ ...e })),
     redMidnights: world.redMidnights,
     bankruptAt: world.bankruptAt,
     towns: world.towns.map((t) => ({
@@ -303,7 +339,7 @@ export function serializeWorld(world: World): SaveData {
       lostToday: t.lostToday,
       poorSince: t.poorSince,
     })),
-    factories: world.factories.map((f) => ({ id: f.id, name: f.name, x: f.x, y: f.y })),
+    factories: world.factories.map((f) => ({ id: f.id, name: f.name, x: f.x, y: f.y, closed: f.closed })),
     goal: world.goal ? { ...world.goal, connected: [...world.goal.connected] } : null,
     stations: [...world.stations.values()].map((s) => ({
       id: s.id,
@@ -413,7 +449,7 @@ export function deserializeWorld(json: unknown): Result<World> {
   for (const [i, f] of data.factories.entries()) {
     if (f.id !== i + 1) return damaged("factory ids out of order");
     try {
-      world.addFactory(f.name, f.x, f.y);
+      world.addFactory(f.name, f.x, f.y).closed = f.closed;
     } catch {
       return damaged(`${f.name} is not on clear ground`);
     }
@@ -563,6 +599,13 @@ export function deserializeWorld(json: unknown): Result<World> {
     world.yearStartPopulation[Number(id)] = people;
   }
   world.campaign = data.campaign ? { ...data.campaign } : null;
+  if (data.requests.some((r) => !townExists(r.townId) || !townExists(r.toTownId) || r.id >= data.nextRequestId)) return damaged("a town request is mixed up");
+  const factoryMissing = data.events.some((e) => e.factoryId !== null && !world.factories.some((f) => f.id === e.factoryId));
+  if (factoryMissing || data.events.some((e) => !townExists(e.townId) || e.id >= data.nextEventId)) return damaged("a happening names something missing");
+  world.requests = data.requests.map((r) => ({ ...r }));
+  world.nextRequestId = data.nextRequestId;
+  world.events = data.events.map((e) => ({ ...e }));
+  world.nextEventId = data.nextEventId;
   world.redMidnights = data.redMidnights;
   world.bankruptAt = data.bankruptAt;
   world.goal = data.goal ? { ...data.goal, connected: [...data.goal.connected] } : null;
