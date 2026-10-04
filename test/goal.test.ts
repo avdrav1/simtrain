@@ -194,8 +194,8 @@ describe("generated scenarios", () => {
       }
     }
     expect(interchange).toBe(true);
-    for (let t = 0; t < MINUTES_PER_DAY && depot.stock === 0; t += 0.25) world.step(0.25);
-    expect(depot.stock).toBeGreaterThan(0);
+    for (let t = 0; t < MINUTES_PER_DAY && depot.stock.timber + depot.stock.stone === 0; t += 0.25) world.step(0.25);
+    expect(depot.stock.timber + depot.stock.stone).toBeGreaterThan(0);
   });
 
   it("is the same map for the same seed", () => {

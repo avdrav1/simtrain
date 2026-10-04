@@ -43,12 +43,12 @@ describe("factories", () => {
     expect(pit.name).toBe("Hill Quarry");
     expect(depot.factoryId).toBeNull();
     run(world, 59.75);
-    expect(pit.stock).toBe(0);
+    expect(pit.stock.stone).toBe(0);
     run(world, 0.25);
-    expect(pit.stock).toBe(FACTORY_OUTPUT);
+    expect(pit.stock.stone).toBe(FACTORY_OUTPUT);
     run(world, 60 * 24);
-    expect(pit.stock).toBe(STOCKPILE_CAPACITY);
-    expect(depot.stock).toBe(0);
+    expect(pit.stock.stone).toBe(STOCKPILE_CAPACITY);
+    expect(depot.stock.stone).toBe(0);
   });
 
   it("block track and platforms", () => {
@@ -61,7 +61,7 @@ describe("factories", () => {
 describe("freight trains", () => {
   it("carry materials from the Load stop to the Unload stop, a train-load at a time", () => {
     const { world, pit, depot } = freightLine();
-    pit.stock = 100;
+    pit.stock.stone = 100;
     const train = unwrap(world.addTrain(pit.id, 3, "freight"));
     unwrap(
       world.setTimetable(train.id, [
@@ -71,16 +71,16 @@ describe("freight trains", () => {
     );
     run(world, 5);
     expect(train.cargo).toBe(3 * WAGON_CAPACITY);
-    expect(pit.stock).toBe(100 - 3 * WAGON_CAPACITY);
+    expect(pit.stock.stone).toBe(100 - 3 * WAGON_CAPACITY);
     run(world, 15);
     expect(train.cargo).toBe(0);
-    expect(depot.stock).toBe(3 * WAGON_CAPACITY);
+    expect(depot.stock.stone).toBe(3 * WAGON_CAPACITY);
   });
 
   it("keep what does not fit in a full yard aboard", () => {
     const { world, pit, depot } = freightLine();
-    pit.stock = 100;
-    depot.stock = STOCKPILE_CAPACITY - 10;
+    pit.stock.stone = 100;
+    depot.stock.stone = STOCKPILE_CAPACITY - 10;
     const train = unwrap(world.addTrain(pit.id, 3, "freight"));
     unwrap(
       world.setTimetable(train.id, [
@@ -89,7 +89,7 @@ describe("freight trains", () => {
       ]),
     );
     run(world, 20);
-    expect(depot.stock).toBe(STOCKPILE_CAPACITY);
+    expect(depot.stock.stone).toBe(STOCKPILE_CAPACITY);
     expect(train.cargo).toBe(3 * WAGON_CAPACITY - 10);
   });
 
@@ -105,7 +105,7 @@ describe("freight trains", () => {
     run(world, 61);
     expect(train.status).toBe("dwelling");
     expect(train.cargo).toBe(FACTORY_OUTPUT);
-    expect(pit.stock).toBe(0);
+    expect(pit.stock.stone).toBe(0);
   });
 
   it("are the only trains that can be told to load or unload", () => {
@@ -149,8 +149,8 @@ describe("the line off the map", () => {
     runUntil(world, () => train.status !== "away");
     expect(world.time - leftAt).toBeCloseTo(OFF_MAP_MINUTES);
     expect(train.cargo).toBe(2 * WAGON_CAPACITY);
-    runUntil(world, () => yard.stock > 0);
-    expect(yard.stock).toBe(2 * WAGON_CAPACITY);
+    runUntil(world, () => yard.stock.timber > 0);
+    expect(yard.stock.timber).toBe(2 * WAGON_CAPACITY);
   });
 
   it("keeps a train off the map while another stands where it would come back", () => {
@@ -181,8 +181,8 @@ describe("the line off the map", () => {
     expect(world.setTimetable(train.id, []).ok).toBe(false);
     expect(world.bulldoze(18, 6).ok).toBe(false);
     expect(world.bulldoze(10, 6).ok).toBe(false);
-    runUntil(world, () => yard.stock > 0, 4 * 60);
-    expect(yard.stock).toBe(2 * WAGON_CAPACITY);
+    runUntil(world, () => yard.stock.stone > 0, 4 * 60);
+    expect(yard.stock.stone).toBe(2 * WAGON_CAPACITY);
   });
 });
 
@@ -254,7 +254,7 @@ describe("the main line belongs to the railway", () => {
       if (passenger.status === "dwelling" && passenger.stopIndex === 0) arrivedSouth = true;
     }
     expect(arrivedSouth).toBe(true);
-    expect(depot.stock).toBeGreaterThan(0);
+    expect(depot.stock.stone).toBeGreaterThan(0);
   });
 
   it("gives your train no route that would run along it", () => {
@@ -298,29 +298,29 @@ describe("the depot's interchange", () => {
       ]),
     );
     runUntil(world, () => train.status === "away");
-    runUntil(world, () => interchange.stock > 0, 4 * 60);
+    runUntil(world, () => interchange.stock.stone > 0, 4 * 60);
     run(world, 2);
-    expect(interchange.stock).toBe(2 * WAGON_CAPACITY);
-    expect(depot.stock).toBe(0);
-    expect(far.stock).toBe(0);
+    expect(interchange.stock.stone).toBe(2 * WAGON_CAPACITY);
+    expect(depot.stock.stone).toBe(0);
+    expect(far.stock.stone).toBe(0);
   });
 
   it("shares the depot's materials between interchanges, and keeps them when there are none or no room", () => {
     const { world, depot } = depotLine();
-    depot.stock = 50;
+    depot.stock.stone = 50;
     run(world, 0.25);
-    expect(depot.stock).toBe(50);
+    expect(depot.stock.stone).toBe(50);
     const a = unwrap(world.placeStation(18, 9, "x", S));
     const b = unwrap(world.placeStation(15, 3, "x", N));
     run(world, 0.25);
-    expect(depot.stock).toBe(0);
-    expect([a.stock, b.stock].sort()).toEqual([25, 25]);
-    a.stock = STOCKPILE_CAPACITY;
-    b.stock = STOCKPILE_CAPACITY - 5;
-    depot.stock = 30;
+    expect(depot.stock.stone).toBe(0);
+    expect([a.stock.stone, b.stock.stone].sort()).toEqual([25, 25]);
+    a.stock.stone = STOCKPILE_CAPACITY;
+    b.stock.stone = STOCKPILE_CAPACITY - 5;
+    depot.stock.stone = 30;
     run(world, 0.25);
-    expect(b.stock).toBe(STOCKPILE_CAPACITY);
-    expect(depot.stock).toBe(25);
+    expect(b.stock.stone).toBe(STOCKPILE_CAPACITY);
+    expect(depot.stock.stone).toBe(25);
   });
 });
 

@@ -4,14 +4,43 @@ export const FACTORY_SIZE = 2;
 export const FACTORY_CATCHMENT = 3;
 /** Tonnes of materials a factory makes at the top of every game hour. */
 export const FACTORY_OUTPUT = 10;
-/** Tonnes of materials a station's yard holds. */
+/** Tonnes of each cargo a station's yard holds. */
 export const STOCKPILE_CAPACITY = 200;
 /** Game minutes a train spends off the map after leaving by an exit; it comes back full. */
 export const OFF_MAP_MINUTES = 60;
 
+/** What freight trains carry: Timber builds houses and their first storeys, Stone the taller ones. */
+export type Cargo = "timber" | "stone";
+export const CARGOES: readonly Cargo[] = ["timber", "stone"];
+/** Tonnes of each cargo, as in a yard. */
+export type Stock = Record<Cargo, number>;
+
+export function emptyStock(): Stock {
+  return { timber: 0, stone: 0 };
+}
+
+export function stockTotal(stock: Stock): number {
+  return stock.timber + stock.stone;
+}
+
+/** What a factory makes, from its kind in its name: sawmills and timber yards make Timber, the rest Stone. */
+export function factoryCargo(name: string): Cargo {
+  return /sawmill|timber/i.test(name) ? "timber" : "stone";
+}
+
+/** Storeys up to this one are built of Timber; above it, of Stone. */
+export const TIMBER_STOREYS = 2;
+
+/** The cargo it takes to build a building up to `level` storeys. */
+export function storeyCargo(level: number): Cargo {
+  return level <= TIMBER_STOREYS ? "timber" : "stone";
+}
+
 export interface Factory {
   id: number;
   name: string;
+  /** What it makes. */
+  cargo: Cargo;
   /** North (top-left in grid terms) corner of the footprint. */
   x: number;
   y: number;

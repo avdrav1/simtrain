@@ -193,13 +193,13 @@ describe("service ratings", () => {
     const goods = unwrap(world.placeStation(8, 4, "y", 1));
     expect(goods.townId).toBe(west.id);
     expect(a.townId).toBe(west.id);
-    goods.stock = 200;
+    goods.stock = { timber: 200, stone: 200 };
     run(world, 6 * 60);
     expect(west.buildings.length).toBeGreaterThan(3);
     // Fair to begin with; then riders pile up and give up.
     run(world, 24 * 60);
     expect(serviceOf(west.rating)).toBe("poor");
-    goods.stock = 200;
+    goods.stock = { timber: 200, stone: 200 };
     const storeys = () => west.buildings.reduce((s, t) => s + world.buildingLevel[t]!, 0);
     const grown = storeys();
     run(world, 60);

@@ -3,6 +3,7 @@ import { type TrainDay, type TrainYear, emptyTrainDay, emptyTrainYear } from "./
 import { MODELS, type ModelId, defaultModel } from "./models";
 import { type RouteStep, type Seg, type TrackView, findRoute, flip, isBerth, segIsValid } from "./route";
 import { nextDeparture } from "./time";
+import type { Cargo } from "./industry";
 
 /** Length of one car, in tiles. Stations are 3 tiles, so a 3-car train exactly fills a platform. */
 export const CAR_LENGTH = 1;
@@ -40,8 +41,10 @@ export interface Train {
   color: number;
   cars: number;
   kind: TrainKind;
-  /** Tonnes of materials aboard; always 0 for passenger trains. */
+  /** Tonnes aboard; always 0 for passenger trains. */
   cargo: number;
+  /** What it is carrying, one cargo at a time; null while empty. */
+  cargoKind: Cargo | null;
   /** What kind of train it is to run: speed, size of its cars and its costs (see models.ts). */
   model: ModelId;
   /** Riders aboard, by the station they boarded at; always empty on freight trains. */
@@ -315,6 +318,7 @@ export function createTrainAt(
     kind,
     model,
     cargo: 0,
+    cargoKind: null,
     passengers: [],
     stats: { today: emptyTrainDay(), yesterday: emptyTrainDay() },
     year: emptyTrainYear(),

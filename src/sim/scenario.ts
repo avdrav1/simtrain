@@ -5,6 +5,7 @@ import { PEOPLE_PER_STOREY } from "./economy";
 import { createRng } from "./rng";
 import { deserializeWorld, serializeWorld } from "./save";
 import { type Terrain, generateTerrain } from "./terrain";
+import { CARGOES, type Cargo } from "./industry";
 import { MINUTES_PER_DAY } from "./time";
 import { MAX_CARS, TRAIN_SPEED } from "./train";
 import {
@@ -1037,6 +1038,11 @@ function startFreight(world: World): { unserved: Town[]; passenger: Set<number> 
   const served = new Map<number, Station[]>();
   const nets = sources.map(() => new Set<number>());
   const unserved: Town[] = [];
+  // What each source supplies: a factory its own cargo, an interchange both.
+  const supplies = (src: Station): readonly Cargo[] => {
+    const factory = world.factories.find((f) => f.id === src.factoryId);
+    return factory ? [factory.cargo] : CARGOES;
+  };
   for (const town of towns) {
     const order = sources
       .map((src, i) => {
@@ -1044,16 +1050,22 @@ function startFreight(world: World): { unserved: Town[]; passenger: Set<number> 
         return { src, i, dist: src.factoryId === null ? reach / INTERCHANGE_SUPPLY : reach };
       })
       .sort((a, b) => a.dist - b.dist);
-    let joined = false;
-    for (const { src, i } of order) {
-      const [sx, sy] = centre(src);
-      const station = joinTown(world, town, lineStarts(world, src), nets[i]!, passenger, { x: sx, y: sy });
-      if (!station) continue;
-      served.set(i, [...(served.get(i) ?? []), station]);
-      joined = true;
-      break;
+    // A town needs Timber and Stone both: joined to the nearest source it can reach, then to the nearest
+    // of whatever that one doesn't supply.
+    const got = new Set<Cargo>();
+    for (const cargo of [null, ...CARGOES]) {
+      if (cargo && got.has(cargo)) continue;
+      for (const { src, i } of order) {
+        if (cargo && !supplies(src).includes(cargo)) continue;
+        const [sx, sy] = centre(src);
+        const station = joinTown(world, town, lineStarts(world, src), nets[i]!, passenger, { x: sx, y: sy });
+        if (!station) continue;
+        served.set(i, [...(served.get(i) ?? []), station]);
+        for (const c of supplies(src)) got.add(c);
+        break;
+      }
     }
-    if (!joined) unserved.push(town);
+    if (got.size === 0) unserved.push(town);
   }
   const loadDwell = (src: Station) => {
     const depot = world.depotNear(src.tiles);

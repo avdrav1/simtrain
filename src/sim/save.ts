@@ -24,6 +24,12 @@ const tile = z.number().int().nonnegative();
 const seg = z.tuple([tile, dir, dir]);
 const minutes = z.number().finite().nonnegative();
 const tonnes = z.number().int().nonnegative();
+const yardTonnes = tonnes.max(STOCKPILE_CAPACITY);
+/** A yard's Timber and Stone. Games saved with one cargo held a single number: split half and half. */
+const stock = z.preprocess(
+  (v) => (typeof v === "number" ? { timber: Math.ceil(v / 2), stone: Math.floor(v / 2) } : v),
+  z.object({ timber: yardTonnes, stone: yardTonnes }),
+);
 const name = z.string().min(1).max(80);
 const count = z.number().int().nonnegative();
 const money = z.number().int();
@@ -176,7 +182,7 @@ const saveSchema = z.object({
       yard: z.array(tile),
       townId: z.number().int().positive().nullable(),
       factoryId: z.number().int().positive().nullable(),
-      stock: tonnes.max(STOCKPILE_CAPACITY),
+      stock,
       // `to` is missing from games saved before riders had destinations: they take any train to another town.
       waiting: z.array(
         z.object({ count, since: minutes, to: z.number().int().positive().nullable().default(null), via: z.number().int().positive().nullable().default(null) }),
@@ -195,6 +201,8 @@ const saveSchema = z.object({
       // Missing from games saved before train models: those trains are the first model of their kind.
       model: z.string().optional(),
       cargo: tonnes,
+      // Missing from games saved with one cargo: what they carried counts as Timber.
+      cargoKind: z.enum(["timber", "stone"]).nullable().optional(),
       passengers: z.array(
         z.object({
           count,
@@ -306,7 +314,7 @@ export function serializeWorld(world: World): SaveData {
       yard: [...s.yard],
       townId: s.townId,
       factoryId: s.factoryId,
-      stock: s.stock,
+      stock: { ...s.stock },
       waiting: s.waiting.map((g) => ({ ...g })),
       arrived: { ...s.arrived },
       exit: s.exit,
@@ -319,6 +327,7 @@ export function serializeWorld(world: World): SaveData {
       kind: t.kind,
       model: t.model,
       cargo: t.cargo,
+      cargoKind: t.cargoKind,
       passengers: t.passengers.map((g) => ({ ...g })),
       stats: structuredClone(t.stats),
       year: { ...t.year },
@@ -421,7 +430,7 @@ export function deserializeWorld(json: unknown): Result<World> {
     if (s.factoryId !== null && s.factoryId > world.factories.length) return damaged(`${s.name} collects from a missing factory`);
     if (
       (s.kind === "exit") !== (s.exit !== null) ||
-      (s.kind !== "freight" && (s.yard.length > 0 || s.stock !== 0 || s.factoryId !== null))
+      (s.kind !== "freight" && (s.yard.length > 0 || s.stock.timber + s.stock.stone !== 0 || s.factoryId !== null))
     ) {
       return damaged(`${s.name} is the wrong kind of station`);
     }
@@ -445,7 +454,14 @@ export function deserializeWorld(json: unknown): Result<World> {
     if (s.kind !== "passenger" && s.waiting.length > 0) return damaged(`${s.name} has riders but is not a passenger station`);
     if (s.waiting.some((g) => g.to !== null && !townExists(g.to))) return damaged(`${s.name} has riders bound for a missing town`);
     if (s.waiting.some((g) => g.via !== null && !data.stations.some((o) => o.id === g.via))) return damaged(`${s.name} has riders changing at a missing station`);
-    const station: Station = { ...s, tiles: [...s.tiles], yard: [...s.yard], waiting: s.waiting.map((g) => ({ ...g })), arrived: { ...s.arrived } };
+    const station: Station = {
+      ...s,
+      stock: { ...s.stock },
+      tiles: [...s.tiles],
+      yard: [...s.yard],
+      waiting: s.waiting.map((g) => ({ ...g })),
+      arrived: { ...s.arrived },
+    };
     for (const t of station.tiles) {
       if (world.stationOf[t] !== -1 || world.yardOf[t] !== -1) return damaged(`${s.name} overlaps another station`);
       if (edgesOf(world.track[t]!).some((d) => axisOf(d) !== s.axis)) return damaged(`${s.name} has track branching off it`);
@@ -489,6 +505,7 @@ export function deserializeWorld(json: unknown): Result<World> {
       kind: t.kind,
       model,
       cargo: t.cargo,
+      cargoKind: t.cargoKind ?? (t.cargo > 0 ? "timber" : null),
       passengers: t.passengers.map((g) => ({ ...g })),
       stats: structuredClone(t.stats),
       year: { ...t.year },

@@ -86,7 +86,7 @@ describe("a line's day", () => {
     unwrap(world.layTrack(World.trackPath(2, 10, 36, 10)));
     const drop = unwrap(world.placeStation(4, 10, "x", N));
     const pick = unwrap(world.placeStation(34, 10, "x", S));
-    pick.stock = 200;
+    pick.stock = { timber: 200, stone: 200 };
     const train = unwrap(world.addTrain(pick.id, 1, "freight"));
     unwrap(
       world.setTimetable(train.id, [

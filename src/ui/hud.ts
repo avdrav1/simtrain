@@ -612,7 +612,7 @@ export class Hud {
           : "Click to build and to select; drag to lay track. Right-drag or the arrow keys move the map, the wheel zooms. Each tool's key is shown on its button.",
         more("Stations and towns", [
           "A town counts as connected once one of your trains runs between it and another town. A station serves a town when it is within the outlined area around it (shown while the Station tool is selected).",
-          `Stations are for passengers or freight. Freight stations have a yard where materials stockpile. Factories make ${FACTORY_OUTPUT} t of materials an hour into any freight station within their orange outline. Freight trains carry them to a town's freight station, and the town uses them straight away to put up new and taller buildings.`,
+          `Stations are for passengers or freight. Freight stations have a yard where materials stockpile: Timber, from sawmills and timber yards, and Stone, from quarries, brickworks and cement works. Factories make ${FACTORY_OUTPUT} t an hour into any freight station within their orange outline. A freight train carries one of the two at a time to a town's freight station, and the town uses them straight away: Timber for new houses and their first two storeys, Stone for anything taller. Stone stands in for Timber when a town has none, but nothing stands in for Stone: a town on Timber alone stops at two storeys. The main line brings both, by turns.`,
         ]),
         more("The main line", [
           `The main line runs off the map at both ends and belongs to the railway. Its ${railway?.name ?? "Main Line"} train brings materials in from off the map and unloads them at ${depot?.name ?? "its depot"}, from where they go on to any freight station of yours within 3 tiles of it: an interchange, outlined in blue while the Station tool is selected. Your trains can't run on the main line or call at its stations; your track can cross it, straight across, but can't join it.`,
@@ -1291,7 +1291,9 @@ export class Hud {
       status.textContent = describeTrain(this.world, train);
       condition.textContent = trainCondition(this.world, train);
       cargo.textContent = freight
-        ? `Carrying ${train.cargo} of ${cargoCapacity(train)} t of materials`
+        ? train.cargo > 0 && train.cargoKind
+          ? `Carrying ${train.cargo} of ${cargoCapacity(train)} t of ${train.cargoKind}`
+          : `Empty: room for ${cargoCapacity(train)} t of timber or stone, one at a time`
         : `${this.world.ridersAboard(train)} of ${this.world.seats(train)} seats taken`;
     };
     if (train.railway) {
@@ -1639,7 +1641,7 @@ export class Hud {
     const stock = el("div", { className: "status" });
     const riders = el("div", { className: "status" });
     this.live = () => {
-      stock.textContent = `Materials in the yard: ${station.stock} of ${STOCKPILE_CAPACITY} t`;
+      stock.textContent = `In the yard: ${station.stock.timber} t timber, ${station.stock.stone} t stone (each up to ${STOCKPILE_CAPACITY} t)`;
       const waiting = this.world.waitingAt(station);
       const oldest = station.waiting[0];
       const longest = oldest ? Math.floor(this.world.time - oldest.since) : 0;
@@ -2363,9 +2365,9 @@ export class Hud {
       status.textContent =
         yards.length === 0
           ? "Idle: no station collects from it"
-          : yards.every((s) => s.stock >= STOCKPILE_CAPACITY)
+          : yards.every((s) => s.stock[factory.cargo] >= STOCKPILE_CAPACITY)
             ? "Yard full: output is lost until a freight train loads"
-            : `Producing ${FACTORY_OUTPUT} t of materials an hour`;
+            : `Producing ${FACTORY_OUTPUT} t of ${factory.cargo} an hour`;
     };
     this.panel.append(
       el("h2", {}, [factory.name]),

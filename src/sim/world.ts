@@ -52,7 +52,13 @@ import {
   type Factory,
   OFF_MAP_MINUTES,
   STOCKPILE_CAPACITY,
+  type Cargo,
+  CARGOES,
+  type Stock,
   distanceToFactory,
+  emptyStock,
+  factoryCargo,
+  storeyCargo,
 } from "./industry";
 import { MODELS, type ModelId, defaultModel } from "./models";
 import { BREAKDOWN_MINUTES, OVERHAUL_SHARE, REPAIR_SHARE, ageYears, breakdownChance, roll, wearFactor } from "./wear";
@@ -147,7 +153,7 @@ export interface Station {
   /** Factory whose output this station collects, fixed when it is built. Only set on freight stations. */
   factoryId: number | null;
   /** Tonnes of materials in the station's yard, at most STOCKPILE_CAPACITY. Only ever non-zero on freight stations. */
-  stock: number;
+  stock: Stock;
   /** Riders waiting on a passenger station's platform, oldest first, by the time they arrived. */
   waiting: WaitingGroup[];
   /** Riders who got off here so far this hour, and the tiles they rode: what businesses beside it earn from. */
@@ -474,7 +480,7 @@ export class World implements TrainWorld {
         tiles.push(tile);
       }
     }
-    const factory: Factory = { id: this.factories.length + 1, name, x, y, tiles };
+    const factory: Factory = { id: this.factories.length + 1, name, cargo: factoryCargo(name), x, y, tiles };
     for (const tile of tiles) {
       this.factoryOf[tile] = factory.id;
       if (this.terrain[tile] === "forest") this.terrain[tile] = "grass";
@@ -527,16 +533,18 @@ export class World implements TrainWorld {
    */
   private transferFromDepots(): void {
     for (const depot of this.depots()) {
-      if (depot.stock === 0) continue;
-      let open = this.interchangesOf(depot).filter((s) => s.stock < STOCKPILE_CAPACITY);
-      while (depot.stock > 0 && open.length > 0) {
-        const share = Math.ceil(depot.stock / open.length);
-        for (const s of open) {
-          const moved = Math.min(share, STOCKPILE_CAPACITY - s.stock, depot.stock);
-          s.stock += moved;
-          depot.stock -= moved;
+      for (const cargo of CARGOES) {
+        if (depot.stock[cargo] === 0) continue;
+        let open = this.interchangesOf(depot).filter((s) => s.stock[cargo] < STOCKPILE_CAPACITY);
+        while (depot.stock[cargo] > 0 && open.length > 0) {
+          const share = Math.ceil(depot.stock[cargo] / open.length);
+          for (const s of open) {
+            const moved = Math.min(share, STOCKPILE_CAPACITY - s.stock[cargo], depot.stock[cargo]);
+            s.stock[cargo] += moved;
+            depot.stock[cargo] -= moved;
+          }
+          open = open.filter((s) => s.stock[cargo] < STOCKPILE_CAPACITY);
         }
-        open = open.filter((s) => s.stock < STOCKPILE_CAPACITY);
       }
     }
   }
@@ -1014,7 +1022,7 @@ export class World implements TrainWorld {
   ): Station {
     const along = axis === "x" ? E : S;
     for (let i = 0; i + 1 < tiles.length; i++) this.connect(tiles[i]!, tiles[i + 1]!, along);
-    const station: Station = { id: this.nextStationId++, axis, tiles, stock: 0, waiting: [], arrived: { riders: 0, riderTiles: 0 }, ...props };
+    const station: Station = { id: this.nextStationId++, axis, tiles, stock: emptyStock(), waiting: [], arrived: { riders: 0, riderTiles: 0 }, ...props };
     for (const tile of tiles) this.stationOf[tile] = station.id;
     for (const tile of station.yard) {
       this.yardOf[tile] = station.id;
@@ -2118,6 +2126,8 @@ export class World implements TrainWorld {
       if (train.status !== "away" || this.time < train.departAt) continue;
       if (train.path.some((s) => this.occupant(train, s.tile))) continue;
       train.cargo = cargoCapacity(train);
+      // The railway brings Timber and Stone by turns.
+      train.cargoKind = train.cargoKind === "timber" ? "stone" : "timber";
       const stop = train.stops[train.stopIndex];
       if (stop && stop.stationId === this.stationOf[train.path[0]!.tile]) {
         // The trip off the map stands in for the dwell; scheduled departures still apply.
@@ -2142,8 +2152,8 @@ export class World implements TrainWorld {
       for (const station of this.stations.values()) {
         if (output === 0) break;
         if (station.factoryId !== factory.id) continue;
-        const added = Math.min(output, STOCKPILE_CAPACITY - station.stock);
-        station.stock += added;
+        const added = Math.min(output, STOCKPILE_CAPACITY - station.stock[factory.cargo]);
+        station.stock[factory.cargo] += added;
         output -= added;
       }
     }
@@ -2157,15 +2167,20 @@ export class World implements TrainWorld {
       const station = stop ? this.stations.get(stop.stationId) : undefined;
       if (!stop || !station) continue;
       if (stop.freight === "load") {
-        const moved = Math.min(station.stock, cargoCapacity(train) - train.cargo);
-        station.stock -= moved;
+        // One cargo at a time: more of what it carries, or, empty, whichever the yard holds most of.
+        const kind: Cargo = train.cargo > 0 && train.cargoKind ? train.cargoKind : station.stock.stone > station.stock.timber ? "stone" : "timber";
+        const moved = Math.min(station.stock[kind], cargoCapacity(train) - train.cargo);
+        if (moved > 0) train.cargoKind = kind;
+        station.stock[kind] -= moved;
         train.cargo += moved;
         train.stats.today.loaded += moved;
         if (moved > 0) tally(train.stats.today, station.id).on += moved;
       } else if (stop.freight === "unload") {
-        const moved = Math.min(train.cargo, STOCKPILE_CAPACITY - station.stock);
+        const kind = train.cargoKind ?? "timber";
+        const moved = Math.min(train.cargo, STOCKPILE_CAPACITY - station.stock[kind]);
         train.cargo -= moved;
-        station.stock += moved;
+        station.stock[kind] += moved;
+        if (train.cargo === 0 && !train.railway) train.cargoKind = null;
         train.stats.today.delivered += moved;
         if (moved > 0) tally(train.stats.today, station.id).off += moved;
         // Towns pay for what the player's trains bring them.
@@ -2186,14 +2201,15 @@ export class World implements TrainWorld {
       const service = serviceOf(town.rating);
       if (service === "poor" || (service !== "good" && quarter % 2 !== 0)) continue;
       const suppliers = [...this.stations.values()].filter((s) => s.kind === "freight" && s.townId === town.id);
-      const budget = suppliers.reduce((sum, s) => sum + s.stock, 0);
-      if (budget === 0) continue;
+      const budget = emptyStock();
+      for (const s of suppliers) for (const c of CARGOES) budget[c] += s.stock[c];
+      if (budget.timber + budget.stone === 0) continue;
       const job = this.nextBuildingJob(town, budget);
       if (!job) continue;
       let owed = job.cost;
       for (const s of suppliers) {
-        const taken = Math.min(owed, s.stock);
-        s.stock -= taken;
+        const taken = Math.min(owed, s.stock[job.cargo]);
+        s.stock[job.cargo] -= taken;
         owed -= taken;
       }
       this.buildJob(town, job);
@@ -2206,7 +2222,7 @@ export class World implements TrainWorld {
    */
   developTown(town: Town, jobs: number): number {
     for (let done = 0; done < jobs; done++) {
-      const job = this.nextBuildingJob(town, Infinity);
+      const job = this.nextBuildingJob(town, { timber: Infinity, stone: Infinity });
       if (!job) return done;
       this.buildJob(town, job);
     }
@@ -2218,21 +2234,24 @@ export class World implements TrainWorld {
    * house beside its others and a storey on one of its buildings, so it fills in near the centre
    * before building up.
    */
-  private nextBuildingJob(town: Town, budget: number): { tile: number; cost: number; raise: boolean } | null {
-    let best: { tile: number; cost: number; score: number; raise: boolean } | null = null;
+  private nextBuildingJob(town: Town, budget: Stock): { tile: number; cost: number; cargo: Cargo; raise: boolean } | null {
+    let best: { tile: number; cost: number; cargo: Cargo; score: number; raise: boolean } | null = null;
     for (let y = town.y - GROWTH_RADIUS; y <= town.y + GROWTH_RADIUS; y++) {
       for (let x = town.x - GROWTH_RADIUS; x <= town.x + GROWTH_RADIUS; x++) {
         const t = this.index(x, y);
         if (t < 0) continue;
         const dist = Math.max(Math.abs(x - town.x), Math.abs(y - town.y));
-        let job: { cost: number; score: number; raise: boolean } | null = null;
+        let job: { cost: number; cargo: Cargo; score: number; raise: boolean } | null = null;
         if (this.buildingOf[t] === town.id) {
           const level = this.buildingLevel[t]!;
-          if (level < maxLevelAt(dist)) job = { cost: STOREY_COST * (level + 1), score: dist * 2 + level * 3, raise: true };
+          if (level < maxLevelAt(dist)) job = { cost: STOREY_COST * (level + 1), cargo: storeyCargo(level + 1), score: dist * 2 + level * 3, raise: true };
         } else if (this.isOpen(t) && this.besideTown(x, y, town.id)) {
-          job = { cost: STOREY_COST, score: dist * 2, raise: false };
+          job = { cost: STOREY_COST, cargo: storeyCargo(1), score: dist * 2, raise: false };
         }
-        if (job && job.cost <= budget && (!best || job.score < best.score)) best = { tile: t, ...job };
+        // Each job is built of one cargo, Timber low and Stone high, and needs enough of it. Stone stands
+        // in for Timber when there isn't enough timber; nothing stands in for Stone.
+        if (job && job.cargo === "timber" && job.cost > budget.timber) job.cargo = "stone";
+        if (job && job.cost <= budget[job.cargo] && (!best || job.score < best.score)) best = { tile: t, ...job };
       }
     }
     return best;

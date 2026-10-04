@@ -35,10 +35,10 @@ function busyWorld(): World {
   const east = unwrap(world.placeStation(27, 10, "x"));
   const north = unwrap(world.placeStation(14, 3, "y"));
   const yard = unwrap(world.placeStation(21, 10, "x", N));
-  yard.stock = 35;
+  yard.stock = { timber: 35, stone: 0 };
   const mill = unwrap(world.placeStation(9, 10, "x", N));
   const westYard = unwrap(world.placeStation(4, 3, "x", N));
-  westYard.stock = 40;
+  westYard.stock = { timber: 0, stone: 40 };
   const a = unwrap(world.addTrain(west.id, 2));
   const b = unwrap(world.addTrain(north.id, 3));
   unwrap(

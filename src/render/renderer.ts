@@ -1,6 +1,6 @@
 import { AlphaFilter, Container, Graphics, Text } from "pixi.js";
 import { type Dir, E, N, S, W, bit, edgesOf, opposite } from "../sim/dir";
-import { FACTORY_CATCHMENT, FACTORY_SIZE, type Factory } from "../sim/industry";
+import { CARGOES, type Cargo, FACTORY_CATCHMENT, FACTORY_SIZE, type Factory } from "../sim/industry";
 import { MODELS } from "../sim/models";
 import { CAR_LENGTH, type Train, WAGON_CAPACITY, pointBehindHead, segPoint } from "../sim/train";
 import { CATCHMENT, INTERCHANGE_REACH, type Station, type World } from "../sim/world";
@@ -107,6 +107,9 @@ const TONNES_PER_CUBE = 10;
 const CUBE_SIZE = 0.3;
 const CUBE_HEIGHT = 10;
 const CUBE_COLORS: [number, number, number] = [0xe6e9ec, 0xc3c8cd, 0xfafbfc];
+/** Timber in yards and wagons: brown, beside Stone's pale grey. */
+const TIMBER_COLORS: [number, number, number] = [0xc08a52, 0x956539, 0xd9a86e];
+const CARGO_COLORS: Record<Cargo, [number, number, number]> = { timber: TIMBER_COLORS, stone: CUBE_COLORS };
 const CUBE_EDGE = 0x8f979f;
 /** Where cubes sit in a yard tile: a 2×2 grid, stacked in layers. */
 const CUBE_SLOTS: ReadonlyArray<readonly [number, number]> = [
@@ -307,9 +310,10 @@ export class Renderer {
     for (const label of this.townLabels) if (label.scale.x !== grow) label.scale.set(grow);
     for (const label of this.stationLabels) label.visible = zoom >= STATION_LABEL_ZOOM;
     for (const { station, label } of this.stockLabels) {
-      const text = `${station.stock} t`;
+      const { timber, stone } = station.stock;
+      const text = timber > 0 && stone > 0 ? `${timber} t timber · ${stone} t stone` : timber > 0 ? `${timber} t timber` : `${stone} t stone`;
       if (label.text !== text) label.text = text;
-      label.visible = station.stock > 0;
+      label.visible = timber + stone > 0;
     }
   }
 
@@ -925,15 +929,15 @@ export class Renderer {
       const cubes = Math.ceil(load / TONNES_PER_CUBE);
       for (let j = 0; j < cubes; j++) {
         const f = (j + 0.5) / cubes;
-        this.drawCube(g, front.x + (back.x - front.x) * f, front.y + (back.y - front.y) * f, height - 2);
+        this.drawCube(g, front.x + (back.x - front.x) * f, front.y + (back.y - front.y) * f, height - 2, CARGO_COLORS[train.cargoKind ?? "stone"]);
       }
     }
   }
 
-  /** One white cube of materials centred on grid point (x, y), its base `base` pixels up. */
-  private drawCube(g: Graphics, x: number, y: number, base: number): void {
+  /** One cube of cargo centred on grid point (x, y), its base `base` pixels up: pale for Stone, brown for Timber. */
+  private drawCube(g: Graphics, x: number, y: number, base: number, colors: [number, number, number] = CUBE_COLORS): void {
     const half = CUBE_SIZE / 2;
-    this.drawBox(g, x - half, y - half, x + half, y + half, base, CUBE_HEIGHT, CUBE_COLORS);
+    this.drawBox(g, x - half, y - half, x + half, y + half, base, CUBE_HEIGHT, colors);
     // Outline the visible edges so stacked and neighbouring cubes read as separate blocks.
     const top = base + CUBE_HEIGHT;
     const north = toScreen(x - half, y - half);
@@ -955,21 +959,23 @@ export class Renderer {
   private drawMaterials(): void {
     const g = this.materialLayer.clear();
     const { width } = this.world;
-    const cubes: Array<{ x: number; y: number; layer: number }> = [];
+    const cubes: Array<{ x: number; y: number; layer: number; cargo: Cargo }> = [];
     for (const station of this.world.stations.values()) {
       if (station.kind !== "freight") continue;
       const tiles = station.yard;
       const slots = tiles.length * CUBE_SLOTS.length;
-      const count = Math.ceil(station.stock / TONNES_PER_CUBE);
-      for (let i = 0; i < count && slots > 0; i++) {
+      // Timber stacked first, then Stone.
+      const kinds = CARGOES.flatMap((c) => Array.from({ length: Math.ceil(station.stock[c] / TONNES_PER_CUBE) }, () => c));
+      kinds.forEach((cargo, i) => {
+        if (slots === 0) return;
         const tile = tiles[Math.floor((i % slots) / CUBE_SLOTS.length)]!;
         const [ox, oy] = CUBE_SLOTS[i % CUBE_SLOTS.length]!;
-        cubes.push({ x: (tile % width) + ox, y: Math.floor(tile / width) + oy, layer: Math.floor(i / slots) });
-      }
+        cubes.push({ x: (tile % width) + ox, y: Math.floor(tile / width) + oy, layer: Math.floor(i / slots), cargo });
+      });
     }
     // Back to front, then bottom to top, so nearer and higher cubes overlap the rest.
     cubes.sort((a, b) => a.x + a.y - (b.x + b.y) || a.layer - b.layer);
-    for (const { x, y, layer } of cubes) this.drawCube(g, x, y, layer * CUBE_HEIGHT);
+    for (const { x, y, layer, cargo } of cubes) this.drawCube(g, x, y, layer * CUBE_HEIGHT, CARGO_COLORS[cargo]);
   }
 }
 
