@@ -1,4 +1,5 @@
 import type { Graphics } from "pixi.js";
+import { multiply } from "./daylight";
 import { toScreen } from "./iso";
 
 /**
@@ -23,6 +24,16 @@ const FLAT_ROOF = 0x8a8580;
 const ROOFTOP = 0x9aa0a6;
 const CHIMNEY = 0x8d6e5c;
 const MAST = 0x5b636b;
+/** Lit windows at night, warm and a little varied. */
+const LIT: Rgb[] = [0xffd87a, 0xffe6a3, 0xffc861];
+
+/**
+ * How the building being drawn is coloured. By day colours are as they are; the night drawing darkens
+ * every colour (the map's night tint, baked in) except lit windows, which stay bright.
+ */
+let paint: (c: Rgb) => Rgb = (c) => c;
+let night = false;
+
 /** Pixels per storey. */
 const STOREY = 9;
 
@@ -62,9 +73,9 @@ interface Box {
  * the south-west one (lit) and the south-east one (in shade).
  */
 function block(g: Graphics, b: Box, lo: number, hi: number, wall: Rgb, top: Rgb): void {
-  g.poly([...at(b.x0, b.y1, lo), ...at(b.x1, b.y1, lo), ...at(b.x1, b.y1, hi), ...at(b.x0, b.y1, hi)]).fill(wall);
-  g.poly([...at(b.x1, b.y1, lo), ...at(b.x1, b.y0, lo), ...at(b.x1, b.y0, hi), ...at(b.x1, b.y1, hi)]).fill(shade(wall, 0.8));
-  g.poly([...at(b.x0, b.y0, hi), ...at(b.x1, b.y0, hi), ...at(b.x1, b.y1, hi), ...at(b.x0, b.y1, hi)]).fill(top);
+  g.poly([...at(b.x0, b.y1, lo), ...at(b.x1, b.y1, lo), ...at(b.x1, b.y1, hi), ...at(b.x0, b.y1, hi)]).fill(paint(wall));
+  g.poly([...at(b.x1, b.y1, lo), ...at(b.x1, b.y0, lo), ...at(b.x1, b.y0, hi), ...at(b.x1, b.y1, hi)]).fill(paint(shade(wall, 0.8)));
+  g.poly([...at(b.x0, b.y0, hi), ...at(b.x1, b.y0, hi), ...at(b.x1, b.y1, hi), ...at(b.x0, b.y1, hi)]).fill(paint(top));
 }
 
 /** A pitched roof on `box` at height `h`, its ridge `rise` pixels higher and running along x or y. */
@@ -72,14 +83,14 @@ function gable(g: Graphics, b: Box, h: number, rise: number, alongX: boolean, ro
   if (alongX) {
     const ym = (b.y0 + b.y1) / 2;
     // The far slope first, then the near one over it, then the gable end on the shaded wall.
-    g.poly([...at(b.x0, b.y0, h), ...at(b.x1, b.y0, h), ...at(b.x1, ym, h + rise), ...at(b.x0, ym, h + rise)]).fill(shade(roof, 1.12));
-    g.poly([...at(b.x0, b.y1, h), ...at(b.x1, b.y1, h), ...at(b.x1, ym, h + rise), ...at(b.x0, ym, h + rise)]).fill(roof);
-    g.poly([...at(b.x1, b.y1, h), ...at(b.x1, b.y0, h), ...at(b.x1, ym, h + rise)]).fill(shade(wall, 0.8));
+    g.poly([...at(b.x0, b.y0, h), ...at(b.x1, b.y0, h), ...at(b.x1, ym, h + rise), ...at(b.x0, ym, h + rise)]).fill(paint(shade(roof, 1.12)));
+    g.poly([...at(b.x0, b.y1, h), ...at(b.x1, b.y1, h), ...at(b.x1, ym, h + rise), ...at(b.x0, ym, h + rise)]).fill(paint(roof));
+    g.poly([...at(b.x1, b.y1, h), ...at(b.x1, b.y0, h), ...at(b.x1, ym, h + rise)]).fill(paint(shade(wall, 0.8)));
   } else {
     const xm = (b.x0 + b.x1) / 2;
-    g.poly([...at(b.x0, b.y0, h), ...at(b.x0, b.y1, h), ...at(xm, b.y1, h + rise), ...at(xm, b.y0, h + rise)]).fill(shade(roof, 1.12));
-    g.poly([...at(b.x1, b.y0, h), ...at(b.x1, b.y1, h), ...at(xm, b.y1, h + rise), ...at(xm, b.y0, h + rise)]).fill(shade(roof, 0.85));
-    g.poly([...at(b.x0, b.y1, h), ...at(b.x1, b.y1, h), ...at(xm, b.y1, h + rise)]).fill(wall);
+    g.poly([...at(b.x0, b.y0, h), ...at(b.x0, b.y1, h), ...at(xm, b.y1, h + rise), ...at(xm, b.y0, h + rise)]).fill(paint(shade(roof, 1.12)));
+    g.poly([...at(b.x1, b.y0, h), ...at(b.x1, b.y1, h), ...at(xm, b.y1, h + rise), ...at(xm, b.y0, h + rise)]).fill(paint(shade(roof, 0.85)));
+    g.poly([...at(b.x0, b.y1, h), ...at(b.x1, b.y1, h), ...at(xm, b.y1, h + rise)]).fill(paint(wall));
   }
 }
 
@@ -92,7 +103,10 @@ function windows(g: Graphics, b: Box, lo: number, hi: number, storey: number, co
     { a: [b.x0, b.y1], b: [b.x1, b.y1], color: glass },
     { a: [b.x1, b.y1], b: [b.x1, b.y0], color: shade(glass, 0.78) },
   ];
+  let k = 0;
   for (const face of faces) {
+    const lit: Array<number[]> = [];
+    let dark = 0;
     const len = Math.hypot(face.b[0] - face.a[0], face.b[1] - face.a[1]);
     const n = Math.max(1, Math.round(cols * len * 1.6));
     for (let z = lo + storey * 0.35; z + storey * 0.4 <= hi; z += storey) {
@@ -103,10 +117,17 @@ function windows(g: Graphics, b: Box, lo: number, hi: number, storey: number, co
         const [ax, ay] = p(u0);
         const [bx, by] = p(u1);
         const top = z + storey * 0.45;
-        g.poly([...at(ax, ay, z), ...at(bx, by, z), ...at(bx, by, top), ...at(ax, ay, top)]);
+        const pane = [...at(ax, ay, z), ...at(bx, by, z), ...at(bx, by, top), ...at(ax, ay, top)];
+        // At night about two windows in three are lit, picked by position so they stay put.
+        if (night && windowHash(ax + ay * 7 + z * 13 + k++) % 3 !== 0) lit.push(pane);
+        else {
+          g.poly(pane);
+          dark++;
+        }
       }
     }
-    g.fill(face.color);
+    if (dark > 0) g.fill(paint(face.color));
+    for (const [i, pane] of lit.entries()) g.poly(pane).fill(LIT[i % LIT.length]!);
   }
 }
 
@@ -126,17 +147,34 @@ function footprint(x: number, y: number, w: number, d: number, pick: (k: number,
   return { x0, y0, x1: x0 + w, y1: y0 + d };
 }
 
-export function drawBuilding(g: Graphics, x: number, y: number, tile: number, level: number): void {
+function windowHash(v: number): number {
+  let h = Math.imul(Math.round(v * 1000) | 0, 0x9e3779b1);
+  h ^= h >>> 15;
+  return h >>> 0;
+}
+
+/**
+ * Draws the building on `tile`. With `nightTint`, its colours are darkened by that tint and most of
+ * its windows are lit, for the map's night drawing.
+ */
+export function drawBuilding(g: Graphics, x: number, y: number, tile: number, level: number, nightTint?: Rgb): void {
   const pick = hasher(tile);
-  switch (level) {
-    case 1:
-      return house(g, x, y, pick);
-    case 2:
-      return terrace(g, x, y, pick);
-    case 3:
-      return midrise(g, x, y, pick);
-    default:
-      return tower(g, x, y, pick);
+  night = nightTint !== undefined;
+  paint = nightTint === undefined ? (c) => c : (c) => multiply(c, nightTint);
+  try {
+    switch (level) {
+      case 1:
+        return house(g, x, y, pick);
+      case 2:
+        return terrace(g, x, y, pick);
+      case 3:
+        return midrise(g, x, y, pick);
+      default:
+        return tower(g, x, y, pick);
+    }
+  } finally {
+    night = false;
+    paint = (c) => c;
   }
 }
 
@@ -234,6 +272,6 @@ function tower(g: Graphics, x: number, y: number, pick: (k: number, n: number) =
 
 function mast(g: Graphics, b: Box, h: number): void {
   const [mx, my] = at((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, h);
-  g.moveTo(mx, my).lineTo(mx, my - 16).stroke({ width: 1.5, color: MAST });
+  g.moveTo(mx, my).lineTo(mx, my - 16).stroke({ width: 1.5, color: paint(MAST) });
   g.circle(mx, my - 16, 1.5).fill(0xd8433b);
 }

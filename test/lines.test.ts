@@ -36,7 +36,7 @@ function line() {
 describe("a line's day", () => {
   it("counts trips, riders on and off at each stop, fares and running costs", () => {
     const { world, a, b, train } = line();
-    a.waiting.push({ count: 10, since: world.time - 30 });
+    a.waiting.push({ count: 10, since: world.time - 30, to: null });
     run(world, 3 * 60);
     const day = train.stats.today;
     expect(day.trips).toBeGreaterThan(0);
@@ -64,7 +64,7 @@ describe("a line's day", () => {
 
   it("calls a line full when it leaves riders behind, and says to add seats", () => {
     const { world, a, train } = line();
-    a.waiting.push({ count: SEATS_PER_CAR + 25, since: world.time });
+    a.waiting.push({ count: SEATS_PER_CAR + 25, since: world.time, to: null });
     run(world, 2);
     const report = lineReport(world, train, "today");
     expect(train.stats.today.leftBehind).toBeGreaterThan(0);

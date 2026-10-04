@@ -85,6 +85,12 @@ const ui: UiState = {
   hint: null,
 };
 const renderer = new Renderer(world);
+const NIGHT_KEY = "simtrain.nightShading";
+try {
+  renderer.nightShading = localStorage.getItem(NIGHT_KEY) !== "0";
+} catch {
+  // Storage blocked: night shading stays on.
+}
 app.stage.addChild(renderer.camera);
 const controller = new Controller(world, renderer, ui, app.canvas, new Sound());
 // Start looking at the towns, the things the goal is about, rather than the middle of the map.
@@ -124,6 +130,16 @@ const hud = new Hud(world, ui, controller, {
     leaving = true;
     location.search = `?seed=${randomSeed()}`;
   },
+  toggleNight: () => {
+    renderer.nightShading = !renderer.nightShading;
+    try {
+      localStorage.setItem(NIGHT_KEY, renderer.nightShading ? "1" : "0");
+    } catch {
+      // Only a convenience: it is back on next time.
+    }
+    return renderer.nightShading;
+  },
+  nightShading: () => renderer.nightShading,
   start: (query) => {
     if (!confirm("Start this scenario? The current game will be replaced.")) return;
     leaving = true;

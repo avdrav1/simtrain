@@ -1,4 +1,4 @@
-import { Container, Graphics, Text } from "pixi.js";
+import { AlphaFilter, Container, Graphics, Text } from "pixi.js";
 import { type Dir, edgesOf, opposite } from "../sim/dir";
 import { FACTORY_CATCHMENT, FACTORY_SIZE, type Factory } from "../sim/industry";
 import { MODELS } from "../sim/models";
@@ -6,6 +6,8 @@ import { CAR_LENGTH, type Train, WAGON_CAPACITY, pointBehindHead, segPoint } fro
 import { CATCHMENT, INTERCHANGE_REACH, type Station, type World } from "../sim/world";
 import { PATIENCE, type Service, serviceOf } from "../sim/economy";
 import { drawBuilding } from "./buildings";
+import { NIGHT_TINT, daylight, multiply, skyTint } from "./daylight";
+import { minuteOfDay } from "../sim/time";
 import { toScreen } from "./iso";
 
 export interface Overlay {
@@ -104,6 +106,20 @@ export class Renderer {
   private readonly trackLayer = new Graphics();
   /** Trees and houses. Tall things only hide what is behind them, so they sit above all flat layers. */
   private readonly objectLayer = new Graphics();
+  /**
+   * The same trees, buildings and factories drawn for the night: darkened, with lit windows. It fades
+   * in over the day's drawing as night falls, so windows light up while the order of things in front
+   * and behind stays right. Drawn only when needed.
+   */
+  private readonly nightObjectLayer = new Graphics();
+  private nightDrawn = false;
+  /**
+   * Fades the night drawing in as one picture while dusk or dawn lasts. Plain alpha would fade each
+   * shape on its own, so buildings behind would show through the ones in front.
+   */
+  private readonly nightFade = new AlphaFilter();
+  /** Whether the map darkens at night; the Game menu turns it off. */
+  nightShading = true;
   /** Stockpiled materials; redrawn every frame because stock changes without World.version moving. */
   private readonly materialLayer = new Graphics();
   private readonly overlayLayer = new Graphics();
@@ -122,6 +138,7 @@ export class Renderer {
       this.stationLayer,
       this.trackLayer,
       this.objectLayer,
+      this.nightObjectLayer,
       this.materialLayer,
       this.crowdLayer,
       this.overlayLayer,
@@ -148,6 +165,7 @@ export class Renderer {
       this.drawObjects();
       this.drawnBuildings = this.world.buildingsVersion;
     }
+    this.drawSky();
     this.drawMaterials();
     this.drawCrowds();
     this.drawSignals();
@@ -158,6 +176,29 @@ export class Renderer {
       if (label.text !== text) label.text = text;
       label.visible = station.stock > 0;
     }
+  }
+
+  /**
+   * Shades the map for the time of day: the ground, track, stations, materials, riders and trains
+   * take the sky's tint, and the night drawing of the buildings fades in. Tool previews and labels
+   * stay as they are, so they can be read at night.
+   */
+  private drawSky(): void {
+    const light = this.nightShading ? daylight(minuteOfDay(this.world.time)) : 1;
+    const tint = skyTint(light);
+    for (const layer of [this.terrainLayer, this.stationLayer, this.trackLayer, this.objectLayer, this.materialLayer, this.crowdLayer, this.trainLayer]) {
+      if (layer.tint !== tint) layer.tint = tint;
+    }
+    const dark = 1 - light;
+    if (dark > 0 && !this.nightDrawn) {
+      this.drawObjectsInto(this.nightObjectLayer, NIGHT_TINT);
+      this.nightDrawn = true;
+    }
+    this.nightObjectLayer.visible = dark > 0;
+    const fading = dark > 0 && dark < 1;
+    this.nightFade.alpha = dark;
+    if (fading !== (this.nightObjectLayer.filters?.length === 1)) this.nightObjectLayer.filters = fading ? [this.nightFade] : [];
+    this.objectLayer.visible = dark < 1;
   }
 
   /** Forces static layers to redraw next frame (e.g. selection highlight changed). */
@@ -179,20 +220,27 @@ export class Renderer {
 
   /** Trees, houses and factories, back-to-front in diagonal order so nearer ones overlap farther ones. */
   drawObjects(): void {
+    this.drawObjectsInto(this.objectLayer);
+    this.nightDrawn = false;
+  }
+
+  /** Draws the trees, buildings and factories into `objects`, darkened by `nightTint` for the night drawing. */
+  private drawObjectsInto(layer: Graphics, nightTint?: number): void {
     const { width, height, terrain } = this.world;
-    const objects = this.objectLayer.clear();
+    const paint = nightTint === undefined ? (c: number) => c : (c: number) => multiply(c, nightTint);
+    const objects = layer.clear();
     for (let diag = 0; diag < width + height - 1; diag++) {
       for (let x = Math.max(0, diag - height + 1); x <= Math.min(width - 1, diag); x++) {
         const y = diag - x;
         const tile = y * width + x;
         if (this.world.buildingOf[tile]! >= 0) {
-          drawBuilding(objects, x, y, tile, this.world.buildingLevel[tile]!);
+          drawBuilding(objects, x, y, tile, this.world.buildingLevel[tile]!, nightTint);
           continue;
         }
         const factory = this.world.factories[this.world.factoryOf[tile]! - 1];
         if (factory) {
           // Drawn once, at its nearest tile, so it overlaps everything behind its whole footprint.
-          if (x === factory.x + FACTORY_SIZE - 1 && y === factory.y + FACTORY_SIZE - 1) this.drawFactory(objects, factory);
+          if (x === factory.x + FACTORY_SIZE - 1 && y === factory.y + FACTORY_SIZE - 1) this.drawFactory(objects, factory, paint);
           continue;
         }
         if (terrain[tile] !== "forest") continue;
@@ -204,8 +252,8 @@ export class Renderer {
         ] as const) {
           const base = toScreen(x + ox + ((n % 7) - 3) * 0.02, y + oy);
           const h = 14 + (n % 5);
-          objects.poly([base.x - 6, base.y, base.x + 6, base.y, base.x, base.y - h]).fill(TREE);
-          objects.poly([base.x, base.y, base.x + 6, base.y, base.x, base.y - h]).fill(TREE_LIGHT);
+          objects.poly([base.x - 6, base.y, base.x + 6, base.y, base.x, base.y - h]).fill(paint(TREE));
+          objects.poly([base.x, base.y, base.x + 6, base.y, base.x, base.y - h]).fill(paint(TREE_LIGHT));
         }
       }
     }
@@ -229,17 +277,17 @@ export class Renderer {
   }
 
   /** A brick shed over the whole footprint with a chimney rising from its back corner. */
-  private drawFactory(g: Graphics, factory: Factory): void {
+  private drawFactory(g: Graphics, factory: Factory, paint: (c: number) => number): void {
     const inset = 0.12;
     const height = 16;
     const x0 = factory.x + inset;
     const y0 = factory.y + inset;
     this.drawBox(g, x0, y0, factory.x + FACTORY_SIZE - inset, factory.y + FACTORY_SIZE - inset, 0, height, [
-      FACTORY_WALL_LIGHT,
-      FACTORY_WALL_DARK,
-      FACTORY_ROOF,
+      paint(FACTORY_WALL_LIGHT),
+      paint(FACTORY_WALL_DARK),
+      paint(FACTORY_ROOF),
     ]);
-    this.drawBox(g, x0 + 0.15, y0 + 0.15, x0 + 0.45, y0 + 0.45, height, 22, [CHIMNEY_LIGHT, CHIMNEY_DARK, CHIMNEY_TOP]);
+    this.drawBox(g, x0 + 0.15, y0 + 0.15, x0 + 0.45, y0 + 0.45, height, 22, [paint(CHIMNEY_LIGHT), paint(CHIMNEY_DARK), paint(CHIMNEY_TOP)]);
   }
 
   private drawStations(selectedId: number | null): void {

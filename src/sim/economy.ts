@@ -12,6 +12,22 @@ import { MODELS, type ModelId } from "./models";
 export const PEOPLE_PER_STOREY = 10;
 /** Share of a town's people who set out by train each game hour, rounded up, from a town with a passenger station. */
 export const RIDERS_PER_PERSON_HOUR = 0.03;
+/**
+ * How busy an hour is, by the minute of the day it starts at: half overnight (22:00–06:00), double in
+ * the rush hours (07:00–09:00 and 17:00–19:00), normal otherwise. It averages 1 over a day.
+ */
+export function hourFactor(minuteOfDay: number): number {
+  const hour = Math.floor(minuteOfDay / 60) % 24;
+  if (hour >= 22 || hour < 6) return 0.5;
+  if ((hour >= 7 && hour < 9) || (hour >= 17 && hour < 19)) return 2;
+  return 1;
+}
+
+/** Whether `minuteOfDay` falls in a rush hour. */
+export function isRushHour(minuteOfDay: number): boolean {
+  return hourFactor(minuteOfDay) > 1;
+}
+
 /** Riders a passenger station holds; any more go home straight away. */
 export const MAX_WAITING = 300;
 /** Minutes a rider waits for a train before giving up: four game hours, two real minutes at 1×. */

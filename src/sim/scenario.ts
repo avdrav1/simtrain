@@ -949,6 +949,8 @@ export function createShowcase(
     developTowns(best.world, seed);
     // A grown town keeps its size however its trains do; it can only stall.
     for (const town of best.world.towns) town.minStoreys = best.world.population(town) / PEOPLE_PER_STOREY;
+    // Grown towns send more riders than Locals can seat, now they ride to particular towns.
+    for (const train of best.world.trains) if (train.kind === "passenger") train.model = "commuter";
   }
   // Laid out for free; from here on it runs on money like any game, unless `funds` is null.
   best.world.money = funds;

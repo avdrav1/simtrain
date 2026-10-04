@@ -13,6 +13,7 @@ import {
   RATING_START,
   RED_MIDNIGHTS_TO_BANKRUPTCY,
   RIDERS_PER_PERSON_HOUR,
+  hourFactor,
   SHRINK_AFTER,
   SHRINK_EVERY,
   UPKEEP_PER_STATION,
@@ -37,7 +38,7 @@ import {
 import { MODELS, type ModelId, defaultModel } from "./models";
 import type { RouteStep } from "./route";
 import type { Terrain } from "./terrain";
-import { MINUTES_PER_DAY, nextDeparture } from "./time";
+import { MINUTES_PER_DAY, minuteOfDay, nextDeparture } from "./time";
 import {
   type FreightAction,
   MAX_CARS,
@@ -48,6 +49,7 @@ import {
   cargoCapacity,
   createTrainAt,
   planRoute,
+  type RiderGroup,
   stepTrain,
 } from "./train";
 
@@ -117,7 +119,7 @@ export interface Station {
   /** Tonnes of materials in the station's yard, at most STOCKPILE_CAPACITY. Only ever non-zero on freight stations. */
   stock: number;
   /** Riders waiting on a passenger station's platform, oldest first, by the time they arrived. */
-  waiting: Array<{ count: number; since: number }>;
+  waiting: WaitingGroup[];
   /**
    * Set exactly on exits (kind "exit"), the stations where a line runs off the map: the direction it
    * leaves by. Trains that berth here leave the map and come back OFF_MAP_MINUTES later, freight
@@ -150,6 +152,13 @@ export interface Town {
   lostToday: number;
   /** When its rating last fell below RATING_SHRINK, while it stays there. */
   poorSince: number | null;
+}
+
+/** Riders who came to a station together, bound for town `to` (null: any other town, from older saves). */
+export interface WaitingGroup {
+  count: number;
+  since: number;
+  to: number | null;
 }
 
 /** The railway's own trains are a sober grey, so they stand apart from the player's. */
@@ -1105,21 +1114,92 @@ export class World implements TrainWorld {
     return train.kind === "passenger" ? train.cars * MODELS[train.model].perCar : 0;
   }
 
-  /** New riders at each town's passenger stations, shared between them; the overflow goes home at once. */
+  /**
+   * New riders at each town's passenger stations for the hour just gone, more in the rush hours and
+   * fewer at night. They are bound for the towns the player's passenger trains link this town to,
+   * shared by size over distance (see `destinations`); with none linked yet they take any train to
+   * another town. They are shared between the town's stations; the overflow goes home at once.
+   */
   private newRiders(at: number): void {
+    const factor = hourFactor(minuteOfDay(at - 1));
+    const links = this.links();
     for (const town of this.towns) {
       const stations = this.passengerStations(town);
       if (stations.length === 0) continue;
-      let riders = Math.ceil(this.population(town) * RIDERS_PER_PERSON_HOUR);
-      for (const [i, station] of stations.entries()) {
-        const share = Math.ceil(riders / (stations.length - i));
-        riders -= share;
-        const room = Math.max(0, MAX_WAITING - this.waitingAt(station));
-        if (Math.min(share, room) > 0) station.waiting.push({ count: Math.min(share, room), since: at });
-        town.lost += share - Math.min(share, room);
-        town.lostToday += share - Math.min(share, room);
+      const riders = Math.ceil(this.population(town) * RIDERS_PER_PERSON_HOUR * factor);
+      const bound = this.destinations(town, links.get(town.id), riders);
+      for (const [to, count] of bound) {
+        let left = count;
+        for (const [i, station] of stations.entries()) {
+          const share = Math.ceil(left / (stations.length - i));
+          left -= share;
+          const room = Math.max(0, MAX_WAITING - this.waitingAt(station));
+          const staying = Math.min(share, room);
+          if (staying > 0) station.waiting.push({ count: staying, since: at, to });
+          town.lost += share - staying;
+          town.lostToday += share - staying;
+        }
       }
     }
+  }
+
+  /** For each town, the other towns one of the player's passenger trains calls at as well as at it. */
+  links(): Map<number, Set<number>> {
+    const links = new Map<number, Set<number>>();
+    for (const train of this.trains) {
+      if (train.kind !== "passenger" || train.railway) continue;
+      const towns = new Set<number>();
+      for (const stop of train.stops) {
+        const town = this.stations.get(stop.stationId)?.townId;
+        if (town != null) towns.add(town);
+      }
+      for (const a of towns) {
+        for (const b of towns) {
+          if (a === b) continue;
+          let set = links.get(a);
+          if (!set) links.set(a, (set = new Set()));
+          set.add(b);
+        }
+      }
+    }
+    return links;
+  }
+
+  /**
+   * Where `riders` from `town` are bound: shared between the linked towns by population over
+   * distance (a gravity model), by largest remainder so the shares add up. With no linked town they
+   * are all bound for any town (null).
+   */
+  destinations(town: Town, linked: ReadonlySet<number> | undefined, riders: number): Array<[number | null, number]> {
+    const towns = [...(linked ?? [])].map((id) => this.towns.find((t) => t.id === id)!).filter(Boolean);
+    if (riders <= 0) return [];
+    if (towns.length === 0) return [[null, riders]];
+    const weights = towns.map((t) => Math.max(1, this.population(t)) / Math.max(1, Math.hypot(t.x - town.x, t.y - town.y)));
+    const total = weights.reduce((a, b) => a + b, 0);
+    const exact = weights.map((w) => (riders * w) / total);
+    const shares = exact.map(Math.floor);
+    let left = riders - shares.reduce((a, b) => a + b, 0);
+    const byRemainder = exact.map((e, i) => [e - Math.floor(e), i] as const).sort((p, q) => q[0] - p[0] || p[1] - q[1]);
+    for (const [, i] of byRemainder) {
+      if (left-- <= 0) break;
+      shares[i]!++;
+    }
+    return towns.map((t, i) => [t.id, shares[i]!] as [number, number]).filter(([, n]) => n > 0);
+  }
+
+  /**
+   * The towns a train calls at after stop `index` of its timetable, in order, until it comes back to
+   * town `here`: where riders boarding there could be taken.
+   */
+  townsAhead(train: Train, index: number, here: number): Set<number> {
+    const ahead = new Set<number>();
+    const n = train.stops.length;
+    for (let k = 1; k < n; k++) {
+      const town = this.stations.get(train.stops[(index + k) % n]!.stationId)?.townId;
+      if (town === here) break;
+      if (town != null) ahead.add(town);
+    }
+    return ahead;
   }
 
   /** Riders who have waited longer than PATIENCE go home, and count against their town. */
@@ -1147,7 +1227,9 @@ export class World implements TrainWorld {
       const station = stop ? this.stations.get(stop.stationId) : undefined;
       if (!station || station.townId === null) continue;
       const here = station.townId;
-      for (const group of train.passengers.filter((g) => this.stations.get(g.from)?.townId !== here)) {
+      // Riders bound for this town get off; so do riders bound for any town, from older saves, once it isn't theirs.
+      const alights = (g: RiderGroup) => (g.to === null ? this.stations.get(g.from)?.townId !== here : g.to === here);
+      for (const group of train.passengers.filter(alights)) {
         const from = this.stations.get(group.from);
         const distance = from ? this.stationDistance(from, station) : 0;
         const day = train.stats.today;
@@ -1155,23 +1237,19 @@ export class World implements TrainWorld {
         day.riders += group.count;
         tally(day, station.id).off += group.count;
       }
-      train.passengers = train.passengers.filter((g) => this.stations.get(g.from)?.townId === here);
-      const goesOn = train.stops.some((s) => {
-        const other = this.stations.get(s.stationId)?.townId;
-        return other != null && other !== here;
-      });
-      if (!goesOn) continue;
+      train.passengers = train.passengers.filter((g) => !alights(g));
+      const takes = this.boards(train, train.stopIndex, here);
       let free = this.seats(train) - this.ridersAboard(train);
       const town = this.towns.find((t) => t.id === here)!;
-      while (free > 0 && station.waiting.length > 0) {
-        const group = station.waiting[0]!;
+      for (const group of station.waiting) {
+        if (free <= 0) break;
+        if (!takes(group)) continue;
         const boarding = Math.min(free, group.count);
         group.count -= boarding;
         free -= boarding;
-        if (group.count === 0) station.waiting.shift();
-        const aboard = train.passengers.find((g) => g.from === station.id);
+        const aboard = train.passengers.find((g) => g.from === station.id && g.to === group.to);
         if (aboard) aboard.count += boarding;
-        else train.passengers.push({ count: boarding, from: station.id });
+        else train.passengers.push({ count: boarding, from: station.id, to: group.to });
         town.served += boarding;
         town.servedToday += boarding;
         town.waited += boarding * (this.time - group.since);
@@ -1179,7 +1257,18 @@ export class World implements TrainWorld {
         train.stats.today.waited += boarding * (this.time - group.since);
         tally(train.stats.today, station.id).on += boarding;
       }
+      station.waiting = station.waiting.filter((g) => g.count > 0);
     }
+  }
+
+  /** Which waiting riders a train standing at stop `index`, in town `here`, can take: those bound for a town ahead of it. */
+  private boards(train: Train, index: number, here: number): (group: WaitingGroup) => boolean {
+    const ahead = this.townsAhead(train, index, here);
+    const goesOn = train.stops.some((s) => {
+      const other = this.stations.get(s.stationId)?.townId;
+      return other != null && other !== here;
+    });
+    return (group) => (group.to === null ? goesOn : ahead.has(group.to));
   }
 
   /**
@@ -1197,7 +1286,11 @@ export class World implements TrainWorld {
       day.seatsRun += passenger ? this.seats(train) : cargoCapacity(train);
     }
     const station = this.stations.get(train.stops[from]?.stationId ?? -1);
-    if (passenger && station && this.ridersAboard(train) >= this.seats(train)) day.leftBehind += this.waitingAt(station);
+    if (passenger && station && station.townId !== null && this.ridersAboard(train) >= this.seats(train)) {
+      // Only riders it could have taken were left behind by it; riders bound elsewhere wait for another train.
+      const takes = this.boards(train, from, station.townId);
+      day.leftBehind += station.waiting.reduce((sum, g) => sum + (takes(g) ? g.count : 0), 0);
+    }
     if (train.stopIndex === 0) day.trips++;
   }
 

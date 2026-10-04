@@ -1,7 +1,7 @@
 import type { Dir } from "../sim/dir";
 import { BUILD_INTERVAL } from "../sim/growth";
 import { FACTORY_OUTPUT, OFF_MAP_MINUTES, STOCKPILE_CAPACITY } from "../sim/industry";
-import { MINUTES_PER_DAY, formatClock, formatDateTime, parseDepartures } from "../sim/time";
+import { MINUTES_PER_DAY, formatClock, formatDateTime, minuteOfDay, parseDepartures } from "../sim/time";
 import { type FreightAction, MAX_CARS, type Train, type TrainKind, cargoCapacity } from "../sim/train";
 import { COSTS, type GoalStatus, type Station, type StopInput, type World, trainCost, trainRefund } from "../sim/world";
 import { type Controller, STATION_TURNS, type Tool, type UiState } from "./controller";
@@ -15,6 +15,7 @@ import {
   SEATS_PER_CAR,
   SHRINK_AFTER,
   type Service,
+  isRushHour,
   operatingProfit,
   runningCost,
   serviceOf,
@@ -96,6 +97,9 @@ export interface GameActions {
   newGame(): void;
   /** Leaves this game for the scenario at `query` (an address's ?… part), after asking. */
   start(query: string): void;
+  /** Turns the map's night shading on or off; returns whether it is now on. */
+  toggleNight(): boolean;
+  nightShading(): boolean;
 }
 
 /** HTML toolbar, clock and the side panel for the selected train or station. */
@@ -256,9 +260,13 @@ export class Hud {
       menuItem("New scenario…", "Pick a game or showcase, a map and the money to start with", () => this.showScenario()),
       menuItem("Finances", "Takings, costs and loans", () => controller.select({ kind: "finances", id: 0 })),
       menuItem("Lines", "How each train's line is doing", () => controller.select({ kind: "lines", id: 0 })),
+      menuItem(nightLabel(actions.nightShading()), "Darken the map at night, or keep it light all day", () => {
+        nightItem.textContent = nightLabel(actions.toggleNight());
+      }),
       menuItem("Take the tour", "A quick look round the controls", () => this.startTour(true)),
       menuItem("How to play", "The goal, controls and rules", () => this.showIntro()),
     );
+    const nightItem = [...menu.children].find((b) => b.textContent?.startsWith("Night shading"))!;
     const menuButton = el("button", { title: "Save, load, new game", onclick: () => (menu.hidden = !menu.hidden) }, ["Game ▾"]);
     this.menuButton = menuButton;
     this.muteButton = el("button", {
@@ -780,7 +788,7 @@ export class Hud {
     this.kindSelect.hidden = this.ui.tool !== "train";
     this.modelSelect.hidden = this.ui.tool !== "train";
     if (this.ui.tool === "train") this.syncModels();
-    this.clock.textContent = formatDateTime(this.world.time);
+    this.clock.textContent = formatDateTime(this.world.time) + (isRushHour(minuteOfDay(this.world.time)) ? " · Rush hour" : "");
     const money = this.world.money;
     this.funds.textContent = money === null ? "" : `${formatMoney(money)}${this.world.loan > 0 ? ` · owe ${formatMoney(this.world.loan)}` : ""}`;
     this.funds.hidden = money === null;
@@ -1061,10 +1069,16 @@ export class Hud {
       const waiting = this.world.waitingAt(station);
       const oldest = station.waiting[0];
       const longest = oldest ? Math.floor(this.world.time - oldest.since) : 0;
+      const bound = new Map<number | null, number>();
+      for (const g of station.waiting) bound.set(g.to, (bound.get(g.to) ?? 0) + g.count);
+      const where = [...bound]
+        .sort((a, b) => b[1] - a[1])
+        .map(([to, n]) => `${to === null ? "any town" : (this.world.towns.find((t) => t.id === to)?.name ?? "?")} ${n}`)
+        .join(" · ");
       riders.textContent =
         waiting === 0
           ? "Nobody waiting"
-          : `${waiting} waiting, the longest for ${longest < 60 ? `${longest} min` : `${Math.floor(longest / 60)} h ${longest % 60} min`}`;
+          : `${waiting} waiting, the longest for ${longest < 60 ? `${longest} min` : `${Math.floor(longest / 60)} h ${longest % 60} min`}. Bound for: ${where}`;
     };
     const town = this.world.towns.find((t) => t.id === station.townId);
     const kindText = { passenger: "Passenger station", freight: "Freight station", exit: "Where the line leaves the map" };
@@ -1434,7 +1448,7 @@ export class Hud {
       el("p", { className: "hint" }, [
         stations.length === 0
           ? "No passenger station yet: build one inside the outline round the town and its people start taking trains."
-          : `Riders give up after waiting ${PATIENCE / 60} hours. Bigger towns send more riders: run more trains, or longer ones, to keep up.`,
+          : `Riders head for the towns your trains link this one to, more to big, near ones, and more in the rush hours (07:00–09:00, 17:00–19:00). They give up after waiting ${PATIENCE / 60} hours: run more trains, or longer ones, to keep up.`,
       ]),
     );
   }
@@ -1516,3 +1530,7 @@ function setFlag(key: string): void {
 
 /** "40 seats a car, normal speed" and so on. */
 
+
+function nightLabel(on: boolean): string {
+  return `Night shading: ${on ? "on" : "off"}`;
+}

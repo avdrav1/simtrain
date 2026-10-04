@@ -92,7 +92,7 @@ describe("train models", () => {
   it("won't change to a model too small for what is aboard", () => {
     const { world, a } = line();
     const train = unwrap(world.addTrain(a.id, 1, "passenger", "commuter"));
-    train.passengers.push({ count: 50, from: a.id });
+    train.passengers.push({ count: 50, from: a.id, to: null });
     const result = world.modelChangeCost(train.id, "express");
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toMatch(/50 riders/);

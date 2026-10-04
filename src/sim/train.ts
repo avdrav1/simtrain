@@ -69,10 +69,11 @@ export interface Train {
   railway: boolean;
 }
 
-/** Riders who boarded together at station `from`. */
+/** Riders who boarded together at station `from`, bound for town `to` (null: any other town, from older saves). */
 export interface RiderGroup {
   count: number;
   from: number;
+  to: number | null;
 }
 
 /** What train stepping needs from the world beyond track topology. */
