@@ -37,10 +37,9 @@ describe("yearly targets", () => {
     expect(world.goal!.status).toBe("won");
     const targets = world.yearTargets!;
     expect(targets.year).toBe(1);
-    // A quarter more (at least TARGET_MIN_GAIN), less over the part year that is left.
+    // A quarter more (at least TARGET_MIN_GAIN) over the part year left, or more if the company earns faster.
     const worth = world.netWorth()!;
-    expect(targets.netWorth).toBeGreaterThan(worth);
-    expect(targets.netWorth - worth).toBeLessThanOrEqual(Math.max(TARGET_MIN_GAIN, worth * TARGET_GROWTH) + 10_000);
+    expect(targets.netWorth).toBeGreaterThanOrEqual(worth + Math.max(TARGET_MIN_GAIN, worth * TARGET_GROWTH) * (11 / 12) - 10_000);
     expect(world.targetProgress()).toHaveLength(3);
   });
 

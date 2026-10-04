@@ -54,9 +54,9 @@ Freight is optional for the goal. Materials come from the factories on the map, 
 
 Numbers live in `src/sim/economy.ts`; they are balance choices, and the tests pin behaviour rather than values.
 
-- **Riders:** each storey of a town's buildings houses 10 people. Every game hour a town with a passenger station sends 3% of its people to its passenger stations, shared between them, times the hour's factor (`hourFactor`), rounded up: **double in the rush hours** (07:00–09:00 and 17:00–19:00), half overnight (22:00–06:00), normal otherwise, so a day has the same riders as before. A station holds 300; more go home at once.
+- **Riders:** each storey of a town's buildings houses 10 people. Every game hour a town with a passenger station sends 2.5% of its people to its passenger stations, shared between them, times the hour's factor (`hourFactor`), rounded up: **double in the rush hours** (07:00–09:00 and 17:00–19:00), half overnight (22:00–06:00), normal otherwise, so a day has the same riders as before. A station holds 300; more go home at once.
 - **Destinations:** riders are bound for a particular town, among the towns a passenger train of yours calls at as well as theirs, shared by population over straight-line distance (bigger and nearer towns draw more; whole riders by largest remainder, no randomness). With no such town yet they take any train to another town, as riders from games saved before destinations do. The station panel lists who is waiting for where.
-- Riders wait on the platform, oldest first, and **give up after 4 game hours** (2 real minutes at 1×). Those count against the town.
+- Riders wait on the platform, oldest first, and **give up after 5 game hours** (2½ real minutes at 1×). Those count against the town.
 - A passenger train standing at a stop lets off riders bound for this town, then takes the longest-waiting riders it can, as many as its seats allow (40 a car on a Local): those bound for a town it calls at before it next comes back to this one. On an out-and-back line that is the way towards their town. They stay aboard through other towns, get off at their own and pay **$100 + $8 a tile**, straight line between the station they boarded at and this one. A train that leaves full counts only riders it could have taken as left behind.
 - **Costs:** a train that isn't idle costs its model's running cost each game hour: $2,500 + $1,500 a car for a Local or Hauler. At midnight, upkeep is $100 a tile of your track and $2,000 a station (the main line and its stations are the railway's). Towns pay $1,000 a tonne for materials your freight trains unload at their freight stations, so a factory line delivering its factory's full output (240 t a day) pays for a 3-car freight train with something to spare.
 - **Loans** come in $500,000 steps up to $2,000,000, at 1% interest a day, from the Finances panel (tap your money). Finances shows today's and yesterday's fares, freight, running costs, upkeep and interest, and the running profit.
@@ -77,7 +77,7 @@ Numbers live in `src/sim/economy.ts`; they are balance choices, and the tests pi
   - **Net worth:** cash, plus what the businesses and trains would sell for, less the loan.
 - **The report card** pauses the game. Finances shows a column for the year so far, every business's takings (today, yesterday, this year) and value, and **Past years**, where tapping a year reopens its report.
 - **Free building:** where building is free the report still counts riders, tonnes and growth, with no money or tax.
-- **Yearly targets:** once the connect goal is won (or from the start in a showcase with money), each year has three targets, set from where the company stands (`setYearTargets` in `src/sim/world.ts`): a net worth 25% higher (at least $500,000 more), every town with a passenger station at Fair service or better at the year's close, and a tenth more riders than last year (for a first or part year, half of what the towns could send). Over a part year the gain asked is scaled to the months left. The checklist shows them with progress; the year's report scores them with a star each.
+- **Yearly targets:** once the connect goal is won (or from the start in a showcase with money), each year has three targets, set from where the company stands (`setYearTargets` in `src/sim/world.ts`): a net worth 25% higher (at least $500,000 more, and at least a tenth more than the company's recent pace: last year's profit after tax, or yesterday's running profit over the months left), every town with a passenger station at Fair service or better at the year's close, and a tenth more riders than last year (for a first or part year, half of what the towns could send). Over a part year the gain asked is scaled to the months left. The checklist shows them with progress; the year's report scores them with a star each.
 
 ## Businesses
 
@@ -87,7 +87,7 @@ Numbers live in `src/sim/business.ts`. The **Business** tool (`H`) buys one of t
 |---|---|---|---|---|
 | Shop | 1×1 | $150,000 | $250 | $40 for each rider who got off at its station in the hour |
 | Hotel | 1×1 | $400,000 | $1,000 | $2 for each tile each of those riders rode, so far-travelled riders pay most |
-| Office | 2×2 | $600,000 | $800 | $20 a rider, plus $5 for every 10 people in its town |
+| Office | 2×2 | $600,000 | $800 | $20 a rider, plus $8 for every 10 people in its town |
 
 - A business earns from the nearest of your passenger stations within reach; with none left it only costs its upkeep. Businesses of the same kind at one station share its riders evenly. Earnings are ×1.25 when its town's service is Good, ×0.75 when Poor.
 - **Land value:** it sells for its price × (0.6 + 0.4 × the town's population now ÷ when bought, at most 2.5), ×1.1 for Good service or ×0.85 for Poor. Sell it from its panel (tap it), or bulldoze it, which sells it too.

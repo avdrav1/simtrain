@@ -11,7 +11,7 @@ import { MODELS, type ModelId } from "./models";
 /** People living in each storey of a town's buildings. */
 export const PEOPLE_PER_STOREY = 10;
 /** Share of a town's people who set out by train each game hour, rounded up, from a town with a passenger station. */
-export const RIDERS_PER_PERSON_HOUR = 0.03;
+export const RIDERS_PER_PERSON_HOUR = 0.025;
 /**
  * How busy an hour is, by the minute of the day it starts at: half overnight (22:00–06:00), double in
  * the rush hours (07:00–09:00 and 17:00–19:00), normal otherwise. It averages 1 over a day.
@@ -31,7 +31,7 @@ export function isRushHour(minuteOfDay: number): boolean {
 /** Riders a passenger station holds; any more go home straight away. */
 export const MAX_WAITING = 300;
 /** Minutes a rider waits for a train before giving up: four game hours, two real minutes at 1×. */
-export const PATIENCE = 240;
+export const PATIENCE = 300;
 /** Riders in each car of a Local, the first passenger train; other models differ (see models.ts). */
 export const SEATS_PER_CAR = MODELS.local.perCar;
 
@@ -198,6 +198,8 @@ export const TARGET_GROWTH = 0.25;
 export const TARGET_MIN_GAIN = 500_000;
 /** Riders to carry: this much more than the year before. */
 export const TARGET_RIDER_GROWTH = 1.1;
+/** Net worth to gain: this much more than the company's recent pace of profit. */
+export const TARGET_PACE = 1.1;
 
 export function emptyTrainDay(): TrainDay {
   return {

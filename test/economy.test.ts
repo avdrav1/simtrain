@@ -5,6 +5,7 @@ import {
   LOAN_LIMIT,
   LOAN_STEP,
   PATIENCE,
+  RIDERS_PER_PERSON_HOUR,
   SEATS_PER_CAR,
   SHRINK_AFTER,
   UPKEEP_PER_STATION,
@@ -45,13 +46,13 @@ describe("riders", () => {
     const { world, west, a } = twoTowns();
     expect(world.population(west)).toBe(30);
     run(world, 60);
-    // 3% of 30 people, rounded up.
+    // Their share of 30 people, rounded up.
     expect(world.waitingAt(a)).toBe(1);
-    // Bigger towns send more, and twice as many in the 07:00–08:00 rush hour: 3% of 60, doubled, rounded up.
+    // Bigger towns send more, and twice as many in the 07:00–08:00 rush hour: their share of 60, doubled, rounded up.
     world.buildingLevel[world.index(4, 6)] = 4;
     run(world, 60);
     expect(world.population(west)).toBe(60);
-    expect(world.waitingAt(a)).toBe(1 + 4);
+    expect(world.waitingAt(a)).toBe(1 + Math.ceil(60 * RIDERS_PER_PERSON_HOUR * 2));
   });
 
   it("give up after waiting too long, and count against the town", () => {

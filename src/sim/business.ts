@@ -58,7 +58,7 @@ export const BUSINESSES: Readonly<Record<BusinessKind, BusinessType>> = {
     upkeep: 800,
     perRider: 20,
     perRiderTile: 0,
-    perTenPeople: 5,
+    perTenPeople: 8,
     blurb: "Earns from riders and rent from a big town",
   },
 };

@@ -29,6 +29,7 @@ import {
   RATING_FAIR,
   TARGET_GROWTH,
   TARGET_MIN_GAIN,
+  TARGET_PACE,
   TARGET_RIDER_GROWTH,
   type YearReport,
   type YearTargets,
@@ -1860,10 +1861,14 @@ export class World implements TrainWorld {
     const day = Math.floor(this.time / MINUTES_PER_DAY);
     const year = yearOf(this.time);
     if (this.yearTargets?.year === year) return;
-    const share = (YEAR_DAYS - (day % YEAR_DAYS)) / YEAR_DAYS;
+    const daysLeft = YEAR_DAYS - (day % YEAR_DAYS);
+    const share = daysLeft / YEAR_DAYS;
     const worth = this.netWorth()!;
-    const gain = Math.max(TARGET_MIN_GAIN, Math.abs(worth) * TARGET_GROWTH) * share;
     const last = this.years.at(-1);
+    // Keep up the pace: a tenth better than last year's profit after tax, or than yesterday's running
+    // profit over the months left; and never less than a quarter more, or TARGET_MIN_GAIN.
+    const pace = last && share === 1 ? last.operatingProfit - last.tax : operatingProfit(this.ledger.yesterday) * daysLeft;
+    const gain = Math.max(Math.max(TARGET_MIN_GAIN, Math.abs(worth) * TARGET_GROWTH) * share, TARGET_PACE * Math.max(0, pace));
     const people = this.towns.reduce((sum, t) => sum + this.population(t), 0);
     // A full year after a full year: a tenth more riders. Otherwise half of what the towns could send.
     const riders =
