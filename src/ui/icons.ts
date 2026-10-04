@@ -1,0 +1,56 @@
+/**
+ * The HUD's icons: small line drawings on a 24-unit grid, drawn with the button's text colour so
+ * they follow its state (active, disabled, danger) like the label beside them.
+ */
+
+export type IconName =
+  | "select"
+  | "track"
+  | "station"
+  | "bulldoze"
+  | "signal"
+  | "business"
+  | "train"
+  | "undo"
+  | "play"
+  | "pause"
+  | "speed"
+  | "menu"
+  | "money"
+  | "flag"
+  | "close";
+
+/** Each icon as SVG path data (stroked, round caps and joins). */
+const PATHS: Record<IconName, string[]> = {
+  select: ["M5 3l13 8-6 1.5L9.5 19z"],
+  track: ["M8 3L6 21", "M16 3l2 18", "M6.5 7h11", "M6 12h12", "M5.5 17h13"],
+  station: ["M3 21h18", "M5 21V10l7-6 7 6v11", "M9 21v-6h6v6"],
+  bulldoze: ["M4 7h16", "M9 7V4h6v3", "M6 7l1 13h10l1-13", "M10 11v6", "M14 11v6"],
+  signal: ["M12 21v-5", "M9 3h6a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z", "M12 6.5h.01", "M12 11.5h.01"],
+  business: ["M4 9l1.5-5h13L20 9", "M4 9h16v2a3 3 0 0 1-5.3 1.9A3 3 0 0 1 12 14a3 3 0 0 1-2.7-1.1A3 3 0 0 1 4 11z", "M5.5 13.5V20h13v-6.5", "M10 20v-4h4v4"],
+  train: ["M7 3h10a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3z", "M4 10h16", "M8 14.5h.01", "M16 14.5h.01", "M8 18l-2 3", "M16 18l2 3"],
+  undo: ["M9 14L4 9l5-5", "M4 9h11a5 5 0 0 1 0 10h-3"],
+  play: ["M7 4l13 8-13 8z"],
+  pause: ["M8 4v16", "M16 4v16"],
+  speed: ["M4 6l8 6-8 6z", "M12 6l8 6-8 6z"],
+  menu: ["M4 7h16", "M4 12h16", "M4 17h16"],
+  money: ["M12 3v18", "M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 2.6 4.5 3 4.5 1.4 4.5 3.2-2 3.3-4.5 3.3-4.5-1.4-4.5-3"],
+  flag: ["M5 21V4", "M5 4h12l-2 4 2 4H5"],
+  close: ["M6 6l12 12", "M18 6L6 18"],
+};
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+/** An icon element, sized by CSS (`.icon`), in the current text colour. */
+export function icon(name: IconName): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", `icon icon-${name}`);
+  svg.setAttribute("aria-hidden", "true");
+  for (const d of PATHS[name]) {
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", d);
+    svg.append(path);
+  }
+  return svg;
+}

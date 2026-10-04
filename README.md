@@ -137,6 +137,8 @@ The **Game** menu holds Finances, Lines, Save, Export, Import, New game, New sce
 
 **Toolbar:** one row on an iPad in landscape; the current tool's choices (kind of station, train model and cars, kind of business) appear in a small bar under it.
 
+**Look:** the HUD's colours, radii, shadows and frosted-glass surfaces are CSS variables at the top of `src/style.css`; the font is Inter (Google Fonts, falling back to the system font). Tools and controls carry line icons from `src/ui/icons.ts`, drawn in the button's text colour; on touch screens each tool shows its icon over a small label.
+
 **Sound:** building, buying, bulldozing, refusals, tool changes, ticked-off steps, newly connected towns and the end of the game each have a short effect, synthesised with Web Audio (`src/ui/sound.ts`), so there are no audio files. Browsers only allow sound after the first tap, click or key press.
 
 You can build while the game is paused.

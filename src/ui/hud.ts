@@ -28,17 +28,18 @@ import { Coach, type Target, type TourStop } from "./coach";
 import { type LineReport, formatMinutes, lineReport } from "./lines";
 import { MODELS, type ModelId, defaultModel, modelSummary, modelsOf } from "../sim/models";
 import { BUSINESSES, BUSINESS_KINDS, type BusinessKind } from "../sim/business";
+import { type IconName, icon } from "./icons";
 import { type Objectives, type Step, type StepAction, objectives, playerStations } from "./objectives";
 import { MAX_SEED, MONEY_PRESETS, type ScenarioChoice, type ScenarioMode, parseMoney, parseSeed, scenarioQuery } from "./scenario";
 
-const TOOLS: Array<{ tool: Tool; label: string; key: string }> = [
-  { tool: "select", label: "Select", key: "Q" },
-  { tool: "track", label: "Track", key: "T" },
-  { tool: "station", label: "Station", key: "S" },
-  { tool: "bulldoze", label: "Bulldoze", key: "B" },
-  { tool: "signal", label: "Signal", key: "G" },
-  { tool: "business", label: "Business", key: "H" },
-  { tool: "train", label: "Train", key: "N" },
+const TOOLS: Array<{ tool: Tool; label: string; key: string; icon: IconName }> = [
+  { tool: "select", label: "Select", key: "Q", icon: "select" },
+  { tool: "track", label: "Track", key: "T", icon: "track" },
+  { tool: "station", label: "Station", key: "S", icon: "station" },
+  { tool: "bulldoze", label: "Bulldoze", key: "B", icon: "bulldoze" },
+  { tool: "signal", label: "Signal", key: "G", icon: "signal" },
+  { tool: "business", label: "Business", key: "H", icon: "business" },
+  { tool: "train", label: "Train", key: "N", icon: "train" },
 ];
 const SPEEDS = [1, 2, 4, 8];
 const MESSAGE_MS = 4000;
@@ -112,6 +113,9 @@ export class Hud {
   private readonly toolButtons = new Map<Tool, HTMLButtonElement>();
   /** Cycles the game speed through SPEEDS. */
   private readonly speedButton: HTMLButtonElement;
+  private readonly speedLabel: HTMLSpanElement;
+  private readonly pauseLabel: HTMLSpanElement;
+  private readonly pauseIcon: { play: SVGSVGElement; pause: SVGSVGElement };
   /** Under the toolbar: the current tool's options (kind of station, train model…), shown only when it has some. */
   private readonly toolOptions: HTMLDivElement;
   private readonly pauseButton: HTMLButtonElement;
@@ -176,14 +180,17 @@ export class Hud {
     root: HTMLElement,
   ) {
     const toolbar = el("div", { className: "toolbar" });
-    for (const { tool, label, key } of TOOLS) {
-      const button = el("button", { title: `${label} (${key})`, onclick: () => controller.setTool(tool) }, [
-        label,
+    const tools = el("div", { className: "tools" });
+    for (const { tool, label, key, icon: name } of TOOLS) {
+      const button = el("button", { className: "tool", title: `${label} (${key})`, onclick: () => controller.setTool(tool) }, [
+        icon(name),
+        el("span", { className: "label" }, [label]),
         el("kbd", {}, [key]),
       ]);
       this.toolButtons.set(tool, button);
-      toolbar.append(button);
+      tools.append(button);
     }
+    toolbar.append(tools);
     this.turnButton = el("button", {
       title: "Station direction (R)",
       onclick: () => {
@@ -227,10 +234,11 @@ export class Hud {
       this.modelSelect,
       this.carsSelect,
     ]);
-    toolbar.append(el("span", { className: "sep" }));
-
-    this.undoButton = el("button", { className: "undo", onclick: () => controller.undo() }, ["↶ Undo"]);
-    this.pauseButton = el("button", { title: "Pause (Space)", onclick: () => (ui.paused = !ui.paused) });
+    this.undoButton = el("button", { className: "undo", onclick: () => controller.undo() }, [icon("undo"), el("span", { className: "label" }, ["Undo"])]);
+    this.pauseIcon = { play: icon("play"), pause: icon("pause") };
+    this.pauseLabel = el("span", { className: "label" });
+    this.pauseButton = el("button", { className: "pause", title: "Pause (Space)", onclick: () => (ui.paused = !ui.paused) }, [this.pauseIcon.play, this.pauseLabel]);
+    this.speedLabel = el("span", { className: "label" });
     this.speedButton = el("button", {
       className: "speed",
       title: "Game speed: tap for the next",
@@ -238,7 +246,7 @@ export class Hud {
         ui.speed = SPEEDS[(SPEEDS.indexOf(ui.speed) + 1) % SPEEDS.length]!;
         ui.paused = false;
       },
-    });
+    }, [icon("speed"), this.speedLabel]);
     toolbar.append(this.undoButton, this.pauseButton, this.speedButton);
     this.clock = el("span", { className: "clock" });
     this.funds = el("button", {
@@ -290,7 +298,10 @@ export class Hud {
       menuItem("How to play", "The goal, controls and rules", () => this.showIntro()),
     );
     const nightItem = [...menu.children].find((b) => b.textContent?.startsWith("Night shading"))!;
-    const menuButton = el("button", { title: "Save, load, new game", onclick: () => (menu.hidden = !menu.hidden) }, ["Game ▾"]);
+    const menuButton = el("button", { className: "menu-button", title: "Save, load, new game", onclick: () => (menu.hidden = !menu.hidden) }, [
+      icon("menu"),
+      el("span", { className: "label" }, ["Game"]),
+    ]);
     this.menuButton = menuButton;
     toolbar.append(el("span", { className: "menu-anchor" }, [menuButton, menu]), fileInput);
     document.addEventListener("pointerdown", (e) => {
@@ -386,7 +397,7 @@ export class Hud {
       now.forEach((t, i) => {
         const row = items[i];
         if (!row) return;
-        row.item.className = t.met ? "done" : "current";
+        row.item.className = t.met ? "done target" : "target";
         if (row.title.textContent !== t.name) row.title.textContent = t.name;
         if (row.progress.textContent !== t.text) row.progress.textContent = t.text;
       });
@@ -978,12 +989,16 @@ export class Hud {
 
   update(): void {
     for (const [tool, button] of this.toolButtons) button.classList.toggle("active", this.ui.tool === tool);
-    const speedText = `${this.ui.speed}× ▸`;
-    if (this.speedButton.textContent !== speedText) this.speedButton.textContent = speedText;
+    const speedText = `${this.ui.speed}×`;
+    if (this.speedLabel.textContent !== speedText) this.speedLabel.textContent = speedText;
     this.speedButton.classList.toggle("active", !this.ui.paused);
     const sound = soundLabel(this.controller.sound.muted);
     if (this.muteItem.textContent !== sound) this.muteItem.textContent = sound;
-    this.pauseButton.textContent = this.ui.paused ? "▶ Resume" : "⏸ Pause";
+    const pauseText = this.ui.paused ? "Resume" : "Pause";
+    if (this.pauseLabel.textContent !== pauseText) {
+      this.pauseLabel.textContent = pauseText;
+      this.pauseButton.replaceChildren(this.ui.paused ? this.pauseIcon.play : this.pauseIcon.pause, this.pauseLabel);
+    }
     const next = this.world.nextUndo();
     this.undoButton.disabled = next === null;
     this.undoButton.title = next === null ? "Nothing to undo (U, Ctrl/⌘+Z)" : next.reason ?? `Undo ${next.label}: ${formatMoney(next.cost)} back (U, Ctrl/⌘+Z)`;
@@ -1019,6 +1034,7 @@ export class Hud {
     this.funds.classList.toggle("red", money !== null && money < 0);
     this.moneySounds();
     this.goalChip.textContent = this.goalText();
+    this.goalChip.hidden = this.goalChip.textContent === "";
     this.goalChip.hidden = this.world.goal === null;
     this.hint.textContent = this.ui.hint ?? "";
     this.hint.hidden = !this.ui.hint;
