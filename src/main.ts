@@ -68,15 +68,18 @@ function startingWorld(): { world: World; fresh: boolean; notice: string | null 
     const moneyParam = params.get("money");
     const funds =
       moneyParam === "free" ? null : moneyParam !== null && Number.isFinite(Number(moneyParam)) ? Math.round(Number(moneyParam)) : SHOWCASE_FUNDS;
-    const { world, unserved, islandNotice } = islandAware((config) => createShowcase(seed, config, developed, funds), islands);
+    const size = parseSize(params.get("size"));
+    const { world, unserved, islandNotice } = islandAware((config) => createShowcase(seed, config, developed, funds), islands, MAP_SIZES[size]);
     const missed = unserved.length > 0 ? ` (no room for a freight line to ${unserved.join(", ")})` : "";
+    const lines = Math.ceil(world.trains.filter((t) => t.kind === "passenger").length / 2);
+    const split = lines > 1 ? ` On a map this size the ${world.towns.length} towns are on ${lines} separate passenger lines.` : "";
     const money = funds === null ? "Building is free" : `You have ${formatMoney(funds)} to run it with`;
     return {
       world,
       fresh: false,
       notice: developed
-        ? `Showcase: the towns have grown up round their stations, joined by rail for passengers and freight from the factories${missed}. ${money}; press 8× to watch them keep growing.${islandNotice}`
-        : `Showcase: the towns are joined by rail and freight trains bring them materials from the factories${missed}. ${money}; press 8× to watch the towns grow.${islandNotice}`,
+        ? `Showcase: the towns have grown up round their stations, joined by rail for passengers and freight from the factories${missed}. ${money}; press 8× to watch them keep growing.${split}${islandNotice}`
+        : `Showcase: the towns are joined by rail and freight trains bring them materials from the factories${missed}. ${money}; press 8× to watch the towns grow.${split}${islandNotice}`,
     };
   }
   if (seedParam !== null) {

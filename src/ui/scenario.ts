@@ -2,7 +2,7 @@
  * The address that starts a game or showcase, from the choices in the New scenario dialog. main.ts
  * reads the same parameters back: `?seed=N` for a game, `?showcase` or `?showcase=developed` with an
  * optional `&seed=N` and `&money=N` or `&money=free` for a showcase; `&islands` on either asks for a
- * map with a town on an island, and `&size=small|large|huge` on a game a smaller or bigger map with
+ * map with a town on an island, and `&size=small|large|huge` on either a smaller or bigger map with
  * fewer or more towns. `?campaign=N` starts the campaign's Nth map.
  */
 
@@ -20,7 +20,7 @@ export interface ScenarioChoice {
   islands?: boolean;
   /** Campaign only: which map, counting from 0. */
   level?: number;
-  /** Games only, for now: how big a map, with how many towns. */
+  /** Games and showcases: how big a map, with how many towns. */
   size?: MapSize;
 }
 
@@ -36,7 +36,7 @@ export function scenarioQuery(choice: ScenarioChoice, randomSeed: () => number):
   const size = choice.size && choice.size !== "normal" ? `&size=${choice.size}` : "";
   if (choice.mode === "game") return `?seed=${seed}${size}${islands}`;
   const kind = choice.mode === "developed" ? "showcase=developed" : "showcase";
-  return `?${kind}&seed=${seed}&money=${choice.money}${islands}`;
+  return `?${kind}&seed=${seed}&money=${choice.money}${size}${islands}`;
 }
 
 /** A map number typed into the dialog, or null when the box is empty or not a whole number. */

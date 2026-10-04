@@ -645,7 +645,7 @@ export class Hud {
           "Each game day counts as a month. At the end of December the year's books close: a report shows how you did, and 30% of a profitable year's running profit goes in tax. Finances shows the year so far and past years.",
         ]),
         more("Map sizes and getting around", [
-          "New game… offers Small, Normal, Large and Huge maps: from 3 towns to 12, with longer to link them up on a bigger map. On a big map the overview in the corner shows all of it: tap or drag on it to look somewhere else, pick a town to go straight there, or press Whole map to zoom right out. Turn it on or off under Settings in the Game menu.",
+          "New game… offers Small, Normal, Large and Huge maps: from 3 towns to 12, with longer to link them up on a bigger map. Showcases come in every size too; on Large and Huge maps their towns are on separate lines of about four. On a big map the overview in the corner shows all of it: tap or drag on it to look somewhere else, pick a town to go straight there, or press Whole map to zoom right out. Turn it on or off under Settings in the Game menu.",
         ]),
         more("Undo, and night", [
           "Undo (or U) takes back the last thing you built, with all the money back, within two game hours and while it is unused.",
@@ -879,10 +879,10 @@ export class Hud {
     const sizeHint = el("span", { className: "hint" });
     refresh.push(() => {
       const c = MAP_SIZES[choice.size ?? "normal"];
-      sizeHint.textContent = `${c.towns} towns, ${c.size}×${c.size} tiles, until the end of ${MONTHS[c.deadlineDay - 1]}`;
+      sizeHint.textContent = `${c.towns} towns, ${c.size}×${c.size} tiles${choice.mode === "game" ? `, until the end of ${MONTHS[c.deadlineDay - 1]}` : ""}`;
     });
     const sizeRow = el("div", { className: "field-row" }, [el("label", {}, ["Size"]), sizes, sizeHint]);
-    refresh.push(() => (sizeRow.hidden = choice.mode !== "game"));
+    refresh.push(() => (sizeRow.hidden = choice.mode === "campaign"));
     const modeHint = el("p", { className: "hint" });
     refresh.push(() => {
       modeHint.textContent =

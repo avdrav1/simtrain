@@ -426,14 +426,24 @@ function passable(world: World, tile: number): boolean {
  * `avoidMainLine` it keeps off the main line except to cross a straight piece of it square on, at
  * most once, so the new track shares no running line with the railway's train.
  */
-function walk(world: World, from: number, to: number, avoidMainLine = false): Array<[number, number]> | null {
+function walk(world: World, from: number, to: number, avoidMainLine = false, avoidTrack = false): Array<[number, number]> | null {
   // Over land if it can; bridging water only where there is no other way, since bridges cost dear.
-  return walkOver(world, from, to, avoidMainLine, false) ?? walkOver(world, from, to, avoidMainLine, true);
+  return walkOver(world, from, to, avoidMainLine, false, avoidTrack) ?? walkOver(world, from, to, avoidMainLine, true, avoidTrack);
 }
 
-function walkOver(world: World, from: number, to: number, avoidMainLine: boolean, bridges: boolean): Array<[number, number]> | null {
+function walkOver(
+  world: World,
+  from: number,
+  to: number,
+  avoidMainLine: boolean,
+  bridges: boolean,
+  avoidTrack = false,
+): Array<[number, number]> | null {
   const size = world.width * world.height;
-  const open = (t: number) => passable(world, t) && !(avoidMainLine && world.mainLine.has(t));
+  // With `avoidTrack`, off all other track too (but for the main line's square crossings), so each
+  // piece of line laid has its track to itself.
+  const open = (t: number) =>
+    passable(world, t) && !(avoidMainLine && world.mainLine.has(t)) && !(avoidTrack && world.track[t] !== 0 && !world.mainLine.has(t));
   if (!open(from) || !open(to)) return null;
   if (from === to) return [[from % world.width, Math.floor(from / world.width)]];
   // Search states are tile * 2 + crossings made so far (0 or 1).
@@ -570,7 +580,7 @@ function sideOfMainLine(world: World, start: number): Uint8Array {
  * once: it visits every town on one side of the main line before those on the other. With one
  * crossing, no route that turns onto the main line can be shorter than staying on this line.
  */
-export function buildReferenceNetwork(world: World, cars = 1): Result<{ trainId: number }> {
+export function buildReferenceNetwork(world: World, cars = 1, separate = false): Result<{ trainId: number }> {
   const firstSide = sideOfMainLine(world, world.index(world.towns[0]!.x, world.towns[0]!.y));
   const sideOf = (town: Town) => firstSide[world.index(town.x, town.y)] === 1;
   const order = [world.towns[0]!];
@@ -611,14 +621,18 @@ export function buildReferenceNetwork(world: World, cars = 1): Result<{ trainId:
     stations.push(placed.value);
   }
 
+  // Split into separate lines (see splitIntoLines): no track between the last town of one and the first of the next.
+  const breaks = new Set(separate ? lineCuts(stations.length).slice(1, -1) : []);
   for (let i = 0; i + 1 < stations.length; i++) {
+    if (breaks.has(i + 1)) continue;
     const options = stationEnds(world, stations[i]!).flatMap((a) =>
       stationEnds(world, stations[i + 1]!).map((b) => ({ a, b, gap: distance(world, a.beyond, b.beyond) })),
     );
     options.sort((p, q) => p.gap - q.gap);
     let joined = false;
     for (const { a, b } of options) {
-      const middle = walk(world, a.beyond, b.beyond, true);
+      // Separate: no piece of the line runs over another, so the line can be split into lines (see splitIntoLines).
+      const middle = walk(world, a.beyond, b.beyond, true, separate);
       if (!middle) continue;
       const xy = (t: number): [number, number] => [t % world.width, Math.floor(t / world.width)];
       const laid = world.layTrack([xy(a.end), ...middle, xy(b.end)]);
@@ -721,6 +735,7 @@ function branchWalkOver(
   blocked: ReadonlySet<number>,
   foreign: ReadonlySet<number>,
   bridges: boolean,
+  reached?: Uint8Array,
 ): number[] | null {
   const size = world.width * world.height;
   const open = (t: number) => !blocked.has(t) && passable(world, t) && (world.track[t] === 0 || own.has(t));
@@ -748,21 +763,24 @@ function branchWalkOver(
   }
   let head = 0;
   let bucket = 0;
+  let inBucket = 0;
   const pop = (): number | undefined => {
     if (!bridges) return queue[head++];
     while (bucket < buckets.length) {
       const list = buckets[bucket];
-      while (list && list.length > 0) {
-        const s = list.shift()!;
+      while (list && inBucket < list.length) {
+        const s = list[inBucket++]!;
         if (cost[s] === bucket) return s;
       }
       bucket++;
+      inBucket = 0;
     }
     return undefined;
   };
   let found = -1;
   for (let s = pop(); s !== undefined && found < 0; s = pop()) {
     const t = s >> 1;
+    if (reached) reached[t] = 1;
     if (targets.has(t)) {
       found = s;
       break;
@@ -852,9 +870,16 @@ function joinTown(
     }
   }
   sites.sort((a, b) => a.dist - b.dist);
+  // Everywhere a branch could reach from here, bridges and all, worked out once: sites none of whose
+  // ends it reaches would each cost a search of the whole map to rule out.
+  const reached = new Uint8Array(world.width * world.height);
+  branchWalkOver(world, starts, own, new Set(), new Set(), foreign, true, reached);
   // A town the nearest sites can't be reached from is walled in; trying every site only costs time.
   for (const site of sites.slice(0, JOIN_SITES_TRIED)) {
     const tiles = world.stationTiles(site.x, site.y, site.axis)!;
+    const [head, tail] = [tiles[0]!, tiles[tiles.length - 1]!];
+    const outer = site.axis === "x" ? [world.neighbor(head, W), world.neighbor(tail, E)] : [world.neighbor(head, N), world.neighbor(tail, S)];
+    if (!outer.some((t) => t >= 0 && reached[t])) continue;
     const blocked = new Set([...tiles, ...tiles.map((t) => world.neighbor(t, site.yard))]);
     const [back, ahead] = site.axis === "x" ? [W, E] : [N, S];
     const ends = new Map<number, number>();
@@ -1041,8 +1066,16 @@ function addPassingLoop(world: World, trainId: number): boolean {
   };
   const fromA = along(ends[0]!);
   const fromB = along(ends[1]!);
+  // Only on this train's own stretch of the line, between its two ends, where lines share a track chain.
+  const span = fromA.get(ends[1]!.tiles[0]!) ?? Infinity;
   const plain = (t: number, mask: number) =>
-    t >= 0 && world.track[t] === mask && world.stationOf[t] === -1 && !world.mainLine.has(t) && fromA.has(t);
+    t >= 0 &&
+    world.track[t] === mask &&
+    world.stationOf[t] === -1 &&
+    !world.mainLine.has(t) &&
+    fromA.has(t) &&
+    fromB.has(t) &&
+    fromA.get(t)! + fromB.get(t)! <= span + 2;
   const open = (t: number) => t >= 0 && passable(world, t) && world.track[t] === 0;
   let best: { tiles: number[]; side: number[]; score: number } | null = null;
   for (const t of fromA.keys()) {
@@ -1069,6 +1102,46 @@ function addPassingLoop(world: World, trainId: number): boolean {
   const train = built(world.addTrain(ends[1]!.id, first.cars));
   built(world.setTimetable(train.id, back.map((st) => ({ stationId: st.id, dwell: 0, departures: [] }))));
   return true;
+}
+
+/** Towns on each passenger line of a showcase with more towns than this. */
+const LINE_TOWNS = 4;
+
+/**
+ * On a showcase with many towns, splits the reference line, which calls everywhere, into separate
+ * lines of about LINE_TOWNS towns each, one after another along it. Each runs like a whole showcase
+ * line, and gets its own passing loop; they share no stations, so no line's trains wait on another's.
+ * Returns each line's train.
+ */
+/** Where each line starts, as indexes into the towns in line order, and the end: [0, …, n]. */
+function lineCuts(n: number): number[] {
+  const lines = n <= LINE_TOWNS + 1 ? 1 : Math.round(n / LINE_TOWNS);
+  return Array.from({ length: lines + 1 }, (_, k) => Math.round((k * n) / lines));
+}
+
+function splitIntoLines(world: World, trainId: number): number[] {
+  const first = world.trains.find((t) => t.id === trainId)!;
+  // Out along the line and back: the first half of the timetable, and its far end.
+  const stations = first.stops.slice(0, Math.floor(first.stops.length / 2) + 1).map((s) => s.stationId);
+  const n = stations.length;
+  const starts = lineCuts(n);
+  const lines = starts.length - 1;
+  if (lines === 1) return [trainId];
+  const stop = (id: number) => ({ stationId: id, dwell: 0, departures: [] });
+  const ids: number[] = [];
+  for (let k = 0; k < lines; k++) {
+    const run = stations.slice(starts[k]!, starts[k + 1]!);
+    const timetable = [...run, ...run.slice(1, -1).reverse()].map(stop);
+    if (k === 0) {
+      built(world.setTimetable(trainId, timetable));
+      ids.push(trainId);
+      continue;
+    }
+    const train = built(world.addTrain(run[0]!, first.cars));
+    built(world.setTimetable(train.id, timetable));
+    ids.push(train.id);
+  }
+  return ids;
 }
 
 /**
@@ -1103,10 +1176,12 @@ const STUCK_MINUTES = 120;
  * passenger line, which crosses the main line once), freight trains onto it other than to cross,
  * the railway's train off the main line.
  */
-function runsCleanly(world: World, passenger: ReadonlySet<number>): boolean {
+function runsCleanly(world: World, passenger: ReadonlySet<number>, developed = false): boolean {
   const copy = deserializeWorld(JSON.parse(JSON.stringify(serializeWorld(world))));
   if (!copy.ok) return false;
   const sim = copy.value;
+  // Tried with the trains it will run: a developed showcase's are slower Commuters, so meet elsewhere.
+  if (developed) for (const train of sim.trains) if (train.kind === "passenger") train.model = "commuter";
   const crossing = (t: number) => sim.track[t] === 0b1111;
   const blockedSince = new Map<number, number>();
   const end = sim.time + SHOWCASE_TRIAL_DAYS * MINUTES_PER_DAY;
@@ -1159,13 +1234,20 @@ export function createShowcase(
     }
     world.money = null;
     world.goal = null;
-    const reference = buildReferenceNetwork(world, SHOWCASE_CARS);
+    const reference = buildReferenceNetwork(world, SHOWCASE_CARS, config.towns > LINE_TOWNS + 1);
     if (!reference.ok) continue;
-    addPassingLoop(world, reference.value.trainId);
-    const freight = startFreight(world);
+    // Each line gets a passing loop and a second train, running the other way round.
+    let freight: ReturnType<typeof startFreight>;
+    try {
+      for (const id of splitIntoLines(world, reference.value.trainId)) addPassingLoop(world, id);
+      freight = startFreight(world);
+    } catch {
+      // A piece of the layout the rules refuse (a rare bridge, say): try the next map.
+      continue;
+    }
     const unserved = freight.unserved.map((t) => t.name);
     if (best && unserved.length >= best.unserved.length) continue;
-    if (!runsCleanly(world, freight.passenger)) continue;
+    if (!runsCleanly(world, freight.passenger, developed)) continue;
     if (!best || unserved.length < best.unserved.length) best = { world, unserved };
   }
   if (!best) throw new Error(`could not lay out a showcase from seed ${seed}`);
@@ -1196,7 +1278,8 @@ const DEVELOPED_JOBS = [250, 150, 100, 75, 60];
 export function developTowns(world: World, seed: number): void {
   const rng = createRng(seed ^ 0x2f6b_1c3d);
   shuffle([...world.towns], rng).forEach((town, i) => {
-    const base = DEVELOPED_JOBS[Math.min(i, DEVELOPED_JOBS.length - 1)]!;
+    // Past the first few, another good-sized town now and then among the small ones.
+    const base = DEVELOPED_JOBS[i < DEVELOPED_JOBS.length ? i : 1 + (i % (DEVELOPED_JOBS.length - 1))]!;
     world.developTown(town, Math.round(base * (0.85 + 0.3 * rng())));
   });
 }
