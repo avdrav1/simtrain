@@ -165,6 +165,23 @@ export interface Town {
   poorSince: number | null;
 }
 
+/** Game minutes after building something during which Undo can still take it back. */
+export const UNDO_MINUTES = 120;
+/** How many recent things Undo remembers. */
+const UNDO_DEPTH = 20;
+
+/** Something just built that Undo can take back: what it was, what it cost, and how to take it away. */
+interface UndoEntry {
+  at: number;
+  label: string;
+  cost: number;
+  /** Why it can't be taken back now, or null if it can. */
+  check(): string | null;
+  /** Whether what it built has gone some other way (sold, bulldozed), leaving nothing to undo. */
+  gone?(): boolean;
+  revert(): void;
+}
+
 /** A business the player owns beside one of their passenger stations (see business.ts). */
 export interface Business {
   id: number;
@@ -291,6 +308,8 @@ export class World implements TrainWorld {
   version = 0;
   /** Bumped whenever a town builds; only the map drawing depends on it, so panels are not rebuilt mid-edit. */
   buildingsVersion = 0;
+  /** Recent things built, newest last, that Undo can take back (see undo()). Not saved. */
+  private undoStack: UndoEntry[] = [];
   /** Next ids to hand out. Public only so save.ts can restore them; ids are never reused. */
   nextStationId = 1;
   nextTrainId = 1;
@@ -505,6 +524,68 @@ export class World implements TrainWorld {
     return null;
   }
 
+  // ---- undo ----
+
+  private remember(entry: Omit<UndoEntry, "at">): void {
+    this.undoStack.push({ ...entry, at: this.time });
+    if (this.undoStack.length > UNDO_DEPTH) this.undoStack.shift();
+  }
+
+  /** Forgets everything Undo could take back; for a map just generated or loaded. */
+  clearUndo(): void {
+    this.undoStack = [];
+  }
+
+  /** What Undo would take back next, or null with nothing to undo. Older entries than UNDO_MINUTES drop off. */
+  nextUndo(): { label: string; cost: number; reason: string | null } | null {
+    this.undoStack = this.undoStack.filter((e) => this.time - e.at <= UNDO_MINUTES && !e.gone?.());
+    const last = this.undoStack.at(-1);
+    return last ? { label: last.label, cost: last.cost, reason: last.check() } : null;
+  }
+
+  /** Takes back the last thing built, refunding what it cost. Returns what was undone. */
+  undo(): Result<{ label: string; refund: number }> {
+    const next = this.nextUndo();
+    if (!next) return fail("Nothing to undo");
+    if (next.reason) return fail(next.reason);
+    const entry = this.undoStack.pop()!;
+    entry.revert();
+    const refund = this.money === null ? 0 : entry.cost;
+    if (refund > 0) this.spend(-refund);
+    this.version++;
+    this.buildingsVersion++;
+    return ok({ label: entry.label, refund });
+  }
+
+  /**
+   * Remembers how `tiles` are now, so Undo can put them back: their track and ground. It can, while
+   * the track on them is still as `after` leaves it, with no train, platform or signal brought onto
+   * a tile whose track would change.
+   */
+  private tileRestorer(tiles: readonly number[]): { snapshot(): void; check(): string | null; restore(): void } {
+    const before = tiles.map((t) => ({ t, mask: this.track[t]!, ground: this.terrain[t]! }));
+    let after: Array<{ mask: number; station: number }> = [];
+    return {
+      snapshot: () => (after = tiles.map((t) => ({ mask: this.track[t]!, station: this.stationOf[t]! }))),
+      check: () => {
+        for (const [i, { t, mask }] of before.entries()) {
+          if (this.stationOf[t] !== after[i]!.station) return "A station has been built or removed there since";
+          if (this.track[t] !== after[i]!.mask) return "The track there has changed since";
+          if (mask === after[i]!.mask) continue;
+          if (this.trainOnTile(t)) return "A train is on that track";
+          if (this.signals.has(t)) return "A signal stands on that track; undo or bulldoze it first";
+        }
+        return null;
+      },
+      restore: () => {
+        for (const { t, mask, ground } of before) {
+          this.track[t] = mask;
+          this.terrain[t] = ground;
+        }
+      },
+    };
+  }
+
   // ---- businesses ----
 
   /** Footprint of a business of `kind` with its north corner at (x, y), or null off the map. */
@@ -578,6 +659,16 @@ export class World implements TrainWorld {
     this.spend(BUSINESSES[kind].price);
     this.version++;
     this.buildingsVersion++;
+    this.remember({
+      label: `the ${BUSINESSES[kind].name.toLowerCase()}`,
+      cost: BUSINESSES[kind].price,
+      gone: () => !this.businesses.includes(business),
+      check: () => null,
+      revert: () => {
+        for (const tile of business.tiles) this.businessOf[tile] = -1;
+        this.businesses.splice(this.businesses.indexOf(business), 1);
+      },
+    });
     return ok(business);
   }
 
@@ -733,13 +824,25 @@ export class World implements TrainWorld {
     const reason = this.checkTrack(path);
     if (reason) return fail(reason);
     const cost = this.trackCost(path);
+    const tiles = path.map(([x, y]) => this.index(x, y));
+    const restorer = this.tileRestorer(tiles);
     for (let i = 0; i + 1 < path.length; i++) {
       const [ax, ay] = path[i]!;
       const [bx, by] = path[i + 1]!;
       this.connect(this.index(ax, ay), this.index(bx, by), dirBetween(ax, ay, bx, by)!);
     }
+    restorer.snapshot();
     this.spend(cost);
     this.version++;
+    if (cost > 0) {
+      const bridge = tiles.some((t) => this.terrain[t] === "water");
+      this.remember({
+        label: `${path.length} tiles of ${bridge ? "track and bridge" : "track"}`,
+        cost,
+        check: () => restorer.check(),
+        revert: () => restorer.restore(),
+      });
+    }
     return ok(cost);
   }
 
@@ -821,16 +924,37 @@ export class World implements TrainWorld {
     const name =
       namesake === undefined ? `Station ${this.nextStationId}` : earlier === 0 ? namesake : `${namesake} ${earlier + 1}`;
     const yardTiles = yard === null ? [] : tiles.map((t) => this.neighbor(t, yard));
-    return ok(
-      this.buildStation(tiles, axis, {
-        name,
-        kind,
-        yard: yardTiles,
-        townId: town?.id ?? null,
-        factoryId: factory?.id ?? null,
-        exit: null,
-      }),
-    );
+    const restorer = this.tileRestorer([...tiles, ...yardTiles]);
+    const station = this.buildStation(tiles, axis, {
+      name,
+      kind,
+      yard: yardTiles,
+      townId: town?.id ?? null,
+      factoryId: factory?.id ?? null,
+      exit: null,
+    });
+    restorer.snapshot();
+    if (!railway) {
+      this.remember({
+        label: station.name,
+        cost: kind === "freight" ? COSTS.freightStation : COSTS.station,
+        gone: () => !this.stations.has(station.id),
+        check: () => {
+          if (station.tiles.some((t) => this.trainOnTile(t))) return `A train is standing in ${station.name}`;
+          const calls = this.trains.find((t) => t.stops.some((s) => s.stationId === station.id));
+          if (calls) return `${calls.name} calls at ${station.name}; take it out of the timetable first`;
+          // Track since laid onto the platform would be cut off; that has to go first.
+          return restorer.check();
+        },
+        revert: () => {
+          for (const t of station.tiles) this.stationOf[t] = -1;
+          for (const t of station.yard) this.yardOf[t] = -1;
+          this.stations.delete(station.id);
+          restorer.restore();
+        },
+      });
+    }
+    return ok(station);
   }
 
   /** A station whose outer end is at the map edge, where the line runs off the map in direction `exit`. */
@@ -944,9 +1068,17 @@ export class World implements TrainWorld {
   placeSignal(x: number, y: number): Result {
     const reason = this.checkSignal(x, y);
     if (reason) return fail(reason);
-    this.signals.add(this.index(x, y));
+    const tile = this.index(x, y);
+    this.signals.add(tile);
     this.spend(COSTS.signal);
     this.version++;
+    this.remember({
+      label: "a signal",
+      cost: COSTS.signal,
+      gone: () => !this.signals.has(tile),
+      check: () => null,
+      revert: () => this.signals.delete(tile),
+    });
     return ok(undefined);
   }
 
@@ -1083,8 +1215,23 @@ export class World implements TrainWorld {
     const reason = this.checkTrain(stationId, cars, kind, model);
     if (reason) return fail(reason);
     const id = this.nextTrainId;
-    const train = this.placeTrain(this.stations.get(stationId)!, cars, kind, TRAIN_COLORS[(id - 1) % TRAIN_COLORS.length]!, model);
+    const station = this.stations.get(stationId)!;
+    const train = this.placeTrain(station, cars, kind, TRAIN_COLORS[(id - 1) % TRAIN_COLORS.length]!, model);
     this.spend(trainCost(cars, model));
+    this.remember({
+      label: train.name,
+      cost: trainCost(cars, model),
+      gone: () => !this.trains.includes(train),
+      check: () => {
+        // Only while it is still where it was put, before it has carried anything.
+        const home = train.path.every((s) => station.tiles.includes(s.tile));
+        if (!home || train.stats.today.departures > 0 || train.stats.yesterday.departures > 0 || train.model !== model || train.cars !== cars) {
+          return `${train.name} has been running; sell it instead`;
+        }
+        return null;
+      },
+      revert: () => this.trains.splice(this.trains.indexOf(train), 1),
+    });
     return ok(train);
   }
 

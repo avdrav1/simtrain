@@ -10,6 +10,12 @@ describe("the New scenario dialog's links", () => {
     expect(scenarioQuery({ mode: "developed", seed: null, money: "free" }, dice)).toBe("?showcase=developed&seed=42&money=free");
   });
 
+  it("ask for an island town on either kind of map", () => {
+    const dice = () => 42;
+    expect(scenarioQuery({ mode: "game", seed: 7, money: 1_000_000, islands: true }, dice)).toBe("?seed=7&islands");
+    expect(scenarioQuery({ mode: "developed", seed: 3, money: "free", islands: true }, dice)).toBe("?showcase=developed&seed=3&money=free&islands");
+  });
+
   it("read map numbers and sums the way people type them", () => {
     expect(parseSeed(" 12 ")).toBe(12);
     expect(parseSeed("")).toBeNull();

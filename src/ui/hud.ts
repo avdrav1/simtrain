@@ -112,6 +112,7 @@ export class Hud {
   private readonly toolButtons = new Map<Tool, HTMLButtonElement>();
   private readonly speedButtons = new Map<number, HTMLButtonElement>();
   private readonly pauseButton: HTMLButtonElement;
+  private readonly undoButton: HTMLButtonElement;
   /** Turns the next station: its platform direction and, for freight, the side of its yard. */
   private readonly turnButton: HTMLButtonElement;
   private readonly stationKindSelect: HTMLSelectElement;
@@ -223,8 +224,9 @@ export class Hud {
       el("span", { className: "sep" }),
     );
 
+    this.undoButton = el("button", { className: "undo", onclick: () => controller.undo() }, ["↶ Undo"]);
     this.pauseButton = el("button", { title: "Pause (Space)", onclick: () => (ui.paused = !ui.paused) });
-    toolbar.append(this.pauseButton);
+    toolbar.append(this.undoButton, this.pauseButton);
     for (const speed of SPEEDS) {
       const button = el("button", {
         onclick: () => {
@@ -638,7 +640,7 @@ export class Hud {
   /** The New scenario dialog: what to start, on which map, with how much money, as a link or straight away. */
   showScenario(): void {
     const wasPaused = this.ui.paused;
-    const choice: ScenarioChoice = { mode: this.world.goal ? "game" : "showcase", seed: null, money: SHOWCASE_FUNDS };
+    const choice: ScenarioChoice = { mode: this.world.goal ? "game" : "showcase", seed: null, money: SHOWCASE_FUNDS, islands: false };
     const random = () => Math.floor(Math.random() * (MAX_SEED + 1));
     const preview = el("code", { className: "scenario-link" });
     const refresh: Array<() => void> = [];
@@ -665,6 +667,14 @@ export class Hud {
       ],
       () => choice.mode,
       (v) => (choice.mode = v),
+    );
+    const islands = segmented<boolean>(
+      [
+        ["Any map", false],
+        ["Island town", true],
+      ],
+      () => choice.islands === true,
+      (v) => (choice.islands = v),
     );
     const modeHint = el("p", { className: "hint" });
     refresh.push(() => {
@@ -725,6 +735,7 @@ export class Hud {
         el("div", { className: "field-row" }, [el("label", {}, ["Start"]), mode]),
         modeHint,
         el("div", { className: "field-row" }, [el("label", {}, ["Map"]), seedInput, dice]),
+        el("div", { className: "field-row" }, [el("label", {}, ["Land"]), islands]),
         moneyRow,
         el("p", { className: "hint" }, ["Link: ", preview]),
       ],
@@ -849,6 +860,9 @@ export class Hud {
     }
     this.muteButton.textContent = this.controller.sound.muted ? "🔇" : "🔊";
     this.pauseButton.textContent = this.ui.paused ? "▶ Resume" : "⏸ Pause";
+    const next = this.world.nextUndo();
+    this.undoButton.disabled = next === null;
+    this.undoButton.title = next === null ? "Nothing to undo (U, Ctrl/⌘+Z)" : next.reason ?? `Undo ${next.label}: ${formatMoney(next.cost)} back (U, Ctrl/⌘+Z)`;
     this.pauseButton.classList.toggle("active", this.ui.paused);
     const { axis, yard } = STATION_TURNS[this.ui.stationTurn]!;
     const axisArrow = axis === "x" ? "↘" : "↙";

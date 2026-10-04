@@ -28,6 +28,8 @@ export interface ScenarioConfig {
   deadlineDay: number;
   /** Least starting funds, as a multiple of what the reference network costs on this map; raised until it runs at a profit. */
   budgetMargin: number;
+  /** Only maps with a town on an island, which a bridge must reach. */
+  islandTown?: boolean;
 }
 
 /** At 1× a game day is 12 real minutes, so Day 5 is an hour of unpaused play. */
@@ -180,6 +182,7 @@ function layOut(seed: number, config: ScenarioConfig): World | null {
   shuffle(islandSites, rng);
   // Where an island is in reach, one town stands on it, so the railway has to bridge the water.
   const island = islandSites.slice(0, 1);
+  if (config.islandTown && island.length === 0) return null;
   // Spread towns as far apart as the land allows, relaxing the spacing until they all fit.
   let centres: Array<[number, number]> = [];
   for (let spacing = 26; spacing >= 12 && centres.length < config.towns; spacing -= 2) {
@@ -650,6 +653,8 @@ export function createScenario(seed: number, config: ScenarioConfig = DEFAULT_SC
       if (trial.goal!.status !== "won" || trial.money! < 0) continue;
       const world = layOut(mapSeed, config)!;
       startGoal(world, config, funds);
+      // The generator's own building is not the player's to undo.
+      world.clearUndo();
       return world;
     }
   }
@@ -681,26 +686,62 @@ function branchWalk(
   blocked: ReadonlySet<number>,
   foreign: ReadonlySet<number>,
 ): number[] | null {
+  // Over land if it can; bridging water only where there is no other way, as walk() does.
+  return (
+    branchWalkOver(world, starts, own, targets, blocked, foreign, false) ??
+    branchWalkOver(world, starts, own, targets, blocked, foreign, true)
+  );
+}
+
+function branchWalkOver(
+  world: World,
+  starts: ReadonlyArray<{ from: number; lead: number[] }>,
+  own: ReadonlySet<number>,
+  targets: ReadonlySet<number>,
+  blocked: ReadonlySet<number>,
+  foreign: ReadonlySet<number>,
+  bridges: boolean,
+): number[] | null {
   const size = world.width * world.height;
   const open = (t: number) => !blocked.has(t) && passable(world, t) && (world.track[t] === 0 || own.has(t));
   const prev = new Int32Array(size * 2).fill(-2);
-  const via = new Int32Array(size * 2).fill(-1);
+  const via = new Map<number, number[]>();
   const leads = new Map<number, number[]>();
   const queue: number[] = [];
+  // With bridges, states are taken cheapest first from buckets by cost (see walkOver).
+  const cost = new Int32Array(size * 2).fill(-1);
+  const buckets: number[][] = [[]];
+  const seed = (s: number) => {
+    prev[s] = -1;
+    cost[s] = 0;
+    queue.push(s);
+    buckets[0]!.push(s);
+  };
   for (const { from, lead } of starts) {
     if (!open(from) || prev[from * 2] !== -2) continue;
-    prev[from * 2] = -1;
     leads.set(from * 2, lead);
-    queue.push(from * 2);
+    seed(from * 2);
   }
   for (const t of own) {
     if (prev[t * 2] !== -2) continue;
-    prev[t * 2] = -1;
-    queue.push(t * 2);
+    seed(t * 2);
   }
+  let head = 0;
+  let bucket = 0;
+  const pop = (): number | undefined => {
+    if (!bridges) return queue[head++];
+    while (bucket < buckets.length) {
+      const list = buckets[bucket];
+      while (list && list.length > 0) {
+        const s = list.shift()!;
+        if (cost[s] === bucket) return s;
+      }
+      bucket++;
+    }
+    return undefined;
+  };
   let found = -1;
-  for (let i = 0; i < queue.length && found < 0; i++) {
-    const s = queue[i]!;
+  for (let s = pop(); s !== undefined && found < 0; s = pop()) {
     const t = s >> 1;
     if (targets.has(t)) {
       found = s;
@@ -711,7 +752,8 @@ function branchWalk(
       const n = world.neighbor(t, d);
       if (n < 0) continue;
       let next = -1;
-      let over = -1;
+      let over: number[] = [];
+      let step = 1;
       if (open(n)) {
         next = n * 2 + crossed;
       } else if (crossed === 0 && foreign.has(n) && world.stationOf[n] === -1 && !blocked.has(n)) {
@@ -720,13 +762,35 @@ function branchWalk(
         const beyond = world.neighbor(n, d);
         if (world.track[n] === across && beyond >= 0 && open(beyond) && !own.has(beyond)) {
           next = beyond * 2 + 1;
-          over = n;
+          over = [n];
+        }
+      } else if (bridges && world.terrain[n] === "water" && !blocked.has(n)) {
+        // Straight across to open ground, over water no other track uses.
+        const span: number[] = [];
+        let w = n;
+        while (w >= 0 && world.terrain[w] === "water" && world.track[w] === 0 && !blocked.has(w) && span.length < MAX_BRIDGE) {
+          span.push(w);
+          w = world.neighbor(w, d);
+        }
+        if (w >= 0 && world.terrain[w] !== "water" && open(w) && !own.has(w)) {
+          next = w * 2 + crossed;
+          over = span.reverse();
+          step = 1 + BRIDGE_WEIGHT * span.length;
         }
       }
-      if (next < 0 || prev[next] !== -2) continue;
+      if (next < 0) continue;
+      if (bridges) {
+        const c = cost[s]! + step;
+        if (cost[next] !== -1 && cost[next]! <= c) continue;
+        cost[next] = c;
+        (buckets[c] ??= []).push(next);
+      } else {
+        if (prev[next] !== -2) continue;
+        queue.push(next);
+      }
       prev[next] = s;
-      via[next] = over;
-      queue.push(next);
+      if (over.length > 0) via.set(next, over);
+      else via.delete(next);
     }
   }
   if (found < 0) return null;
@@ -734,7 +798,7 @@ function branchWalk(
   let s = found;
   for (; prev[s] !== -1; s = prev[s]!) {
     path.push(s >> 1);
-    if (via[s]! >= 0) path.push(via[s]!);
+    path.push(...(via.get(s) ?? []));
   }
   path.push(s >> 1);
   path.reverse();
@@ -1065,7 +1129,14 @@ export function createShowcase(
 ): { world: World; unserved: string[] } {
   let best: { world: World; unserved: string[] } | null = null;
   for (let attempt = 0; attempt < MAX_ATTEMPTS && best?.unserved.length !== 0; attempt++) {
-    const world = createScenario(seed + attempt * 104_729, config);
+    let world: World;
+    try {
+      world = createScenario(seed + attempt * 104_729, config);
+    } catch (e) {
+      // Asking for an island town, a run of maps may have none; try further on.
+      if (config.islandTown) continue;
+      throw e;
+    }
     world.money = null;
     world.goal = null;
     const reference = buildReferenceNetwork(world, SHOWCASE_CARS);
@@ -1089,6 +1160,7 @@ export function createShowcase(
   if (developed) buyBusinesses(best.world);
   // Laid out for free; from here on it runs on money like any game, unless `funds` is null.
   best.world.money = funds;
+  best.world.clearUndo();
   return best;
 }
 

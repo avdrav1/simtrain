@@ -143,6 +143,8 @@ export class Controller {
 
   overlay(): Overlay {
     let preview: number[] = [];
+    let previewPath: Array<[number, number]> = [];
+    let previewLabel: string | null = null;
     let previewValid = true;
     let hint: string | null = null;
     const hover = this.hover;
@@ -159,6 +161,8 @@ export class Controller {
         const reason = world.checkTrack(path);
         const cost = world.trackCost(path);
         previewValid = reason === null;
+        previewPath = path;
+        previewLabel = reason ?? (cost === 0 ? "Already built" : formatMoney(cost));
         const bridge = preview.some((t) => world.terrain[t] === "water");
         hint =
           reason ??
@@ -231,6 +235,8 @@ export class Controller {
       previewValid,
       showCatchments: this.ui.tool === "station",
       showBusinessLand: this.ui.tool === "business",
+      previewPath,
+      previewLabel,
       selectedTrainId: sel?.kind === "train" ? sel.id : null,
       selectedStationId: sel?.kind === "station" ? sel.id : null,
       selectedFactoryId: sel?.kind === "factory" ? sel.id : null,
@@ -287,6 +293,21 @@ export class Controller {
         this.placeTrain(tile);
         return;
     }
+  }
+
+  /** Takes back the last thing built, with its refund, or says why not. */
+  undo(): void {
+    const result = this.world.undo();
+    if (!result.ok) {
+      this.refuse(result.reason);
+      return;
+    }
+    const { label, refund } = result.value;
+    this.say(`Undid ${label}${refund > 0 ? `: ${formatMoney(refund)} back` : ""}`);
+    this.sound.play("bulldoze");
+    this.trackStart = null;
+    if (this.ui.selection?.kind === "station" && !this.world.stations.has(this.ui.selection.id)) this.select(null);
+    if (this.ui.selection?.kind === "train" && !this.world.trains.some((t) => t.id === this.ui.selection!.id)) this.select(null);
   }
 
   private placeSignal(tile: { x: number; y: number } | null): void {
@@ -575,6 +596,12 @@ export class Controller {
     }
     if (!down) return;
     const key = e.key.toLowerCase();
+    if ((key === "z" && (e.ctrlKey || e.metaKey) && !e.shiftKey) || (key === "u" && !e.ctrlKey && !e.metaKey)) {
+      e.preventDefault();
+      this.undo();
+      return;
+    }
+    if (e.ctrlKey || e.metaKey) return;
     const tool = TOOL_KEYS[key];
     if (tool) {
       this.setTool(tool);

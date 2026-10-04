@@ -19,6 +19,10 @@ export interface Overlay {
   showCatchments: boolean;
   /** Shade the open land near the player's passenger stations, where businesses can go. */
   showBusinessLand: boolean;
+  /** A track drag, tile by tile in order, drawn as a ghost of the line it would lay. */
+  previewPath: ReadonlyArray<readonly [number, number]>;
+  /** What the preview would cost, or why it can't be built, shown beside its far end. */
+  previewLabel: string | null;
   selectedTrainId: number | null;
   selectedStationId: number | null;
   selectedFactoryId: number | null;
@@ -26,6 +30,10 @@ export interface Overlay {
 
 type Pt = { x: number; y: number };
 
+/** Previews: what can be built, what can't, and spans that will be bridges. */
+const PREVIEW_OK = 0xffffff;
+const PREVIEW_BAD = 0xff4d4d;
+const PREVIEW_BRIDGE = 0xffb300;
 /** Open land where a business could go, shaded while the Business tool is on. */
 const BUSINESS_LAND = 0xf2b134;
 const GRASS = [0x6fae4f, 0x69a84b, 0x74b354];
@@ -137,6 +145,11 @@ export class Renderer {
   private readonly crowdLayer = new Graphics();
   private readonly trainLayer = new Graphics();
   private readonly labelLayer = new Container();
+  /** The cost of the track or building previewed, beside it; kept the same size whatever the zoom. */
+  private readonly previewText = new Text({
+    text: "",
+    style: { fontFamily: LABEL_FONT, fontSize: 15, fontWeight: "700", fill: 0xffffff, stroke: { color: 0x1b1f24, width: 5 } },
+  });
   private drawnVersion = -1;
   private drawnBuildings = -1;
   /** Stockpile labels under each freight station; their text follows the stock every frame. */
@@ -155,7 +168,9 @@ export class Renderer {
       this.overlayLayer,
       this.trainLayer,
       this.labelLayer,
+      this.previewText,
     );
+    this.previewText.anchor.set(0, 1);
   }
 
   private tileCorners(tile: number): Pt[] {
@@ -539,8 +554,14 @@ export class Renderer {
 
   private drawOverlay(overlay: Overlay): void {
     const g = this.overlayLayer.clear();
-    const color = overlay.previewValid ? 0x4caf50 : 0xe53935;
-    for (const tile of overlay.preview) g.poly(this.tileCorners(tile)).fill({ color, alpha: 0.4 });
+    // White for what can be built, red for what can't: both stand out on grass, woods and water alike.
+    const color = overlay.previewValid ? PREVIEW_OK : PREVIEW_BAD;
+    for (const tile of overlay.preview) {
+      g.poly(this.tileCorners(tile))
+        .fill({ color, alpha: overlay.previewValid ? 0.2 : 0.35 })
+        .stroke({ width: 1.5, color, alpha: 0.9 });
+    }
+    this.drawGhostTrack(g, overlay);
     const outline = (x0: number, y0: number, x1: number, y1: number, color: number) => {
       g.poly([toScreen(x0, y0), toScreen(x1, y0), toScreen(x1, y1), toScreen(x0, y1)]).stroke({ width: 2, color, alpha: 0.7 });
     };
@@ -587,6 +608,38 @@ export class Renderer {
     if (selected && !overlay.showCatchments) factoryCatchment(selected);
     if (overlay.hover !== null) {
       g.poly(this.tileCorners(overlay.hover)).stroke({ width: 1.5, color: 0xffffff, alpha: 0.8 });
+    }
+  }
+
+  /** A track drag drawn as the line it would lay, dark-edged so it shows on any ground, with its ends marked and its cost. */
+  private drawGhostTrack(g: Graphics, overlay: Overlay): void {
+    const path = overlay.previewPath;
+    const label = this.previewText;
+    label.visible = overlay.previewLabel !== null && path.length > 0;
+    if (path.length === 0) return;
+    const centre = ([x, y]: readonly [number, number]) => toScreen(x + 0.5, y + 0.5);
+    const points = path.map(centre);
+    if (points.length > 1) {
+      g.moveTo(points[0]!.x, points[0]!.y);
+      for (const p of points.slice(1)) g.lineTo(p.x, p.y);
+      g.stroke({ width: 9, color: 0x000000, alpha: 0.55, cap: "round", join: "round" });
+      for (let i = 0; i + 1 < path.length; i++) {
+        const water = [path[i]!, path[i + 1]!].some(([x, y]) => this.world.terrain[this.world.index(x, y)] === "water");
+        const color = !overlay.previewValid ? PREVIEW_BAD : water ? PREVIEW_BRIDGE : PREVIEW_OK;
+        g.moveTo(points[i]!.x, points[i]!.y).lineTo(points[i + 1]!.x, points[i + 1]!.y).stroke({ width: 4, color, cap: "round" });
+      }
+    }
+    for (const p of [points[0]!, points.at(-1)!]) {
+      g.circle(p.x, p.y, 5).fill(overlay.previewValid ? PREVIEW_OK : PREVIEW_BAD).stroke({ width: 2, color: 0x1b1f24 });
+    }
+    if (overlay.previewLabel !== null) {
+      const end = points.at(-1)!;
+      if (label.text !== overlay.previewLabel) label.text = overlay.previewLabel;
+      const fill = overlay.previewValid ? 0xffffff : 0xffb4b4;
+      if (label.style.fill !== fill) label.style.fill = fill;
+      const zoom = this.camera.scale.x || 1;
+      label.scale.set(1 / zoom);
+      label.position.set(end.x + 10 / zoom, end.y - 8 / zoom);
     }
   }
 

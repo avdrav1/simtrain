@@ -1,7 +1,8 @@
 /**
  * The address that starts a game or showcase, from the choices in the New scenario dialog. main.ts
  * reads the same parameters back: `?seed=N` for a game, `?showcase` or `?showcase=developed` with an
- * optional `&seed=N` and `&money=N` or `&money=free` for a showcase.
+ * optional `&seed=N` and `&money=N` or `&money=free` for a showcase; `&islands` on either asks for a
+ * map with a town on an island.
  */
 
 export type ScenarioMode = "game" | "showcase" | "developed";
@@ -12,6 +13,8 @@ export interface ScenarioChoice {
   seed: number | null;
   /** Showcases only: dollars to start with, or "free" for free building and no money. */
   money: number | "free";
+  /** A map with a town on an island, reached by bridge. */
+  islands?: boolean;
 }
 
 export const MONEY_PRESETS: ReadonlyArray<number | "free"> = ["free", 250_000, 1_000_000, 5_000_000];
@@ -21,9 +24,10 @@ export const MAX_SEED = 999_999;
 
 export function scenarioQuery(choice: ScenarioChoice, randomSeed: () => number): string {
   const seed = choice.seed ?? randomSeed();
-  if (choice.mode === "game") return `?seed=${seed}`;
+  const islands = choice.islands ? "&islands" : "";
+  if (choice.mode === "game") return `?seed=${seed}${islands}`;
   const kind = choice.mode === "developed" ? "showcase=developed" : "showcase";
-  return `?${kind}&seed=${seed}&money=${choice.money}`;
+  return `?${kind}&seed=${seed}&money=${choice.money}${islands}`;
 }
 
 /** A map number typed into the dialog, or null when the box is empty or not a whole number. */

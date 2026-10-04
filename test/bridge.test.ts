@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { UPKEEP_PER_BRIDGE_TILE, UPKEEP_PER_STATION, UPKEEP_PER_TRACK_TILE } from "../src/sim/economy";
 import { deserializeWorld, serializeWorld } from "../src/sim/save";
-import { buildReferenceNetwork, createScenario } from "../src/sim/scenario";
+import { DEFAULT_SCENARIO, buildReferenceNetwork, createScenario, createShowcase } from "../src/sim/scenario";
 import type { Terrain } from "../src/sim/terrain";
 import { MINUTES_PER_DAY } from "../src/sim/time";
 import { COSTS, World } from "../src/sim/world";
@@ -86,5 +86,30 @@ describe("islands", () => {
     let bridgeTiles = 0;
     for (let t = 0; t < world.track.length; t++) if (world.track[t] !== 0 && world.terrain[t] === "water") bridgeTiles++;
     expect(bridgeTiles).toBeGreaterThan(0);
+  });
+});
+
+/** Tiles of track on water in `world`: its bridges. */
+function bridged(world: World): number {
+  let tiles = 0;
+  for (let t = 0; t < world.track.length; t++) if (world.track[t] !== 0 && world.terrain[t] === "water") tiles++;
+  return tiles;
+}
+
+describe("island maps on request", () => {
+  const islands = { ...DEFAULT_SCENARIO, islandTown: true };
+
+  it("give a game a town across the water, which the reference network bridges and still wins", () => {
+    const world = createScenario(1, islands);
+    unwrap(buildReferenceNetwork(world));
+    expect(bridged(world)).toBeGreaterThan(0);
+    while (world.time < DEFAULT_SCENARIO.deadlineDay * MINUTES_PER_DAY) world.step(0.25);
+    expect(world.goal!.status).toBe("won");
+  });
+
+  it.each([1, 2])("give showcase %i a bridge, with freight to every town including the island", (seed) => {
+    const { world, unserved } = createShowcase(seed, islands, true);
+    expect(unserved).toEqual([]);
+    expect(bridged(world)).toBeGreaterThan(0);
   });
 });

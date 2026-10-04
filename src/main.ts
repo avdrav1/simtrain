@@ -1,6 +1,6 @@
 import { Application } from "pixi.js";
 import { Renderer } from "./render/renderer";
-import { SHOWCASE_FUNDS, createScenario, createShowcase } from "./sim/scenario";
+import { DEFAULT_SCENARIO, SHOWCASE_FUNDS, type ScenarioConfig, createScenario, createShowcase } from "./sim/scenario";
 import type { World } from "./sim/world";
 import { Controller, type UiState } from "./ui/controller";
 import { formatMoney } from "./ui/format";
@@ -29,10 +29,25 @@ function randomSeed(): number {
  * resumed. The parameters are then dropped from the address so a refresh resumes the game rather
  * than starting it over.
  */
+/**
+ * Builds a map with `make`, on an island map if `islands` asks for one, falling back to any map when
+ * none is near the seed; with a line to add to the start notice either way.
+ */
+function islandAware<T extends { world: World }>(make: (config: ScenarioConfig) => T, islands: boolean): T & { islandNotice: string } {
+  if (!islands) return { ...make(DEFAULT_SCENARIO), islandNotice: "" };
+  try {
+    return { ...make({ ...DEFAULT_SCENARIO, islandTown: true }), islandNotice: " One town is across the water: bridges reach it." };
+  } catch {
+    return { ...make(DEFAULT_SCENARIO), islandNotice: " There is no island map near this seed, so this one has none." };
+  }
+}
+
 function startingWorld(): { world: World; fresh: boolean; notice: string | null } {
   const params = new URLSearchParams(location.search);
   const seedParam = params.get("seed");
   const seed = seedParam !== null && Number.isFinite(Number(seedParam)) ? Number(seedParam) : randomSeed();
+  // &islands asks for a map with a town on an island, which only a bridge reaches.
+  const islands = params.has("islands");
   if (params.has("showcase")) {
     history.replaceState(null, "", location.pathname);
     const developed = params.get("showcase") === "developed";
@@ -40,20 +55,21 @@ function startingWorld(): { world: World; fresh: boolean; notice: string | null 
     const moneyParam = params.get("money");
     const funds =
       moneyParam === "free" ? null : moneyParam !== null && Number.isFinite(Number(moneyParam)) ? Math.round(Number(moneyParam)) : SHOWCASE_FUNDS;
-    const { world, unserved } = createShowcase(seed, undefined, developed, funds);
+    const { world, unserved, islandNotice } = islandAware((config) => createShowcase(seed, config, developed, funds), islands);
     const missed = unserved.length > 0 ? ` (no room for a freight line to ${unserved.join(", ")})` : "";
     const money = funds === null ? "Building is free" : `You have ${formatMoney(funds)} to run it with`;
     return {
       world,
       fresh: false,
       notice: developed
-        ? `Showcase: the towns have grown up round their stations, joined by rail for passengers and freight from the factories${missed}. ${money}; press 8× to watch them keep growing.`
-        : `Showcase: the towns are joined by rail and freight trains bring them materials from the factories${missed}. ${money}; press 8× to watch the towns grow.`,
+        ? `Showcase: the towns have grown up round their stations, joined by rail for passengers and freight from the factories${missed}. ${money}; press 8× to watch them keep growing.${islandNotice}`
+        : `Showcase: the towns are joined by rail and freight trains bring them materials from the factories${missed}. ${money}; press 8× to watch the towns grow.${islandNotice}`,
     };
   }
   if (seedParam !== null) {
     history.replaceState(null, "", location.pathname);
-    return { world: createScenario(seed), fresh: true, notice: null };
+    const { world, islandNotice } = islandAware((config) => ({ world: createScenario(seed, config) }), islands);
+    return { world, fresh: true, notice: islandNotice.trim() || null };
   }
   const saved = loadFromBrowser();
   if (saved?.ok) return { world: saved.value, fresh: false, notice: "Resumed your saved game" };
