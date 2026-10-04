@@ -7,7 +7,7 @@ describe("showcases on big maps", () => {
   it.each([
     ["large", 2],
     ["huge", 7],
-  ] as const)("a developed %s map %i runs separate lines with two trains each, serves every town and keeps it Fair", (size, seed) => {
+  ] as const)("a developed %s map %i runs separate lines with two trains each, joined by changes in shared towns, and keeps them Fair", (size, seed) => {
     const { world, unserved } = createShowcase(seed, MAP_SIZES[size], true, 1_000_000);
     expect(unserved).toEqual([]);
     expect(world.towns).toHaveLength(MAP_SIZES[size].towns);
@@ -24,6 +24,9 @@ describe("showcases on big maps", () => {
         lineOf.set(s.stationId, key);
       }
     }
+    // Lines meet in towns, each at its own station there, so riders can change between them.
+    const changes = [...world.routes().values()].flatMap((m) => [...m.values()]).filter((via) => via !== null);
+    expect(changes.length).toBeGreaterThan(0);
     for (let t = 0; t < 4 * MINUTES_PER_DAY; t += 0.5) world.step(0.5);
     // Running freely: nobody stuck head-on.
     expect(world.trains.some((t) => t.status === "blocked" && world.trains.find((o) => o.id === t.blockedBy)?.blockedBy === t.id)).toBe(false);

@@ -580,7 +580,11 @@ function sideOfMainLine(world: World, start: number): Uint8Array {
  * once: it visits every town on one side of the main line before those on the other. With one
  * crossing, no route that turns onto the main line can be shorter than staying on this line.
  */
-export function buildReferenceNetwork(world: World, cars = 1, separate = false): Result<{ trainId: number }> {
+export function buildReferenceNetwork(
+  world: World,
+  cars = 1,
+  separate = false,
+): Result<{ trainId: number; lines: number[][] }> {
   const firstSide = sideOfMainLine(world, world.index(world.towns[0]!.x, world.towns[0]!.y));
   const sideOf = (town: Town) => firstSide[world.index(town.x, town.y)] === 1;
   const order = [world.towns[0]!];
@@ -595,10 +599,23 @@ export function buildReferenceNetwork(world: World, cars = 1, separate = false):
     );
     order.push(rest.shift()!);
   }
+  // Separate: lines of about LINE_TOWNS towns, one after another; where two meet, the town they share
+  // gets a station for each, and no track joins the two (see splitIntoLines).
+  const breaks = new Set<number>();
+  if (separate) {
+    const towns = order.length;
+    const lines = towns <= LINE_TOWNS + 1 ? 1 : Math.round(towns / LINE_TOWNS);
+    for (let k = lines - 1; k >= 1; k--) {
+      const cut = Math.round((k * (towns - 1)) / lines);
+      order.splice(cut + 1, 0, order[cut]!);
+    }
+    order.forEach((town, i) => i > 0 && order[i - 1] === town && breaks.add(i));
+  }
 
   const stations: Station[] = [];
   for (const [i, town] of order.entries()) {
-    const toward = order[i + 1] ?? order[i - 1]!;
+    // Towards the next town on its line: a town's second station faces on, its first back.
+    const toward = order[i + 1] && order[i + 1] !== town ? order[i + 1]! : order[i - 1]!;
     let best: { x: number; y: number; axis: Axis; score: number } | null = null;
     for (let oy = -CATCHMENT; oy <= CATCHMENT; oy++) {
       for (let ox = -CATCHMENT; ox <= CATCHMENT; ox++) {
@@ -621,8 +638,6 @@ export function buildReferenceNetwork(world: World, cars = 1, separate = false):
     stations.push(placed.value);
   }
 
-  // Split into separate lines (see splitIntoLines): no track between the last town of one and the first of the next.
-  const breaks = new Set(separate ? lineCuts(stations.length).slice(1, -1) : []);
   for (let i = 0; i + 1 < stations.length; i++) {
     if (breaks.has(i + 1)) continue;
     const options = stationEnds(world, stations[i]!).flatMap((a) =>
@@ -649,7 +664,13 @@ export function buildReferenceNetwork(world: World, cars = 1, separate = false):
   const there = stations.map((s) => ({ stationId: s.id, dwell: 0, departures: [] }));
   const timetable = world.setTimetable(train.value.id, [...there, ...there.slice(1, -1).reverse()]);
   if (!timetable.ok) return timetable;
-  return { ok: true, value: { trainId: train.value.id } };
+  // The stations of each line: split where the track breaks.
+  const lines: number[][] = [[]];
+  stations.forEach((st, i) => {
+    if (breaks.has(i)) lines.push([]);
+    lines.at(-1)!.push(st.id);
+  });
+  return { ok: true, value: { trainId: train.value.id, lines } };
 }
 
 function startGoal(world: World, config: ScenarioConfig, funds: number): void {
@@ -1108,40 +1129,26 @@ function addPassingLoop(world: World, trainId: number): boolean {
 const LINE_TOWNS = 4;
 
 /**
- * On a showcase with many towns, splits the reference line, which calls everywhere, into separate
- * lines of about LINE_TOWNS towns each, one after another along it. Each runs like a whole showcase
- * line, and gets its own passing loop; they share no stations, so no line's trains wait on another's.
- * Returns each line's train.
+ * Gives each of the reference network's separate lines (see buildReferenceNetwork) a train of its own,
+ * out along the line and back; the reference train runs the first. Each line runs like a whole
+ * showcase line and gets its own passing loop. Lines share no track or stations, so no line's trains
+ * wait on another's, but neighbouring lines meet in a town, each at a station of its own there, where
+ * riders change trains. Returns each line's train.
  */
-/** Where each line starts, as indexes into the towns in line order, and the end: [0, …, n]. */
-function lineCuts(n: number): number[] {
-  const lines = n <= LINE_TOWNS + 1 ? 1 : Math.round(n / LINE_TOWNS);
-  return Array.from({ length: lines + 1 }, (_, k) => Math.round((k * n) / lines));
-}
-
-function splitIntoLines(world: World, trainId: number): number[] {
+function splitIntoLines(world: World, trainId: number, lines: number[][]): number[] {
+  if (lines.length <= 1) return [trainId];
   const first = world.trains.find((t) => t.id === trainId)!;
-  // Out along the line and back: the first half of the timetable, and its far end.
-  const stations = first.stops.slice(0, Math.floor(first.stops.length / 2) + 1).map((s) => s.stationId);
-  const n = stations.length;
-  const starts = lineCuts(n);
-  const lines = starts.length - 1;
-  if (lines === 1) return [trainId];
   const stop = (id: number) => ({ stationId: id, dwell: 0, departures: [] });
-  const ids: number[] = [];
-  for (let k = 0; k < lines; k++) {
-    const run = stations.slice(starts[k]!, starts[k + 1]!);
+  return lines.map((run, k) => {
     const timetable = [...run, ...run.slice(1, -1).reverse()].map(stop);
     if (k === 0) {
       built(world.setTimetable(trainId, timetable));
-      ids.push(trainId);
-      continue;
+      return trainId;
     }
     const train = built(world.addTrain(run[0]!, first.cars));
     built(world.setTimetable(train.id, timetable));
-    ids.push(train.id);
-  }
-  return ids;
+    return train.id;
+  });
 }
 
 /**
@@ -1239,7 +1246,7 @@ export function createShowcase(
     // Each line gets a passing loop and a second train, running the other way round.
     let freight: ReturnType<typeof startFreight>;
     try {
-      for (const id of splitIntoLines(world, reference.value.trainId)) addPassingLoop(world, id);
+      for (const id of splitIntoLines(world, reference.value.trainId, reference.value.lines)) addPassingLoop(world, id);
       freight = startFreight(world);
     } catch {
       // A piece of the layout the rules refuse (a rare bridge, say): try the next map.

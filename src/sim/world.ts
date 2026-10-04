@@ -14,6 +14,7 @@ import {
   RED_MIDNIGHTS_TO_BANKRUPTCY,
   RIDERS_PER_PERSON_HOUR,
   TRANSFER_APPEAL,
+  TRANSFER_WALK,
   travellers,
   hourFactor,
   SHRINK_AFTER,
@@ -1621,24 +1622,33 @@ export class World implements TrainWorld {
       return Math.hypot(p.x - q.x, p.y - q.y);
     };
     const best = new Map<string, number>();
-    for (const station of this.stations.values()) {
-      const hub = station.townId;
-      if (station.kind !== "passenger" || hub === null) continue;
-      const calling = trains.filter((t) => t.stops.some((s) => s.stationId === station.id));
-      for (const first of calling) {
-        for (const second of calling) {
+    for (const town of this.towns) {
+      const hub = town.id;
+      // Each train's station in this town: where its riders get off to change, or get on.
+      const at = new Map<Train, number>();
+      for (const t of trains) {
+        const stop = t.stops.find((s) => {
+          const st = this.stations.get(s.stationId);
+          return st?.kind === "passenger" && st.townId === hub;
+        });
+        if (stop) at.set(t, stop.stationId);
+      }
+      for (const [first, x] of at) {
+        for (const [second, y] of at) {
           if (first === second) continue;
+          // A walk across town to another station counts as a little further than changing on the spot.
+          const walk = x === y ? 0 : TRANSFER_WALK;
           for (const a of townsOf.get(first.id)!) {
             if (a === hub) continue;
             for (const b of townsOf.get(second.id)!) {
               if (b === hub || b === a || links.get(a)?.has(b)) continue;
-              const cost = far(a, hub) + far(hub, b);
+              const cost = far(a, hub) + far(hub, b) + walk;
               const key = `${a}:${b}`;
               if ((best.get(key) ?? Infinity) <= cost) continue;
               best.set(key, cost);
               let map = routes.get(a);
               if (!map) routes.set(a, (map = new Map()));
-              map.set(b, station.id);
+              map.set(b, x);
             }
           }
         }
@@ -1686,6 +1696,25 @@ export class World implements TrainWorld {
       if (town != null) ahead.add(town);
     }
     return ahead;
+  }
+
+  /**
+   * Where riders changing trains at `station` wait for a train to town `to`: there, if a train from
+   * there goes on to it; else another passenger station in the same town that one does go from; else
+   * there after all, to wait in vain.
+   */
+  changeStation(station: Station, to: number): Station {
+    const here = station.townId;
+    if (here === null) return station;
+    const goesOn = (s: Station) =>
+      this.trains.some(
+        (t) => t.kind === "passenger" && !t.railway && t.stops.some((stop, i) => stop.stationId === s.id && this.townsAhead(t, i, here).has(to)),
+      );
+    if (goesOn(station)) return station;
+    for (const other of this.stations.values()) {
+      if (other !== station && other.kind === "passenger" && other.townId === here && goesOn(other)) return other;
+    }
+    return station;
   }
 
   /** The stations a train calls at after stop `index`, until it comes back to town `here`. */
@@ -1739,8 +1768,10 @@ export class World implements TrainWorld {
         day.riders += group.count;
         tally(day, station.id).off += group.count;
         if (changes(group) && group.to !== here) {
-          // On to the next train: they wait here, bound for the same town, and pay again for that leg.
-          station.waiting.push({ count: group.count, since: this.time, to: group.to, via: null });
+          // On to the next train: they wait here, or walk to the station in town it goes from, bound for
+          // the same town, and pay again for that leg.
+          const next = group.to === null ? station : this.changeStation(station, group.to);
+          next.waiting.push({ count: group.count, since: this.time, to: group.to, via: null });
           continue;
         }
         station.arrived.riders += group.count;

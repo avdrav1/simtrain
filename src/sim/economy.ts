@@ -42,6 +42,8 @@ export function isRushHour(minuteOfDay: number): boolean {
 
 /** A journey with a change of train draws this share of the riders a straight one would. */
 export const TRANSFER_APPEAL = 0.5;
+/** Changing by walking to another station in the same town counts, in picking where to change, as this many tiles further. */
+export const TRANSFER_WALK = 3;
 
 /** Riders a passenger station holds; any more go home straight away. */
 export const MAX_WAITING = 300;

@@ -619,7 +619,7 @@ export class Hud {
         ]),
         more("Passengers and service", [
           `People in a town with a passenger station set out by train every hour, more from bigger towns, twice as many in the rush hours (07:00–09:00 and 17:00–19:00, when the clock turns amber) and half as many at night. Each wants a particular town your trains go to, more often big, near ones, and only boards a train heading there. They give up after ${PATIENCE / 60} hours if none comes. A Local seats ${SEATS_PER_CAR} a car; riders pay a fare by the distance when they reach their town. Big towns send fewer riders per head than small ones. Tap a station to see who is waiting for where.`,
-          "Riders can change trains once, at a station two of your lines both call at, to reach a town no single train goes to. Fewer make a journey with a change than a straight one, and each leg pays its own fare.",
+          "Riders can change trains once, in a town two of your lines both call at, to reach a town no single train goes to: at the same station, or by walking across town to the other line's station. Fewer make a journey with a change than a straight one, and each leg pays its own fare.",
           "Each town has a service rating. Good service lets it grow at full pace with materials, fair at half pace, and poor not at all; poor service for long and it starts to shrink. Tap a town's houses to see how it is doing.",
         ]),
         more("Money", [
@@ -645,7 +645,7 @@ export class Hud {
           "Each game day counts as a month. At the end of December the year's books close: a report shows how you did, and 30% of a profitable year's running profit goes in tax. Finances shows the year so far and past years.",
         ]),
         more("Map sizes and getting around", [
-          "New game… offers Small, Normal, Large and Huge maps: from 3 towns to 12, with longer to link them up on a bigger map. Showcases come in every size too; on Large and Huge maps their towns are on separate lines of about four. On a big map the overview in the corner shows all of it: tap or drag on it to look somewhere else, pick a town to go straight there, or press Whole map to zoom right out. Turn it on or off under Settings in the Game menu.",
+          "New game… offers Small, Normal, Large and Huge maps: from 3 towns to 12, with longer to link them up on a bigger map. Showcases come in every size too; on Large and Huge maps their towns are on separate lines of about four, meeting in towns where riders change. On a big map the overview in the corner shows all of it: tap or drag on it to look somewhere else, pick a town to go straight there, or press Whole map to zoom right out. Turn it on or off under Settings in the Game menu.",
         ]),
         more("Undo, and night", [
           "Undo (or U) takes back the last thing you built, with all the money back, within two game hours and while it is unused.",
@@ -1644,7 +1644,8 @@ export class Hud {
       const bound = new Map<string, number>();
       for (const g of station.waiting) {
         const town = g.to === null ? "any town" : (this.world.towns.find((t) => t.id === g.to)?.name ?? "?");
-        const via = g.via === null ? "" : ` (change at ${this.world.stations.get(g.via)?.name ?? "?"})`;
+        const at = g.via === null ? undefined : this.world.stations.get(g.via);
+        const via = at ? ` (change in ${this.world.towns.find((t) => t.id === at.townId)?.name ?? at.name})` : "";
         bound.set(town + via, (bound.get(town + via) ?? 0) + g.count);
       }
       const where = [...bound]

@@ -90,3 +90,48 @@ describe("changing trains", () => {
     expect(unwrap(deserializeWorld(data)).stations.get(w.id)!.waiting.every((g) => g.via === null)).toBe(true);
   });
 });
+
+describe("changing trains with a walk across town", () => {
+  /** Westby–Midby and Midby–Eastby on separate track, each with its own station in Midby. */
+  function walkLines() {
+    const world = new World(40, 20);
+    const west = world.addTown("Westby", 4, 6, [world.index(4, 6)]);
+    const mid = world.addTown("Midby", 19, 11, [world.index(19, 11)]);
+    const east = world.addTown("Eastby", 34, 16, [world.index(34, 16)]);
+    for (const town of [west, mid, east]) for (const t of town.buildings) world.buildingLevel[t] = 4;
+    unwrap(world.layTrack(World.trackPath(2, 9, 18, 9)));
+    unwrap(world.layTrack(World.trackPath(20, 13, 37, 13)));
+    const w = unwrap(world.placeStation(4, 9, "x"));
+    const m1 = unwrap(world.placeStation(16, 9, "x"));
+    const m2 = unwrap(world.placeStation(22, 13, "x"));
+    const e = unwrap(world.placeStation(34, 13, "x"));
+    world.money = 10_000_000;
+    const westLine = unwrap(world.addTrain(w.id, 1));
+    unwrap(world.setTimetable(westLine.id, [{ stationId: w.id, dwell: 0, departures: [] }, { stationId: m1.id, dwell: 0, departures: [] }]));
+    const eastLine = unwrap(world.addTrain(e.id, 1));
+    unwrap(world.setTimetable(eastLine.id, [{ stationId: e.id, dwell: 0, departures: [] }, { stationId: m2.id, dwell: 0, departures: [] }]));
+    return { world, west, mid, east, w, m1, m2, e, westLine, eastLine };
+  }
+
+  it("route through a town where the two lines have different stations", () => {
+    const { world, west, east, m1, m2 } = walkLines();
+    expect(m1.townId).toBe(m2.townId);
+    expect(world.routes().get(west.id)!.get(east.id)).toBe(m1.id);
+    expect(world.routes().get(east.id)!.get(west.id)).toBe(m2.id);
+  });
+
+  it("get off at one station, walk to the other, and ride on, paying for each leg", () => {
+    const { world, east, w, m1, m2, e, eastLine } = walkLines();
+    w.waiting.push({ count: 15, since: world.time, to: east.id, via: m1.id });
+    let walked = 0;
+    for (let t = 0; t < 600 && e.arrived.riders < 15; t += 0.25) {
+      world.step(0.25);
+      walked = Math.max(walked, m2.waiting.filter((g) => g.to === east.id).reduce((s, g) => s + g.count, 0));
+    }
+    expect(walked).toBeGreaterThan(0);
+    // Nobody is left at the first station waiting for a train that won't come.
+    expect(m1.waiting.some((g) => g.to === east.id)).toBe(false);
+    expect(eastLine.stats.today.riders).toBeGreaterThanOrEqual(15);
+    expect(m1.arrived.riders).toBe(0);
+  });
+});
