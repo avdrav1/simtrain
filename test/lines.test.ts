@@ -3,7 +3,7 @@ import { N, S } from "../src/sim/dir";
 import { SEATS_PER_CAR } from "../src/sim/economy";
 import { MINUTES_PER_DAY } from "../src/sim/time";
 import { World } from "../src/sim/world";
-import { lineReport } from "../src/ui/lines";
+import { type LineReport, type Tone, compareLines, lineReport, routeSummary, shortMinutes } from "../src/ui/lines";
 
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
   if (!result.ok) throw new Error(result.reason);
@@ -99,5 +99,37 @@ describe("a line's day", () => {
     expect(report.load).toBe(1);
     expect(report.carried).toBeGreaterThan(0);
     expect(report.health.tone).toBe("good");
+  });
+});
+
+describe("the Lines table", () => {
+  const line = (name: string, tone: Tone, figures: Partial<LineReport> = {}) => ({
+    name,
+    report: { carried: 0, load: null, wait: null, profit: 0, unit: "riders", ...figures, health: { tone, label: tone, advice: "" } } as LineReport,
+  });
+
+  it("puts lines needing a look first, the biggest losses first among them, then by name", () => {
+    const lines = [
+      line("Train 10", "good", { profit: 5000 }),
+      line("Train 2", "warn", { profit: -100 }),
+      line("Train 3", "bad", { profit: 900 }),
+      line("Train 4", "warn", { profit: -9000 }),
+      line("Train 1", "good", { profit: 5000 }),
+      line("Train 5", "idle"),
+    ];
+    expect(lines.sort((a, b) => compareLines("attention", a, b)).map((l) => l.name)).toEqual(["Train 3", "Train 4", "Train 2", "Train 5", "Train 1", "Train 10"]);
+  });
+
+  it("sorts figures biggest first, with lines that have none last", () => {
+    const lines = [line("A", "good", { wait: 12 }), line("B", "good"), line("C", "good", { wait: 70 })];
+    expect(lines.sort((a, b) => compareLines("wait", a, b)).map((l) => l.name)).toEqual(["C", "A", "B"]);
+    expect(lines.sort((a, b) => compareLines("name", a, b)).map((l) => l.name)).toEqual(["A", "B", "C"]);
+  });
+
+  it("shows a route by its ends and a wait in short", () => {
+    expect(routeSummary(["Larkspur", "Dunmore", "Stonebridge", "Juniper Falls", "Ashford"])).toBe("Larkspur → Ashford · 5 stops");
+    expect(routeSummary(["Ashford"])).toBe("Ashford");
+    expect(routeSummary([])).toBe("No stops");
+    expect([45, 60, 65, 130].map(shortMinutes)).toEqual(["45 min", "1h 00", "1h 05", "2h 10"]);
   });
 });

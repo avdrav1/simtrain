@@ -101,3 +101,39 @@ export function formatMinutes(m: number): string {
   const whole = Math.round(m);
   return whole < 60 ? `${whole} min` : `${Math.floor(whole / 60)} h ${whole % 60} min`;
 }
+
+/** "45 min", "1h 05": a wait short enough for a table cell. */
+export function shortMinutes(m: number): string {
+  const whole = Math.round(m);
+  return whole < 60 ? `${whole} min` : `${Math.floor(whole / 60)}h ${String(whole % 60).padStart(2, "0")}`;
+}
+
+/** A route by its ends: "Larkspur → Ashford · 5 stops", from its stop names in order with repeats squeezed out. */
+export function routeSummary(names: readonly string[]): string {
+  if (names.length === 0) return "No stops";
+  if (names.length === 1) return names[0]!;
+  return `${names[0]} → ${names.at(-1)} · ${names.length} stops`;
+}
+
+/** Most in need of a look first: problems, then warnings, then idle lines, then good ones. */
+const TONE_ORDER: Record<Tone, number> = { bad: 0, warn: 1, idle: 2, good: 3 };
+
+export type LineSort = "attention" | "name" | "carried" | "load" | "wait" | "profit";
+
+/**
+ * Compares two lines for the Lines table. "attention" puts lines needing a look first, the biggest
+ * losses first among them; the figures sort biggest first, and the train name breaks ties.
+ */
+export function compareLines(sort: LineSort, a: { name: string; report: LineReport }, b: { name: string; report: LineReport }): number {
+  const ra = a.report;
+  const rb = b.report;
+  const big = (x: number | null, y: number | null) => (y ?? -Infinity) - (x ?? -Infinity);
+  const byName = a.name.localeCompare(b.name, "en", { numeric: true });
+  let d = 0;
+  if (sort === "attention") d = TONE_ORDER[ra.health.tone] - TONE_ORDER[rb.health.tone] || (ra.profit ?? 0) - (rb.profit ?? 0);
+  if (sort === "carried") d = rb.carried - ra.carried;
+  if (sort === "load") d = big(ra.load, rb.load);
+  if (sort === "wait") d = big(ra.wait, rb.wait);
+  if (sort === "profit") d = big(ra.profit, rb.profit);
+  return d || byName;
+}

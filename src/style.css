@@ -1190,6 +1190,19 @@ button.primary:hover {
   color: var(--link);
 }
 
+/* ---- reports sheet ---- */
+
+/* Reports are read rather than used with the map: a wide sheet, with the checklist and overview out of the way. */
+.panel.wide {
+  width: min(1100px, 100%);
+  margin-inline: auto;
+}
+
+.sheet-open .guide,
+.panel-open .overview {
+  display: none;
+}
+
 /* ---- lines report ---- */
 
 .panel table.lines {
@@ -1222,6 +1235,99 @@ button.primary:hover {
 .panel .line-row {
   cursor: pointer;
 }
+
+.panel .lines-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 8px 0 4px;
+}
+
+.panel .chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.panel .chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  border: 1px solid var(--hairline);
+}
+
+.panel .chip.good { color: var(--good); }
+.panel .chip.warn { color: var(--gold); }
+.panel .chip.bad { color: var(--bad); }
+.panel .chip.idle { color: var(--text-dim); }
+
+.panel .chip.active {
+  border-color: currentColor;
+  background: color-mix(in srgb, currentColor 18%, transparent);
+}
+
+.panel .chip.all.active {
+  color: var(--text);
+}
+
+.panel table.lines th .sort {
+  all: unset;
+  cursor: pointer;
+}
+
+.panel table.lines th.sorted .sort {
+  color: var(--text);
+}
+
+.panel table.lines th.sorted .sort::after {
+  content: " ▾";
+}
+
+.panel table.lines .section-row td {
+  padding: 14px 6px 6px;
+  border-top: none;
+}
+
+.panel table.lines .section-toggle {
+  all: unset;
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.panel table.lines .section-total {
+  margin-left: 12px;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+.panel table.lines .section-total.neg {
+  color: var(--bad);
+}
+
+.panel table.lines td {
+  white-space: nowrap;
+}
+
+.panel table.lines td:first-child {
+  white-space: normal;
+  width: 100%;
+}
+
+.panel .tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: color-mix(in srgb, currentColor 16%, transparent);
+}
+
+.panel .tag.good { color: var(--good); }
+.panel .tag.warn { color: var(--gold); }
+.panel .tag.bad { color: var(--bad); }
+.panel .tag.idle { color: var(--text-dim); }
 
 .panel .line-row:hover {
   background: var(--accent-soft);
@@ -1663,11 +1769,4 @@ button.primary:hover {
 .overview-row button {
   padding: 4px 10px;
   font-size: 12px;
-}
-
-/* A panel open on a screen this narrow covers the corner: the overview steps aside. */
-@media (max-width: 1500px) {
-  .panel-open .overview {
-    display: none;
-  }
 }

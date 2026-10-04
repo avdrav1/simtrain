@@ -25,7 +25,7 @@ import {
 } from "../sim/economy";
 import { MAP_SIZES, type MapSize, SHOWCASE_FUNDS } from "../sim/scenario";
 import { Coach, type Target, type TourStop } from "./coach";
-import { type LineReport, formatMinutes, lineReport } from "./lines";
+import { type LineReport, type LineSort, type Tone, compareLines, formatMinutes, lineReport, routeSummary, shortMinutes } from "./lines";
 import { MODELS, type ModelId, defaultModel, modelSummary, modelsOf } from "../sim/models";
 import { BUSINESSES, BUSINESS_KINDS, type BusinessKind } from "../sim/business";
 import { type IconName, icon } from "./icons";
@@ -647,7 +647,7 @@ export class Hud {
           "Each game day counts as a month. At the end of December the year's books close: a report shows how you did, and 30% of a profitable year's running profit goes in tax. Finances shows the year so far and past years.",
         ]),
         more("Map sizes and getting around", [
-          "New game… offers Small, Normal, Large and Huge maps: from 3 towns to 12, with longer to link them up on a bigger map. Showcases come in every size too; on Large and Huge maps their towns are on separate lines of about four, meeting in towns where riders change. On a big map the overview in the corner shows all of it: tap or drag on it to look somewhere else, pick a town to go straight there, or press Whole map to zoom right out. Turn it on or off under Settings in the Game menu.",
+          "New game… offers Small, Normal, Large and Huge maps: from 3 towns to 12, with longer to link them up on a bigger map. Showcases come in every size too; on Large and Huge maps their towns are on separate lines of about four, meeting in towns where riders change. On a big map the overview in the corner shows all of it: tap or drag on it to look somewhere else, pick a town to go straight there, or press Whole map to zoom right out. It steps aside while a panel is open. Turn it on or off under Settings in the Game menu.",
         ]),
         more("Undo, and night", [
           "Undo (or U) takes back the last thing you built, with all the money back, within two game hours and while it is unused.",
@@ -1260,6 +1260,10 @@ export class Hud {
       this.panel.replaceChildren();
       this.live = null;
       this.panel.hidden = current === null;
+      // Reports are read rather than used with the map: they get a wide sheet.
+      const wide = current !== null && ["finances", "lines", "years", "history"].includes(current.kind);
+      this.panel.classList.toggle("wide", wide);
+      this.root.classList.toggle("sheet-open", wide);
       if (current?.kind === "train") this.buildTrainPanel(current.id);
       if (current?.kind === "station") this.buildStationPanel(current.id);
       if (current?.kind === "factory") this.buildFactoryPanel(current.id);
@@ -2028,81 +2032,147 @@ export class Hud {
     );
   }
 
+  /**
+   * Every line at a glance, in a wide sheet: counts by verdict that filter the list, passenger and
+   * freight lines in sections of their own with totals, columns that sort when their heading is
+   * tapped, and a row per line with its route by its ends.
+   */
   private buildLinesPanel(): void {
     const world = this.world;
-    let which: "today" | "yesterday" = "today";
-    const body = el("tbody");
     const money = world.money !== null;
-    const head = el("tr", {}, [
-      el("th", {}, ["Line"]),
-      el("th", {}, ["Carried"]),
-      el("th", {}, ["Full"]),
-      el("th", {}, ["Wait"]),
-      ...(money ? [el("th", {}, ["Profit"])] : []),
-      el("th", {}, ["Health"]),
-    ]);
+    let which: "today" | "yesterday" = "today";
+    let sort: LineSort = "attention";
+    let filter: string | null = null;
+    const folded = new Set<TrainKind>();
+    const columns: Array<[LineSort, string]> = [
+      ["name", "Line"],
+      ["carried", "Carried"],
+      ["load", "Full"],
+      ["wait", "Wait"],
+      ...(money ? ([["profit", "Profit"]] as Array<[LineSort, string]>) : []),
+      ["attention", "Health"],
+    ];
+    const heads = columns.map(([key, label]) =>
+      el("th", {}, [el("button", { className: "sort", title: `Sort by ${label.toLowerCase()}`, onclick: () => ((sort = key), arrange()) }, [label])]),
+    );
+    const width = columns.length;
     const tabs = el("div", { className: "segmented" });
     const tab = (label: string, value: typeof which) => {
-      const b = el("button", { onclick: () => ((which = value), (last = -1)) }, [label]);
+      const b = el("button", { onclick: () => ((which = value), (last = -1), arrange()) }, [label]);
       tabs.append(b);
       return () => b.classList.toggle("active", which === value);
     };
     const tabStates = [tab("Today", "today"), tab("Yesterday", "yesterday")];
-    const summary = el("p", { className: "meta" });
-    let last = -1;
+    const chips = el("div", { className: "chips" });
+    let chipsFor = "";
+    type Cells = Record<"row" | "route" | "carried" | "load" | "wait" | "profit" | "health", HTMLElement>;
+    const rows = new Map<number, Cells>();
+    const sections = (["passenger", "freight"] as const).map((kind) => {
+      const total = el("span", { className: "section-total" });
+      const toggle = el("button", { className: "section-toggle", onclick: () => (folded.has(kind) ? folded.delete(kind) : folded.add(kind), arrange()) });
+      const head = el("tr", { className: "section-row" }, [el("td", { colSpan: width }, [toggle, total])]);
+      return { kind, body: el("tbody", {}, [head]), head, toggle, total };
+    });
+    const empty = el("p", { className: "hint" });
+    const lines = () => world.trains.filter((t) => !t.railway);
     let rowsFor = "";
-    const rows = new Map<number, Record<"route" | "carried" | "load" | "wait" | "profit" | "health", HTMLElement>>();
+    let last = -1;
+
+    /** Puts the rows in order, in their sections, filtered and folded: only when something asks for it, so rows hold still under a finger. */
+    const arrange = () => {
+      for (const [i, h] of heads.entries()) h.classList.toggle("sorted", columns[i]![0] === sort);
+      for (const sec of sections) {
+        const mine = lines().filter((t) => t.kind === sec.kind);
+        const shown = mine
+          .map((t) => ({ train: t, name: t.name, report: lineReport(world, t, which) }))
+          .filter((x) => filter === null || x.report.health.label === filter)
+          .sort((a, b) => compareLines(sort, a, b));
+        const label = sec.kind === "passenger" ? "Passenger" : "Freight";
+        sec.toggle.textContent = `${folded.has(sec.kind) ? "▸" : "▾"} ${label} · ${mine.length} line${mine.length === 1 ? "" : "s"}`;
+        sec.body.hidden = mine.length === 0 || (filter !== null && shown.length === 0);
+        sec.body.replaceChildren(sec.head, ...(folded.has(sec.kind) ? [] : shown.map((x) => rows.get(x.train.id)!.row)));
+      }
+      const count = lines().length;
+      empty.textContent = count === 0 ? "No trains yet." : "Tap a line for its stops and advice; tap a heading to sort.";
+    };
+
     this.live = () => {
-      // Figures move every step; a twice-a-second refresh is plenty and keeps taps on rows reliable.
+      // Figures move every step; a twice-a-second refresh is plenty.
       const now = performance.now();
       if (now - last < 500) return;
       last = now;
       for (const f of tabStates) f();
-      const trains = world.trains.filter((t) => !t.railway);
-      // Rows are made once per set of trains and then only their text changes, so a tap always lands.
+      const trains = lines();
       const ids = trains.map((t) => t.id).join(",");
       if (ids !== rowsFor) {
         rowsFor = ids;
         rows.clear();
-        body.replaceChildren(
-          ...trains.map((train) => {
-            const swatch = el("span", { className: "swatch" });
-            swatch.style.background = `#${train.color.toString(16).padStart(6, "0")}`;
-            const cells = { route: el("div", { className: "route" }), carried: el("td"), load: el("td"), wait: el("td"), profit: el("td"), health: el("td") };
-            rows.set(train.id, cells);
-            return el("tr", { className: "line-row", onclick: () => this.controller.select({ kind: "train", id: train.id }) }, [
-              el("td", {}, [swatch, ` ${train.name}`, cells.route]),
-              cells.carried,
-              cells.load,
-              cells.wait,
-              ...(money ? [cells.profit] : []),
-              cells.health,
-            ]);
-          }),
-        );
+        for (const train of trains) {
+          const swatch = el("span", { className: "swatch" });
+          swatch.style.background = `#${train.color.toString(16).padStart(6, "0")}`;
+          const cells = { route: el("div", { className: "route" }), carried: el("td"), load: el("td"), wait: el("td"), profit: el("td"), health: el("span") };
+          const row = el("tr", { className: "line-row", onclick: () => this.controller.select({ kind: "train", id: train.id }) }, [
+            el("td", {}, [el("div", { className: "line-name" }, [swatch, ` ${train.name}`]), cells.route]),
+            cells.carried,
+            cells.load,
+            cells.wait,
+            ...(money ? [cells.profit] : []),
+            el("td", {}, [cells.health]),
+          ]);
+          rows.set(train.id, { row, ...cells });
+        }
+        arrange();
       }
-      for (const train of trains) {
-        const r = lineReport(world, train, which);
+      const reports = trains.map((train) => ({ train, r: lineReport(world, train, which) }));
+      for (const { train, r } of reports) {
         const c = rows.get(train.id)!;
-        c.route.textContent = this.routeText(train);
+        const names = this.routeNames(train);
+        c.route.textContent = routeSummary(names);
+        c.route.title = names.join(" ⇄ ");
         c.carried.textContent = `${r.carried.toLocaleString("en-US")}${r.unit === "t" ? " t" : ""}`;
         c.load.textContent = r.load === null ? "–" : `${Math.round(r.load * 100)}%`;
-        c.wait.textContent = r.wait === null ? "–" : formatMinutes(r.wait);
+        c.wait.textContent = r.wait === null ? "–" : shortMinutes(r.wait);
         c.profit.textContent = r.profit === null ? "–" : formatMoney(r.profit);
         c.profit.className = r.profit !== null && r.profit < 0 ? "neg" : "";
         c.health.textContent = r.health.label;
-        c.health.className = `health ${r.health.tone}`;
+        c.health.className = `tag ${r.health.tone}`;
         c.health.title = r.health.advice;
       }
-      const bad = trains.filter((t) => lineReport(world, t, which).health.tone === "bad").length;
-      summary.textContent = trains.length === 0 ? "No trains yet." : `${trains.length} line${trains.length === 1 ? "" : "s"}${bad ? `, ${bad} needing attention` : ""}. Tap a line for its stops and advice.`;
+      for (const sec of sections) {
+        const mine = reports.filter((x) => x.train.kind === sec.kind);
+        const carried = mine.reduce((sum, x) => sum + x.r.carried, 0).toLocaleString("en-US");
+        const profit = mine.reduce((sum, x) => sum + (x.r.profit ?? 0), 0);
+        sec.total.textContent = `${carried} ${sec.kind === "passenger" ? "riders" : "t"}${money ? ` · ${formatMoney(profit)}` : ""}`;
+        sec.total.classList.toggle("neg", money && profit < 0);
+      }
+      const filtered = filter !== null;
+      // A chip for each verdict, worst first, with how many lines have it; tapping one shows only those.
+      const counts = new Map<string, { tone: Tone; n: number }>();
+      for (const { r } of reports.sort((a, b) => compareLines("attention", { name: a.train.name, report: a.r }, { name: b.train.name, report: b.r }))) {
+        const c = counts.get(r.health.label) ?? { tone: r.health.tone, n: 0 };
+        c.n++;
+        counts.set(r.health.label, c);
+      }
+      // A filtered list follows verdicts as they change; when none is left with the one picked, show them all.
+      if (filter !== null && !counts.has(filter)) filter = null;
+      if (filtered) arrange();
+      const key = `${filter}|${[...counts].map(([l, c]) => `${l}:${c.n}`).join(",")}`;
+      if (key !== chipsFor) {
+        chipsFor = key;
+        const chip = (label: string, text: string, tone: Tone | "all", value: string | null) =>
+          el("button", { className: `chip ${tone}${filter === value ? " active" : ""}`, onclick: () => ((filter = filter === value ? null : value), (chipsFor = ""), (last = -1), arrange()) }, [text]);
+        chips.replaceChildren(
+          ...(reports.length === 0 ? [] : [chip("All", `All ${reports.length}`, "all", null)]),
+          ...[...counts].map(([label, c]) => chip(label, `${label} ${c.n}`, c.tone, label)),
+        );
+      }
     };
     this.panel.append(
       el("h2", {}, ["Reports"]),
       this.reportTabs("lines"),
-      tabs,
-      summary,
-      el("table", { className: "lines" }, [el("thead", {}, [head]), body]),
+      el("div", { className: "lines-bar" }, [tabs, chips]),
+      empty,
+      el("table", { className: "lines" }, [el("thead", {}, [el("tr", {}, heads)]), ...sections.map((s) => s.body)]),
       el("p", { className: "hint" }, [
         "Carried: riders taken to their town, or tonnes delivered. Full: how full it left its stops (freight: its Load stops). Wait: how long its riders had waited for it.",
       ]),
@@ -2170,12 +2240,17 @@ export class Hud {
 
   /** A train's stops in order, with repeats squeezed out: "Ashford ⇄ Brookvale ⇄ Cedar Hill". */
   private routeText(train: Train): string {
+    return this.routeNames(train).join(" ⇄ ") || "No stops";
+  }
+
+  /** A train's stop names in order, with repeats squeezed out. */
+  private routeNames(train: Train): string[] {
     const names: string[] = [];
     for (const s of train.stops) {
       const name = this.world.stations.get(s.stationId)?.name ?? "?";
       if (names.at(-1) !== name && !(names.length > 1 && names.includes(name))) names.push(name);
     }
-    return names.join(" ⇄ ") || "No stops";
+    return names;
   }
 
   /** A train's own figures for today and yesterday, its verdict, and what happened at each stop. */
