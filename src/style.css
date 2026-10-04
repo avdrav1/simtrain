@@ -209,6 +209,67 @@ kbd {
   z-index: 3;
 }
 
+/* The top bar: not a panel itself, but three glass islands spread across the top. */
+.toolbar.bar {
+  align-self: stretch;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 8px;
+  padding: 0;
+  background: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: none;
+  box-shadow: none;
+}
+
+.toolbar .group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  background: var(--surface);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.toolbar .group > *,
+.toolbar .group .menu-anchor > button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Time: pause, speed and the clock read as one pill. */
+.toolbar .group.time {
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+}
+
+.toolbar .group.time > button {
+  border-radius: 999px;
+  background: transparent;
+  border-color: transparent;
+}
+
+.toolbar .group.time > button:hover {
+  background: var(--control-hover);
+}
+
+.toolbar .group.time > button.active {
+  background: var(--accent-soft);
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--text);
+}
+
+.toolbar .group.time .clock {
+  padding: 0 12px 0 8px;
+}
+
 /* The building tools as one segmented control. */
 .toolbar .tools {
   display: flex;
@@ -737,10 +798,15 @@ button.primary:hover {
   }
 
   /* A little tighter in the toolbar, so it keeps to one row across an iPad. */
-  .toolbar > button,
+  .toolbar .group > button,
   .toolbar .menu-anchor > button {
     padding: 8px 10px;
     font-size: 14px;
+  }
+
+  /* Undo shows just its arrow on a touch screen, to leave room; its title says what it does. */
+  .toolbar .undo .label {
+    display: none;
   }
 
   /* Tools: the icon over a small label, so seven fit side by side. */

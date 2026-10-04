@@ -179,7 +179,12 @@ export class Hud {
     private readonly actions: GameActions,
     root: HTMLElement,
   ) {
-    const toolbar = el("div", { className: "toolbar" });
+    // Three islands across the top: building on the left, time in the middle, the company on the right.
+    const toolbar = el("div", { className: "toolbar bar" });
+    const build = el("div", { className: "group build" });
+    const time = el("div", { className: "group time" });
+    const company = el("div", { className: "group company" });
+    toolbar.append(build, time, company);
     const tools = el("div", { className: "tools" });
     for (const { tool, label, key, icon: name } of TOOLS) {
       const button = el("button", { className: "tool", title: `${label} (${key})`, onclick: () => controller.setTool(tool) }, [
@@ -190,7 +195,7 @@ export class Hud {
       this.toolButtons.set(tool, button);
       tools.append(button);
     }
-    toolbar.append(tools);
+    build.append(tools);
     this.turnButton = el("button", {
       title: "Station direction (R)",
       onclick: () => {
@@ -247,7 +252,8 @@ export class Hud {
         ui.paused = false;
       },
     }, [icon("speed"), this.speedLabel]);
-    toolbar.append(this.undoButton, this.pauseButton, this.speedButton);
+    build.append(this.undoButton);
+    time.append(this.pauseButton, this.speedButton);
     this.clock = el("span", { className: "clock" });
     this.funds = el("button", {
       className: "funds",
@@ -259,7 +265,8 @@ export class Hud {
       title: "Towns connected, and time left before the deadline: tap to show or hide the goal checklist",
       onclick: () => this.foldGuide(!this.guideFolded),
     });
-    toolbar.append(this.clock, this.funds, this.goalChip);
+    time.append(this.clock);
+    company.append(this.funds, this.goalChip);
 
     const fileInput = el("input", {
       type: "file",
@@ -303,7 +310,7 @@ export class Hud {
       el("span", { className: "label" }, ["Game"]),
     ]);
     this.menuButton = menuButton;
-    toolbar.append(el("span", { className: "menu-anchor" }, [menuButton, menu]), fileInput);
+    company.append(el("span", { className: "menu-anchor" }, [menuButton, menu]), fileInput);
     document.addEventListener("pointerdown", (e) => {
       if (!menu.hidden && !(e.target instanceof Node && menuButton.parentElement!.contains(e.target))) menu.hidden = true;
     });

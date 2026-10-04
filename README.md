@@ -135,7 +135,7 @@ The **Game** menu holds Finances, Lines, Save, Export, Import, New game, New sce
 
 **Tour:** a new game opens with an eight-stop tour that highlights one part of the screen at a time (a town, the checklist, the tools, Undo, money and time, the clock, the Game menu). Once seen or skipped, later new games open with a one-card welcome instead. The game stays paused until the player starts the clock. The first time Signal, Business or Train is picked, a one-off card says what it is for. How to play (Game menu) has a short section on each part of the game, in showcases too. Pointers and the tour live in `src/ui/coach.ts`.
 
-**Toolbar:** one row on an iPad in landscape; the current tool's choices (kind of station, train model and cars, kind of business) appear in a small bar under it.
+**Toolbar:** three glass islands across the top, on one row on an iPad in landscape: **Build** on the left (the tools as one segmented control, and Undo), **Time** in the middle (pause or resume, speed and the clock in one pill) and the **Company** on the right (money, the goal and the Game menu). The current tool's choices (kind of station, train model and cars, kind of business) appear in a small bar under Build.
 
 **Look:** the HUD's colours, radii, shadows and frosted-glass surfaces are CSS variables at the top of `src/style.css`; the font is Inter (Google Fonts, falling back to the system font). Tools and controls carry line icons from `src/ui/icons.ts`, drawn in the button's text colour; on touch screens each tool shows its icon over a small label.
 
