@@ -1,7 +1,7 @@
 import type { Dir } from "../sim/dir";
 import { BUILD_INTERVAL } from "../sim/growth";
 import { FACTORY_OUTPUT, OFF_MAP_MINUTES, STOCKPILE_CAPACITY } from "../sim/industry";
-import { MINUTES_PER_DAY, MONTHS, YEAR_DAYS, dayName, formatClock, formatDateTime, minuteOfDay, parseDepartures, yearOf } from "../sim/time";
+import { MINUTES_PER_DAY, MONTHS, YEAR_DAYS, dayName, departuresEvery, formatClock, formatDateTime, minuteOfDay, parseDepartures, yearOf } from "../sim/time";
 import { type FreightAction, MAX_CARS, type Train, type TrainKind, cargoCapacity } from "../sim/train";
 import { COSTS, type GoalStatus, type Station, type StopInput, type World, trainCost, trainRefund } from "../sim/world";
 import { type Controller, STATION_TURNS, type Tool, type UiState } from "./controller";
@@ -1196,6 +1196,21 @@ export class Hud {
         : []),
       rows,
       addStop,
+      ...(draft.length > 0 ? [this.everyPicker(draft, apply)] : []),
+      el("h3", {}, ["Line tools"]),
+      el("div", { className: "actions" }, [
+        el("button", {
+          title: "Run the timetable the other way round",
+          disabled: train.stops.length < 3,
+          onclick: () => {
+            const result = this.world.reverseTimetable(train.id);
+            if (!result.ok) this.controller.refuse(result.reason);
+            else this.controller.say(`${train.name} now runs the other way round`);
+          },
+        }, ["⇄ Reverse"]),
+        this.copyButton(train, false),
+        this.copyButton(train, true),
+      ]),
       el("div", { className: "actions" }, [
         el("button", {
           className: "danger",
@@ -1207,6 +1222,42 @@ export class Hud {
         }, [this.world.money === null ? "Remove train" : `Sell train (${formatMoney(trainRefund(train.cars, train.model))})`]),
       ]),
     );
+  }
+
+  /** Buys another train like `train` on its line, the same way round or the other way from the far end. */
+  private copyButton(train: Train, opposite: boolean): HTMLButtonElement {
+    const price = this.world.money === null ? "" : ` (${formatMoney(trainCost(train.cars, train.model))})`;
+    return el("button", {
+      title: opposite
+        ? "Another train like this one, starting from the far end and running the other way: with a passing loop and signals, the two pass each other"
+        : "Another train like this one, on the same timetable",
+      disabled: train.stops.length === 0 || train.railway,
+      onclick: () => {
+        const result = this.world.copyTrain(train.id, opposite);
+        if (!result.ok) {
+          this.controller.refuse(result.reason);
+          return;
+        }
+        const at = this.world.stations.get(this.world.stationOf[result.value.path[0]!.tile]!)?.name ?? "its first stop";
+        this.controller.say(`${result.value.name} starts from ${at}${opposite ? ", the other way round" : ""}`);
+        this.controller.sound.play("train");
+        this.controller.select({ kind: "train", id: result.value.id });
+      },
+    }, [`${opposite ? "Copy, other way" : "Copy train"}${price}`]);
+  }
+
+  /** "Leave every …": fills the first stop's departure times through the day. */
+  private everyPicker(draft: Array<{ departures: string }>, apply: () => void): HTMLElement {
+    const pick = el("select", { title: "Departures from the first stop" }, [
+      el("option", { value: "" }, ["Leave when ready"]),
+      ...[20, 30, 60, 120].map((m) => el("option", { value: String(m) }, [`Leave every ${m < 60 ? `${m} min` : `${m / 60} h`}`])),
+    ]);
+    pick.onchange = () => {
+      const every = Number(pick.value);
+      draft[0]!.departures = every > 0 ? departuresEvery(6 * 60, every, 23 * 60).map(formatClock).join(", ") : "";
+      apply();
+    };
+    return el("div", { className: "field-row" }, [el("label", {}, ["First stop"]), pick]);
   }
 
   private buildStationPanel(id: number): void {

@@ -1306,6 +1306,55 @@ export class World implements TrainWorld {
     return ok(refund);
   }
 
+  /**
+   * A timetable run the other way round: the same first stop, then the rest in reverse. An
+   * out-and-back timetable (A, B, C, B) stays as it is; a loop (A, B, C) becomes A, C, B.
+   */
+  static reversedStops(stops: readonly Stop[]): Stop[] {
+    return stops.length < 2 ? stops.map((s) => ({ ...s })) : [stops[0]!, ...stops.slice(1).reverse()].map((s) => ({ ...s, departures: [...s.departures] }));
+  }
+
+  /** Sends a train round its timetable the other way. */
+  reverseTimetable(trainId: number): Result {
+    const train = this.trains.find((t) => t.id === trainId);
+    if (!train) return fail("No such train");
+    if (train.stops.length < 3) return fail("Only a timetable of three or more stops runs differently the other way round");
+    return this.setTimetable(trainId, World.reversedStops(train.stops));
+  }
+
+  /**
+   * Buys another train like this one, with the same timetable or, with `opposite`, the same one run
+   * the other way from its far end, so the two meet along the line (at a passing loop, with signals).
+   * It is placed at the first of the timetable's stops, in that order, with a free platform.
+   */
+  copyTrain(trainId: number, opposite = false): Result<Train> {
+    const source = this.trains.find((t) => t.id === trainId);
+    if (!source) return fail("No such train");
+    if (source.railway) return fail(`${source.name} belongs to the railway`);
+    if (source.stops.length === 0) return fail(`${source.name} has no timetable to copy`);
+    let stops = source.stops.map((s) => ({ ...s, departures: [...s.departures] }));
+    if (opposite) {
+      // From the far end: halfway round the timetable, heading back the way the original came.
+      const far = Math.floor(stops.length / 2);
+      stops = World.reversedStops([...stops.slice(far), ...stops.slice(0, far)]);
+    }
+    let reason = "No platform on its timetable is free to start a train from";
+    for (let i = 0; i < stops.length; i++) {
+      const station = this.stations.get(stops[i]!.stationId);
+      if (!station || station.kind !== source.kind) continue;
+      const why = this.checkTrain(station.id, source.cars, source.kind, source.model);
+      if (why) {
+        reason = why;
+        continue;
+      }
+      const train = unwrapResult(this.addTrain(station.id, source.cars, source.kind, source.model));
+      const timetable = this.setTimetable(train.id, [...stops.slice(i), ...stops.slice(0, i)]);
+      if (!timetable.ok) return timetable;
+      return ok(train);
+    }
+    return fail(reason);
+  }
+
   /** Replaces a train's timetable and sends it towards the first stop. */
   setTimetable(trainId: number, stops: readonly StopInput[]): Result {
     const train = this.trains.find((t) => t.id === trainId);
@@ -1975,4 +2024,9 @@ export class World implements TrainWorld {
 
 export function axisOf(d: Dir): Axis {
   return d === E || d === opposite(E) ? "x" : "y";
+}
+
+function unwrapResult<T>(result: Result<T>): T {
+  if (!result.ok) throw new Error(result.reason);
+  return result.value;
 }

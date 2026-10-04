@@ -156,6 +156,7 @@ Every train is one of these models (`src/sim/models.ts`). Pick the model next to
 
 ## How trains behave
 
+- **Line tools** in a train's panel: **⇄ Reverse** runs its timetable the other way round (same first stop, the rest reversed; an out-and-back timetable is unchanged); **Copy train** buys another like it on the same timetable, starting from the first of its stops with a free platform; **Copy, other way** starts the copy from the far end, running back the way the first came, for two trains passing at a loop; **First stop: Leave every…** fills the first stop's departures every 20 minutes to 2 hours from 06:00 to 23:00. Copies can be undone.
 - A timetable is a looping list of stops. At each stop the train waits at least its *dwell*, then leaves at the next listed departure time (`HH:MM`, comma separated), or immediately if none are listed.
 - Trains stop with the head at the far end of the platform. They reverse only when standing still: at a platform end or a buffer stop. The router plans those reversals itself.
 - A train cannot enter a tile another train is on. Two trains meeting head-on on single track wait forever, as in A-Train. The panel reports it as a deadlock. Fix it with a passing loop with signals, or by changing a timetable.

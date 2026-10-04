@@ -63,3 +63,14 @@ export function nextDeparture(earliest: number, departures: readonly number[]): 
   const sameDay = departures.find((d) => d >= offset);
   return sameDay !== undefined ? dayStart + sameDay : dayStart + MINUTES_PER_DAY + first;
 }
+
+/**
+ * Departure times every `every` minutes from `first` up to and including `last` (minutes of the
+ * day): `departuresEvery(360, 60, 1380)` is 06:00, 07:00, … 23:00.
+ */
+export function departuresEvery(first: number, every: number, last: number): number[] {
+  const times: number[] = [];
+  if (every <= 0) return times;
+  for (let t = first; t <= last && t < MINUTES_PER_DAY; t += every) times.push(t);
+  return times;
+}
