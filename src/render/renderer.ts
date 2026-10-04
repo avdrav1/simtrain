@@ -30,6 +30,9 @@ export interface Overlay {
 
 type Pt = { x: number; y: number };
 
+/** Zoomed out beyond this, town names stop shrinking; beyond the second, station names are hidden. */
+const LABEL_ZOOM = 0.6;
+const STATION_LABEL_ZOOM = 0.3;
 /** Tiles along each side of a block of the map, drawn and shown on its own. */
 const CHUNK = 16;
 /** Pixels the tallest thing on a tile (a city block, a chimney) may stand above it. */
@@ -181,6 +184,9 @@ export class Renderer {
   private drawnBuildings = -1;
   /** The selection changed: only the stations, which show the selected one, need drawing again. */
   private selectionDirty = false;
+  /** Town names keep a readable size however far out the map is zoomed; station names hide when far out. */
+  private townLabels: Text[] = [];
+  private stationLabels: Text[] = [];
   /** Stockpile labels under each freight station; their text follows the stock every frame. */
   private stockLabels: Array<{ station: Station; label: Text }> = [];
 
@@ -282,6 +288,10 @@ export class Renderer {
     this.drawSignals();
     this.drawOverlay(overlay);
     this.drawTrains(overlay.selectedTrainId);
+    const zoom = this.camera.scale.x || 1;
+    const grow = zoom < LABEL_ZOOM ? LABEL_ZOOM / zoom : 1;
+    for (const label of this.townLabels) if (label.scale.x !== grow) label.scale.set(grow);
+    for (const label of this.stationLabels) label.visible = zoom >= STATION_LABEL_ZOOM;
     for (const { station, label } of this.stockLabels) {
       const text = `${station.stock} t`;
       if (label.text !== text) label.text = text;
@@ -445,6 +455,8 @@ export class Renderer {
   private drawStations(selectedId: number | null): void {
     const g = this.stationLayer.clear();
     for (const label of this.labelLayer.removeChildren()) label.destroy();
+    this.townLabels = [];
+    this.stationLabels = [];
     this.stockLabels = [];
     for (const factory of this.world.factories) {
       const anchor = toScreen(factory.x + FACTORY_SIZE / 2, factory.y + FACTORY_SIZE / 2);
@@ -455,6 +467,7 @@ export class Renderer {
       label.anchor.set(0.5, 1);
       label.position.set(anchor.x, anchor.y - 50);
       this.labelLayer.addChild(label);
+      this.stationLabels.push(label);
     }
     const connected = new Set(this.world.goal?.connected ?? []);
     for (const town of this.world.towns) {
@@ -473,6 +486,7 @@ export class Renderer {
       label.anchor.set(0.5, 1);
       label.position.set(anchor.x, anchor.y - 34);
       this.labelLayer.addChild(label);
+      this.townLabels.push(label);
     }
     /** Screen boxes of the station names placed so far. */
     const placed: Array<{ x0: number; x1: number; y0: number; y1: number }> = [];

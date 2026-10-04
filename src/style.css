@@ -1624,3 +1624,50 @@ button.primary:hover {
 .modal .star-list li.met {
   color: var(--text);
 }
+
+/* ---- Overview map, bottom right ---- */
+
+.overview {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  background: var(--surface);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.overview canvas {
+  display: block;
+  touch-action: none;
+  cursor: pointer;
+}
+
+.overview-row {
+  display: flex;
+  gap: 6px;
+}
+
+.overview-row select {
+  flex: 1;
+  min-width: 0;
+}
+
+.overview-row button {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+/* A panel open on a screen this narrow covers the corner: the overview steps aside. */
+@media (max-width: 1500px) {
+  .panel-open .overview {
+    display: none;
+  }
+}

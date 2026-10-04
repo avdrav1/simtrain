@@ -30,6 +30,7 @@ import { MODELS, type ModelId, defaultModel, modelSummary, modelsOf } from "../s
 import { BUSINESSES, BUSINESS_KINDS, type BusinessKind } from "../sim/business";
 import { type IconName, icon } from "./icons";
 import { type Series, chart } from "./chart";
+import { Overview } from "./overview";
 import { ageYears, reliability, wearFactor } from "../sim/wear";
 import { CAMPAIGN, STAR_FUNDS_SHARE, campaignStars } from "../sim/campaign";
 import { campaignProgress, levelOpen, nextLevel, recordStars, starText } from "./progress";
@@ -168,6 +169,7 @@ export class Hud {
   private addStopButton: HTMLButtonElement | null = null;
   private readonly menuButton: HTMLButtonElement;
   private shownMessage: unknown = null;
+  private readonly overview: Overview;
   /** Each train's breakdown last told about, so each is told once. */
   private readonly seenBreakdowns = new Map<number, number>();
   private readonly muteItem: HTMLButtonElement;
@@ -339,6 +341,7 @@ export class Hud {
       ]),
       heading("Settings"),
       toggle("Night shading", "Darken the map at night, or keep it light all day", actions.nightShading(), () => actions.toggleNight()),
+      toggle("Overview map", "A small map of the whole world in the corner, to jump around it", Overview.wanted(world), () => this.overview.toggle()),
       this.muteItem,
       heading("Help"),
       menuItem("How to play", "The goal, controls and rules", () => this.showIntro()),
@@ -361,7 +364,8 @@ export class Hud {
     this.guide = el("div", { className: "guide" });
     this.guideFolded = readFolded();
     this.root = root;
-    root.append(toolbar, this.toolOptions, el("div", { className: "main" }, [this.guide, this.panel]), this.hint, this.message, this.modal);
+    this.overview = new Overview(world, controller);
+    root.append(toolbar, this.toolOptions, el("div", { className: "main" }, [this.guide, this.panel]), this.hint, this.message, this.overview.element, this.modal);
     this.coach = new Coach(root);
     this.seenGoalStatus = world.goal?.status ?? null;
     this.seenBankruptAt = world.bankruptAt;
@@ -639,6 +643,9 @@ export class Hud {
         ]),
         more("Years and tax", [
           "Each game day counts as a month. At the end of December the year's books close: a report shows how you did, and 30% of a profitable year's running profit goes in tax. Finances shows the year so far and past years.",
+        ]),
+        more("Map sizes and getting around", [
+          "New game… offers Small, Normal, Large and Huge maps: from 3 towns to 12, with longer to link them up on a bigger map. On a big map the overview in the corner shows all of it: tap or drag on it to look somewhere else, pick a town to go straight there, or press Whole map to zoom right out. Turn it on or off under Settings in the Game menu.",
         ]),
         more("Undo, and night", [
           "Undo (or U) takes back the last thing you built, with all the money back, within two game hours and while it is unused.",
@@ -1232,6 +1239,7 @@ export class Hud {
 
     this.syncPanel();
     this.syncGuide();
+    this.overview.update();
     this.root.classList.toggle("panel-open", !this.panel.hidden);
     this.coach.update(this.pointer());
   }

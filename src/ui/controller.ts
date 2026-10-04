@@ -42,7 +42,10 @@ export interface UiState {
   hint: string | null;
 }
 
+/** The furthest out you can zoom on a normal map; on a bigger one, far enough to see all of it. */
 const MIN_ZOOM = 0.35;
+/** Screen pixels of the map that always stay in view, however far it is dragged. */
+const KEEP_IN_VIEW = 120;
 const MAX_ZOOM = 2.5;
 const PAN_SPEED = 700;
 /** Grid distance within which a click picks a train car. */
@@ -105,6 +108,21 @@ export class Controller {
     this.renderer.camera.position.set(this.canvas.clientWidth / 2 - p.x * s, this.canvas.clientHeight / 2 - p.y * s);
   }
 
+  /** The corners of the screen, in grid coordinates (may lie off the map): what the overview outlines. */
+  viewCorners(): Array<{ x: number; y: number }> {
+    const w = this.canvas.clientWidth;
+    const h = this.canvas.clientHeight;
+    return [
+      [0, 0],
+      [w, 0],
+      [w, h],
+      [0, h],
+    ].map(([x, y]) => {
+      const p = this.renderer.camera.toLocal({ x: x!, y: y! });
+      return toGrid(p.x, p.y);
+    });
+  }
+
   /** Where a grid point is on screen, in client pixels. */
   screenPoint(gx: number, gy: number): { x: number; y: number } {
     const rect = this.canvas.getBoundingClientRect();
@@ -133,7 +151,7 @@ export class Controller {
     this.sound.play("error");
   }
 
-  /** Per-frame work: keyboard panning. */
+  /** Per-frame work: keyboard panning, and keeping some of the map in view. */
   update(dtSeconds: number): void {
     const cam = this.renderer.camera.position;
     const d = PAN_SPEED * dtSeconds;
@@ -141,6 +159,38 @@ export class Controller {
     if (this.keys.has("ArrowRight")) cam.x -= d;
     if (this.keys.has("ArrowUp")) cam.y += d;
     if (this.keys.has("ArrowDown")) cam.y -= d;
+    this.keepInView();
+  }
+
+  /** The map's extent in the camera's own pixels: the whole diamond. */
+  private mapBounds(): { left: number; right: number; top: number; bottom: number } {
+    const { width, height } = this.world;
+    return { left: toScreen(0, height).x, right: toScreen(width, 0).x, top: toScreen(0, 0).y, bottom: toScreen(width, height).y };
+  }
+
+  /** As far out as zooming goes: MIN_ZOOM, or out to the whole map where that is further. */
+  minZoom(): number {
+    const b = this.mapBounds();
+    const fit = 0.92 * Math.min(this.canvas.clientWidth / (b.right - b.left), this.canvas.clientHeight / (b.bottom - b.top));
+    return Math.min(MIN_ZOOM, fit);
+  }
+
+  /** Stops the map being dragged out of sight: a strip of it always stays on screen. */
+  private keepInView(): void {
+    const cam = this.renderer.camera;
+    const s = cam.scale.x;
+    const b = this.mapBounds();
+    const w = this.canvas.clientWidth;
+    const h = this.canvas.clientHeight;
+    const keep = Math.min(KEEP_IN_VIEW, w / 2, h / 2);
+    cam.x = Math.min(w - keep - b.left * s, Math.max(keep - b.right * s, cam.x));
+    cam.y = Math.min(h - keep - b.top * s, Math.max(keep - b.bottom * s, cam.y));
+  }
+
+  /** Zooms out to show the whole map. */
+  showWholeMap(): void {
+    this.renderer.camera.scale.set(this.minZoom());
+    this.centerOn(this.world.width / 2, this.world.height / 2);
   }
 
   overlay(): Overlay {
@@ -582,7 +632,7 @@ export class Controller {
     const rect = this.canvas.getBoundingClientRect();
     const screen = { x: clientX - rect.left, y: clientY - rect.top };
     const before = cam.toLocal(screen);
-    const scale = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, cam.scale.x * factor));
+    const scale = Math.min(MAX_ZOOM, Math.max(this.minZoom(), cam.scale.x * factor));
     cam.scale.set(scale);
     cam.position.set(screen.x - before.x * scale, screen.y - before.y * scale);
   }
