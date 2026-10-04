@@ -918,6 +918,10 @@ button.primary:hover {
   .panel-open .guide .guide-foot {
     display: none;
   }
+
+  .panel.wide {
+    max-height: 100%;
+  }
 }
 
 /* ---- tour and pointers ---- */
