@@ -6,12 +6,14 @@ Read `README.md` for the game rules, controls and code layout. This file covers 
 
 Players read **https://simtrain.pages.dev/notes**, built from `notes/index.html`. Whenever a change is committed, pushed or deployed, check whether a player would notice it. If so, the release notes must say so in the same commit:
 
-1. Add an `<article>` at the **top** of `notes/index.html`, above the previous newest entry, in the existing format:
-   - a short plain-language title (what the player gets, not what the code does);
-   - `<time datetime="YYYY-MM-DD">` with the release date;
+1. Entries are grouped by day. The newest day is a `<section class="day latest">` headed `<h2><time datetime="YYYY-MM-DD">4 October 2026</time></h2>`, shown open; every earlier day is a folded `<details class="day">` whose `<summary>` holds the `<time>`, a one-line `<span class="day-sum">` saying what that day brought (in player terms, not a list of every title), a `<span class="day-count">N updates</span>`, and, if any update that day reset saves, `<span class="saves reset">Saved games reset</span>`.
+   - **Same day as the newest group:** add an `<article>` at the top of that section.
+   - **A new day:** turn the current `latest` section into a folded `<details class="day">` (write its summary line and count), then start a new `latest` section above it.
+2. Each `<article>` is **one deploy**, in the existing format:
+   - an `<h3>` title in plain language (what the player gets, not what the code does);
    - bullets on what changed in the game, written for someone playing it: no file names, functions, or internal terms;
    - the saves tag: `<span class="saves kept">Your saved game carries over</span>`, or, if `SAVE_VERSION` in `src/sim/save.ts` went up, `<span class="saves reset">Saved games from before this update can't be continued; you'll start a new map</span>`.
-2. Several changes shipped in one deploy share one entry. A fix for something already in the notes gets its own short entry saying what now works.
+   Several changes shipped in one deploy (including several branches merged at once) share one article. A fix for something already in the notes gets its own short article saying what now works.
 3. Update the "Next up" footer if the roadmap in `README.md` moved on.
 4. Purely internal changes (refactors, tests, tooling) need no entry.
 

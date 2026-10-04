@@ -66,16 +66,70 @@
         background: #232d35;
       }
 
-      article h2 {
+      article h3 {
         margin: 0;
         font-size: 20px;
       }
 
-      time {
-        display: block;
-        margin-bottom: 8px;
+      .day {
+        margin-bottom: 28px;
+      }
+
+      .day > h2 {
+        margin: 0 0 12px;
+        font-size: 15px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        opacity: 0.7;
+      }
+
+      details.day > summary {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 4px 12px;
+        padding: 14px 22px;
+        border-radius: 8px;
+        background: #1f282f;
+        border: 1px solid #2c3842;
+        cursor: pointer;
+        list-style: none;
+      }
+
+      details.day > summary::-webkit-details-marker {
+        display: none;
+      }
+
+      details.day > summary::before {
+        content: "▸";
+        opacity: 0.6;
+      }
+
+      details.day[open] > summary {
+        margin-bottom: 12px;
+      }
+
+      details.day[open] > summary::before {
+        content: "▾";
+      }
+
+      details.day > summary time {
+        font-weight: 600;
+      }
+
+      .day-sum {
+        flex: 1 1 260px;
+        opacity: 0.85;
+      }
+
+      .day-count {
         font-size: 14px;
-        opacity: 0.65;
+        opacity: 0.6;
+      }
+
+      details.day > summary .saves {
+        margin-top: 0;
       }
 
       article p {
@@ -123,787 +177,754 @@
         <a class="play" href="/">Play SimTrain</a>
       </header>
       <p class="intro">
-        Every update to the game, newest first. Each one says whether your saved game carries over or whether
-        you'll start a fresh map.
+        Every update to the game, newest first, grouped by day: the latest day is open, and earlier days fold
+        away (tap one to open it). Each update says whether your saved game carries over or whether you'll start
+        a fresh map.
       </p>
 
-      <article>
-        <h2>Changing trains, wearing out, and a fairer economy</h2>
-        <time datetime="2026-10-04">4 October 2026</time>
-        <ul>
-          <li>
-            Passengers can now change trains once. If one of your lines and another both call at the same
-            station, riders travel between towns that no single train links, changing there. Each leg pays its
-            own fare, so a hub town can link up a whole network. Fewer people make a journey with a change than
-            a direct one. A station's panel shows where its riders will change.
-          </li>
-          <li>
-            Trains wear out. Each year of age puts a train's running costs up, and older trains break down now
-            and then: a broken-down train stands where it is for an hour and a half and holds up the line behind
-            it. A train's panel shows its age and how reliable it is. Overhaul it from the Tools tab to make it
-            as good as new.
-          </li>
-          <li>
-            Money no longer runs away once your network is busy. Fares, freight pay and running costs are all
-            lower, so a train takes longer to pay for itself, and big towns send fewer riders per head than small
-            ones. A busy railway still makes good money, but growing it now takes planning.
-          </li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
+      <section class="day latest">
+        <h2><time datetime="2026-10-04">4 October 2026</time></h2>
+          <article>
+            <h3>Changing trains, wearing out, and a fairer economy</h3>
+            <ul>
+              <li>
+                Passengers can now change trains once. If one of your lines and another both call at the same
+                station, riders travel between towns that no single train links, changing there. Each leg pays its
+                own fare, so a hub town can link up a whole network. Fewer people make a journey with a change than
+                a direct one. A station's panel shows where its riders will change.
+              </li>
+              <li>
+                Trains wear out. Each year of age puts a train's running costs up, and older trains break down now
+                and then: a broken-down train stands where it is for an hour and a half and holds up the line behind
+                it. A train's panel shows its age and how reliable it is. Overhaul it from the Tools tab to make it
+                as good as new.
+              </li>
+              <li>
+                Money no longer runs away once your network is busy. Fares, freight pay and running costs are all
+                lower, so a train takes longer to pay for itself, and big towns send fewer riders per head than small
+                ones. A busy railway still makes good money, but growing it now takes planning.
+              </li>
+            </ul>
+            <span class="saves kept">Your saved game carries over</span>
+          </article>
 
-      <article>
-        <h2>A campaign of six maps</h2>
-        <time datetime="2026-10-04">4 October 2026</time>
-        <ul>
-          <li>
-            Game → New game… has a new Campaign choice: six maps that get harder, from three towns with money to
-            spare to an island map on tight money. Everyone gets the same six maps.
-          </li>
-          <li>Win a map to open the next one. The list shows which maps are open and your best stars on each.</li>
-          <li>
-            Each win earns up to three stars: one for connecting every town, one for a full month to spare, and one
-            for finishing with no loan and at least a quarter of your starting money.
-          </li>
-          <li>When you win, go straight on to the next map or replay this one. If you lose, try it again.</li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
+          <article>
+            <h3>A campaign of six maps, and charts of your railway</h3>
+            <ul>
+              <li>
+                Game → New game… has a new Campaign choice: six maps that get harder, from three towns with money to
+                spare to an island map on tight money. Everyone gets the same six maps.
+              </li>
+              <li>Win a map to open the next one. The list shows which maps are open and your best stars on each.</li>
+              <li>
+                Each win earns up to three stars: one for connecting every town, one for a full month to spare, and one
+                for finishing with no loan and at least a quarter of your starting money.
+              </li>
+              <li>When you win, go straight on to the next map or replay this one. If you lose, try it again.</li>
+              <li>
+                Reports has a new History tab with charts: your cash and what the company is worth, each day's
+                profit, riders and tonnes carried, each town's population, and each of your trains' profit.
+              </li>
+              <li>Tap or point at a chart to read that day's numbers. Show the last 12 days or everything.</li>
+              <li>Charts start from the first midnight after this update, and keep the last ten years.</li>
+            </ul>
+            <span class="saves kept">Your saved game carries over</span>
+          </article>
 
-      <article>
-        <h2>Charts of how your railway is doing</h2>
-        <time datetime="2026-10-04">4 October 2026</time>
-        <ul>
-          <li>
-            Reports has a new History tab with charts: your cash and what the company is worth, each day's
-            profit, riders and tonnes carried, each town's population, and each of your trains' profit.
-          </li>
-          <li>Tap or point at a chart to read that day's numbers. Show the last 12 days or everything.</li>
-          <li>Charts start from the first midnight after this update, and keep the last ten years.</li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
+          <article>
+            <h3>Clearer panels and a shorter Game menu</h3>
+            <ul>
+              <li>
+                A train's panel now has three tabs: Overview, Timetable and Tools. Overview opens with four tiles
+                (riders, profit, how full it runs, and the wait), and a badge by the train's name says how its line is
+                doing at a glance.
+              </li>
+              <li>
+                Reports brings Finances, Lines and past years together in one panel, with a tab for each. Years lists
+                every year's profit, tax, net worth, riders and targets; tap one to see its report card again.
+              </li>
+              <li>
+                The Game menu is shorter. New game… picks the kind of game and map, Reports opens the panel above, Export
+                and Import sit beside Save, Night shading and Sound are switches, and How to play and the tour are under
+                Help.
+              </li>
+              <li>
+                Messages now stack in the bottom-left corner and fade after a few seconds. When something can't be built
+                the message is red.
+              </li>
+            </ul>
+            <span class="saves kept">Your saved game carries over</span>
+          </article>
 
-      <article>
-        <h2>Clearer panels and a shorter Game menu</h2>
-        <time datetime="2026-10-04">4 October 2026</time>
-        <ul>
-          <li>
-            A train's panel now has three tabs: Overview, Timetable and Tools. Overview opens with four tiles
-            (riders, profit, how full it runs, and the wait), and a badge by the train's name says how its line is
-            doing at a glance.
-          </li>
-          <li>
-            Reports brings Finances, Lines and past years together in one panel, with a tab for each. Years lists
-            every year's profit, tax, net worth, riders and targets; tap one to see its report card again.
-          </li>
-          <li>
-            The Game menu is shorter. New game… picks the kind of game and map, Reports opens the panel above, Export
-            and Import sit beside Save, Night shading and Sound are switches, and How to play and the tour are under
-            Help.
-          </li>
-          <li>
-            Messages now stack in the bottom-left corner and fade after a few seconds. When something can't be built
-            the message is red.
-          </li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
+          <article>
+            <h3>A tidier top bar</h3>
+            <ul>
+              <li>
+                The top bar is now three groups. Building is on the left: your tools and Undo. Time is in the middle:
+                pause, speed and the clock in one pill. Your company is on the right: money, the goal and the Game
+                menu.
+              </li>
+              <li>On an iPad, Undo shows just its arrow, to leave room for everything on one row.</li>
+            </ul>
+            <span class="saves kept">Your saved game carries over</span>
+          </article>
 
-      <article>
-        <h2>A tidier top bar</h2>
-        <time datetime="2026-10-04">4 October 2026</time>
-        <ul>
-          <li>
-            The top bar is now three groups. Building is on the left: your tools and Undo. Time is in the middle:
-            pause, speed and the clock in one pill. Your company is on the right: money, the goal and the Game
-            menu.
-          </li>
-          <li>On an iPad, Undo shows just its arrow, to leave room for everything on one row.</li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
+          <article>
+            <h3>A fresh look</h3>
+            <ul>
+              <li>
+                The toolbar, panels and checklist have a cleaner, more modern look: frosted-glass panels over the map,
+                rounder corners, a crisper font and clearer headings.
+              </li>
+              <li>
+                Every tool has its own icon, and the tools sit together as one group, with the one you're using lit up
+                in blue. Undo, pause, speed and the Game menu have icons too.
+              </li>
+              <li>
+                Money and the goal show as rounded chips, and yearly targets show as a simple list you tick off. The
+                Game menu now opens above any open panel.
+              </li>
+            </ul>
+            <span class="saves kept">Your saved game carries over</span>
+          </article>
 
-      <article>
-        <h2>A fresh look</h2>
-        <time datetime="2026-10-04">4 October 2026</time>
-        <ul>
-          <li>
-            The toolbar, panels and checklist have a cleaner, more modern look: frosted-glass panels over the map,
-            rounder corners, a crisper font and clearer headings.
-          </li>
-          <li>
-            Every tool has its own icon, and the tools sit together as one group, with the one you're using lit up
-            in blue. Undo, pause, speed and the Game menu have icons too.
-          </li>
-          <li>
-            Money and the goal show as rounded chips, and yearly targets show as a simple list you tick off. The
-            Game menu now opens above any open panel.
-          </li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
+          <article>
+            <h3>Yearly targets, line tools, a tidier toolbar and a balance pass</h3>
+            <ul>
+              <li>
+                Towns send a little fewer riders each hour, and riders wait 5 hours before giving up instead of 4. Busy
+                cities are easier to serve well. Developed showcases now mostly sit at Fair or Good service instead of
+                Poor.
+              </li>
+              <li>Offices take more rent from big towns, so they pay for themselves in about two weeks of game time.</li>
+              <li>
+                The yearly net worth target now keeps up with how fast your company is earning, so a booming railway
+                gets a target worth reaching for.
+              </li>
+              <li>Fares and the money you start with are unchanged, and every map can still be won.</li>
+              <li>
+                Once you've connected the towns, every year brings three targets: grow your company's net worth, keep
+                every town you serve at Fair service or better, and carry more riders than last year.
+              </li>
+              <li>
+                The checklist shows how you're doing as the year goes on. At the end of December the annual report
+                gives you a star for each target met.
+              </li>
+              <li>Showcases with money have targets from the start.</li>
+              <li>
+                A train's panel has new line tools. Copy train buys another train just like it, on the same timetable,
+                starting from a free platform on its line.
+              </li>
+              <li>
+                Copy, other way starts the new train from the far end of the line, running back towards the first, so
+                with a passing loop and signals the two pass each other.
+              </li>
+              <li>Reverse sends a train round its timetable the other way.</li>
+              <li>
+                Leave every… fills in departure times from the first stop, every 20 minutes up to every 2 hours, through
+                the day.
+              </li>
+              <li>
+                The toolbar fits on one row on an iPad. Each tool's choices, like the kind of train or business, now
+                appear in a small bar underneath while that tool is picked.
+              </li>
+              <li>
+                One speed button steps through 1×, 2×, 4× and 8×. Sound on or off has moved into the Game menu (M still
+                works). The clock turns amber in the rush hours.
+              </li>
+              <li>
+                The tour now shows Undo and mentions signals and businesses. The first time you pick Signal, Business
+                or Train, a short card explains it.
+              </li>
+              <li>
+                How to play covers signals, train models, destinations and rush hours, businesses, bridges, years and
+                tax, Undo and night shading, and now opens in showcases too.
+              </li>
+            </ul>
+            <span class="saves kept">Your saved game carries over</span>
+          </article>
 
-      <article>
-        <h2>A balance pass: calmer platforms, better offices, fairer targets</h2>
-        <time datetime="2026-10-04">4 October 2026</time>
-        <ul>
-          <li>
-            Towns send a little fewer riders each hour, and riders wait 5 hours before giving up instead of 4. Busy
-            cities are easier to serve well. Developed showcases now mostly sit at Fair or Good service instead of
-            Poor.
-          </li>
-          <li>Offices take more rent from big towns, so they pay for themselves in about two weeks of game time.</li>
-          <li>
-            The yearly net worth target now keeps up with how fast your company is earning, so a booming railway
-            gets a target worth reaching for.
-          </li>
-          <li>Fares and the money you start with are unchanged, and every map can still be won.</li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
+          <article>
+            <h3>Undo, a clearer track preview, and island maps on request</h3>
+            <ul>
+              <li>
+                A new Undo button (or press U, or Ctrl/⌘+Z) takes back the last thing you built: track, a station, a
+                signal, a business or a train, with all your money back. It works on things built in the last two game
+                hours, before they're in use.
+              </li>
+              <li>
+                Laying track is easier to see: while you drag, the line shows in white over grass and woods, amber where
+                it will bridge water, and red where it can't go, with the cost (or the reason) right beside it.
+              </li>
+              <li>
+                Showcases now keep maps with a town on an island, bridges and all. Before, they always picked a map
+                without one.
+              </li>
+              <li>
+                Want a bridge? Choose Island town in the New scenario dialog, for a game or a showcase, and you'll get a
+                map with a town across the water.
+              </li>
+            </ul>
+            <span class="saves kept">Your saved game carries over</span>
+          </article>
 
-      <article>
-        <h2>Yearly targets</h2>
-        <time datetime="2026-10-04">4 October 2026</time>
-        <ul>
-          <li>
-            Once you've connected the towns, every year brings three targets: grow your company's net worth, keep
-            every town you serve at Fair service or better, and carry more riders than last year.
-          </li>
-          <li>
-            The checklist shows how you're doing as the year goes on. At the end of December the annual report
-            gives you a star for each target met.
-          </li>
-          <li>Showcases with money have targets from the start.</li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
+          <article>
+            <h3>Bridges, and closing the books every year</h3>
+            <ul>
+              <li>
+                You can now lay track across water: drag it straight over from one bank to the other. Each span of bridge
+                costs $40,000 and a little more upkeep than track on land.
+              </li>
+              <li>
+                Bridges run straight from land to land. Track can't turn, end or branch on the water, and stations,
+                signals and businesses go on land.
+              </li>
+              <li>
+                On some new maps one town stands on an island close to the shore, so you'll need a bridge to reach it.
+                The money you start with allows for it. Games you've already started keep their map.
+              </li>
+              <li>
+                Each game day now counts as a month, twelve to a year. The clock shows the month and year, like
+                "Mar, Year 1 08:00", and goal deadlines and new train models are given as months.
+              </li>
+              <li>
+                At the end of December the year's books close. A report shows what you took in and spent, your profit,
+                your company's net worth, riders and freight carried, how the towns grew, and your best and weakest
+                lines.
+              </li>
+              <li>
+                Profitable years pay 30% of their profit in tax, charged on New Year's Day. Spending on your network
+                before the year ends keeps more of your money working.
+              </li>
+              <li>
+                Finances has a column for the year so far, a list of past years (tap one to see its report again), and
+                each of your businesses with what it earned today, yesterday and this year, and what it's worth.
+              </li>
+            </ul>
+            <span class="saves kept">Your saved game carries over</span>
+          </article>
 
-      <article>
-        <h2>Line tools: copy, reverse, and regular departures</h2>
-        <time datetime="2026-10-04">4 October 2026</time>
-        <ul>
-          <li>
-            A train's panel has new line tools. Copy train buys another train just like it, on the same timetable,
-            starting from a free platform on its line.
-          </li>
-          <li>
-            Copy, other way starts the new train from the far end of the line, running back towards the first, so
-            with a passing loop and signals the two pass each other.
-          </li>
-          <li>Reverse sends a train round its timetable the other way.</li>
-          <li>
-            Leave every… fills in departure times from the first stop, every 20 minutes up to every 2 hours, through
-            the day.
-          </li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
+          <article>
+            <h3>Shops, hotels and offices</h3>
+            <ul>
+              <li>
+                A new Business tool (press H) lets your railway company buy a shop, a hotel or an office beside one of its
+                passenger stations. The land you can build on is shaded gold.
+              </li>
+              <li>
+                Businesses earn every hour from the riders getting off at their station: shops from every rider, hotels
+                most from riders who came a long way, and offices from riders plus rent from a big town. They cost upkeep
+                even when nobody comes, and several of one kind at the same station share its riders.
+              </li>
+              <li>
+                Land value: a business is worth more as its town grows and is well served, and less if the town shrinks.
+                Tap one to see what it earns and what it's worth, and sell it whenever you like.
+              </li>
+              <li>Their earnings show as Businesses in your finances and count towards your profit.</li>
+              <li>Developed showcases start with a shop and a hotel by the biggest town's station.</li>
+            </ul>
+            <span class="saves kept">Your saved game carries over</span>
+          </article>
 
-      <article>
-        <h2>A tidier toolbar, and help for everything new</h2>
-        <time datetime="2026-10-04">4 October 2026</time>
-        <ul>
-          <li>
-            The toolbar fits on one row on an iPad. Each tool's choices, like the kind of train or business, now
-            appear in a small bar underneath while that tool is picked.
-          </li>
-          <li>
-            One speed button steps through 1×, 2×, 4× and 8×. Sound on or off has moved into the Game menu (M still
-            works). The clock turns amber in the rush hours.
-          </li>
-          <li>
-            The tour now shows Undo and mentions signals and businesses. The first time you pick Signal, Business
-            or Train, a short card explains it.
-          </li>
-          <li>
-            How to play covers signals, train models, destinations and rush hours, businesses, bridges, years and
-            tax, Undo and night shading, and now opens in showcases too.
-          </li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
+          <article>
+            <h3>Rush hours, destinations, and night falls</h3>
+            <ul>
+              <li>
+                Riders now come in waves: twice as many in the morning and evening rush hours (7 to 9 and 5 to 7), half
+                as many overnight. The clock says when it's rush hour.
+              </li>
+              <li>
+                Every rider wants to go to a particular town, one your trains link theirs to. Big towns and near ones draw
+                the most. Riders only get on a train that's heading for their town, ride past other stops, and pay by the
+                distance they actually travel, so longer trips pay more.
+              </li>
+              <li>
+                Tap a station to see who is waiting and where they want to go. A train that leaves full is only blamed
+                for riders it could have taken.
+              </li>
+              <li>
+                Night falls: the map slowly darkens through the evening, town windows light up, and it brightens again
+                at dawn. Turn it off with Night shading in the Game menu.
+              </li>
+              <li>Developed showcases now run Commuter trains, to carry their bigger crowds.</li>
+            </ul>
+            <span class="saves kept">Your saved game carries over</span>
+          </article>
+      </section>
 
-      <article>
-        <h2>Undo, a clearer track preview, and island maps on request</h2>
-        <time datetime="2026-10-04">4 October 2026</time>
-        <ul>
-          <li>
-            A new Undo button (or press U, or Ctrl/⌘+Z) takes back the last thing you built: track, a station, a
-            signal, a business or a train, with all your money back. It works on things built in the last two game
-            hours, before they're in use.
-          </li>
-          <li>
-            Laying track is easier to see: while you drag, the line shows in white over grass and woods, amber where
-            it will bridge water, and red where it can't go, with the cost (or the reason) right beside it.
-          </li>
-          <li>
-            Showcases now keep maps with a town on an island, bridges and all. Before, they always picked a map
-            without one.
-          </li>
-          <li>
-            Want a bridge? Choose Island town in the New scenario dialog, for a game or a showcase, and you'll get a
-            map with a town across the water.
-          </li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
+      <details class="day">
+        <summary>
+          <time datetime="2026-10-03">3 October 2026</time>
+          <span class="day-sum">Train models, signals and passing loops, line reports, scenarios, passengers and fares, interchanges, sound, the tour and iPad play</span>
+          <span class="day-count">11 updates</span>
+          <span class="saves reset">Saved games reset</span>
+        </summary>
+          <article>
+            <h3>Choose your trains</h3>
+            <ul>
+              <li>
+                Trains now come in models. Next to Passenger or Freight on the Train tool, pick a Local (the train you
+                know), a Commuter with room for 70 riders a car but a little slower, or an Express, much faster with
+                fewer seats, for long lines. For freight there's the Hauler and the slow but roomy Heavy hauler.
+              </li>
+              <li>
+                Bigger and faster trains cost more to buy and to run. The hint shows the price, seats or tonnes, speed
+                and running cost before you place one.
+              </li>
+              <li>
+                New models go on sale as the game goes on: the Commuter on Day 2, the Express on Day 3 and the Heavy
+                hauler on Day 4. In a showcase they're all on sale from the start.
+              </li>
+              <li>
+                Change model, in a train's panel, upgrades a train while it stands at a platform. You pay the new
+                train's price less half what the old one cost, and it keeps its cars and timetable.
+              </li>
+            </ul>
+            <span class="saves kept">Your saved game carries over</span>
+          </article>
 
-      <article>
-        <h2>Bridges, and towns across the water</h2>
-        <time datetime="2026-10-04">4 October 2026</time>
-        <ul>
-          <li>
-            You can now lay track across water: drag it straight over from one bank to the other. Each span of bridge
-            costs $40,000 and a little more upkeep than track on land.
-          </li>
-          <li>
-            Bridges run straight from land to land. Track can't turn, end or branch on the water, and stations,
-            signals and businesses go on land.
-          </li>
-          <li>
-            On some new maps one town stands on an island close to the shore, so you'll need a bridge to reach it.
-            The money you start with allows for it. Games you've already started keep their map.
-          </li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
+          <article>
+            <h3>Signals and passing loops</h3>
+            <ul>
+              <li>
+                A new Signal tool (press G) puts a signal on a straight piece of your track for $10,000. Trains wait at
+                a signal while the track beyond it has another train on it, and its lamp shows red.
+              </li>
+              <li>
+                Build a passing loop, a second track beside the line, longer than your trains, with a signal at each
+                end of each side. Trains meeting head-on then wait at the loop and pass each other instead of getting
+                stuck for good. Now you can run more than one train on a line.
+              </li>
+              <li>
+                A train waiting at a signal looks for another way round, so it takes the free side of the loop by
+                itself. Track without signals works exactly as before.
+              </li>
+              <li>
+                The showcases now have a passing loop halfway along the passenger line and two passenger trains, so
+                they carry about twice as many people.
+              </li>
+            </ul>
+            <span class="saves kept">Your saved game carries over</span>
+          </article>
 
-      <article>
-        <h2>Closing the books every year</h2>
-        <time datetime="2026-10-04">4 October 2026</time>
-        <ul>
-          <li>
-            Each game day now counts as a month, twelve to a year. The clock shows the month and year, like
-            "Mar, Year 1 08:00", and goal deadlines and new train models are given as months.
-          </li>
-          <li>
-            At the end of December the year's books close. A report shows what you took in and spent, your profit,
-            your company's net worth, riders and freight carried, how the towns grew, and your best and weakest
-            lines.
-          </li>
-          <li>
-            Profitable years pay 30% of their profit in tax, charged on New Year's Day. Spending on your network
-            before the year ends keeps more of your money working.
-          </li>
-          <li>
-            Finances has a column for the year so far, a list of past years (tap one to see its report again), and
-            each of your businesses with what it earned today, yesterday and this year, and what it's worth.
-          </li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
+          <article>
+            <h3>Freight pays its way</h3>
+            <ul>
+              <li>
+                Towns now pay $1,000 a tonne for the materials you deliver, up from $400. A freight line that keeps up
+                with its factory makes money on its own, and a line from the railway's interchange makes even more.
+              </li>
+              <li>A freight train that runs half empty can still lose money, and the Lines report will tell you.</li>
+            </ul>
+            <span class="saves kept">Your saved game carries over</span>
+          </article>
 
-      <article>
-        <h2>Shops, hotels and offices</h2>
-        <time datetime="2026-10-04">4 October 2026</time>
-        <ul>
-          <li>
-            A new Business tool (press H) lets your railway company buy a shop, a hotel or an office beside one of its
-            passenger stations. The land you can build on is shaded gold.
-          </li>
-          <li>
-            Businesses earn every hour from the riders getting off at their station: shops from every rider, hotels
-            most from riders who came a long way, and offices from riders plus rent from a big town. They cost upkeep
-            even when nobody comes, and several of one kind at the same station share its riders.
-          </li>
-          <li>
-            Land value: a business is worth more as its town grows and is well served, and less if the town shrinks.
-            Tap one to see what it earns and what it's worth, and sell it whenever you like.
-          </li>
-          <li>Their earnings show as Businesses in your finances and count towards your profit.</li>
-          <li>Developed showcases start with a shop and a hotel by the biggest town's station.</li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
+          <article>
+            <h3>See how each line is doing</h3>
+            <ul>
+              <li>
+                Lines, in the Game menu and in Finances, lists every train's line with today's or yesterday's
+                figures. You'll see how many riders or tonnes it carried, how full it ran, how long its riders had
+                waited, and what it made after running costs.
+              </li>
+              <li>
+                Each line gets a verdict, such as Healthy, Busy, Full (riders left behind), Long waits, Losing money,
+                Mostly empty, Running light or No route, with a suggestion for what to change.
+              </li>
+              <li>
+                Tap a line, or any train, to see its trips, riders or tonnes, money in and out for today and
+                yesterday, and how many got on and off at each stop.
+              </li>
+            </ul>
+            <span class="saves kept">Your saved game carries over</span>
+          </article>
 
-      <article>
-        <h2>Rush hours, destinations, and night falls</h2>
-        <time datetime="2026-10-04">4 October 2026</time>
-        <ul>
-          <li>
-            Riders now come in waves: twice as many in the morning and evening rush hours (7 to 9 and 5 to 7), half
-            as many overnight. The clock says when it's rush hour.
-          </li>
-          <li>
-            Every rider wants to go to a particular town, one your trains link theirs to. Big towns and near ones draw
-            the most. Riders only get on a train that's heading for their town, ride past other stops, and pay by the
-            distance they actually travel, so longer trips pay more.
-          </li>
-          <li>
-            Tap a station to see who is waiting and where they want to go. A train that leaves full is only blamed
-            for riders it could have taken.
-          </li>
-          <li>
-            Night falls: the map slowly darkens through the evening, town windows light up, and it brightens again
-            at dawn. Turn it off with Night shading in the Game menu.
-          </li>
-          <li>Developed showcases now run Commuter trains, to carry their bigger crowds.</li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
+          <article>
+            <h3>Pick your own scenario</h3>
+            <ul>
+              <li>
+                New scenario… in the Game menu sets up a game for you. Choose a normal game, a showcase, or the
+                developed showcase with its city.
+              </li>
+              <li>
+                Pick a map by number, roll the dice for a random one, or leave it blank. For showcases, choose the
+                money to start with: free building, $250k, $1M, $5M, or type your own amount, such as 750k.
+              </li>
+              <li>
+                Start it straight away, or copy the link. Opening the link later starts the same scenario again, on
+                the same map with the same money, so it's easy to try something twice or share it.
+              </li>
+            </ul>
+            <span class="saves kept">Your saved game carries over</span>
+          </article>
 
-      <article>
-        <h2>Choose your trains</h2>
-        <time datetime="2026-10-03">3 October 2026</time>
-        <ul>
-          <li>
-            Trains now come in models. Next to Passenger or Freight on the Train tool, pick a Local (the train you
-            know), a Commuter with room for 70 riders a car but a little slower, or an Express, much faster with
-            fewer seats, for long lines. For freight there's the Hauler and the slow but roomy Heavy hauler.
-          </li>
-          <li>
-            Bigger and faster trains cost more to buy and to run. The hint shows the price, seats or tonnes, speed
-            and running cost before you place one.
-          </li>
-          <li>
-            New models go on sale as the game goes on: the Commuter on Day 2, the Express on Day 3 and the Heavy
-            hauler on Day 4. In a showcase they're all on sale from the start.
-          </li>
-          <li>
-            Change model, in a train's panel, upgrades a train while it stands at a platform. You pay the new
-            train's price less half what the old one cost, and it keeps its cars and timetable.
-          </li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
+          <article>
+            <h3>Passengers, fares and a railway that has to pay its way</h3>
+            <ul>
+              <li>
+                Towns now have people, and people take the train. Every hour, riders turn up at each town's passenger
+                station, more from bigger towns. You can see them waiting on the platform.
+              </li>
+              <li>
+                Your passenger trains pick them up and carry them to the next town on the line, and they pay a fare by
+                the distance. A car seats 40.
+              </li>
+              <li>
+                Riders give up if no train comes within four hours. The figures on the platform turn amber, then red,
+                as they get close.
+              </li>
+              <li>
+                Each town has a service rating: Good, Fair or Poor, shown as a coloured dot above its name. Good
+                service lets a town grow at full pace with the materials you bring, fair at half pace, and poor not at
+                all. Leave a town badly served for long and it starts to shrink.
+              </li>
+              <li>
+                Trains cost money every hour they run, and track and stations cost upkeep every midnight. Towns pay
+                for the materials you deliver. Tap your money to open Finances, where you can see today's and
+                yesterday's books and take out a loan.
+              </li>
+              <li>
+                You start with about enough for a first line and a train, so the fares have to pay for the rest. Two
+                midnights in a row in the red and the company goes bankrupt. Once every town is connected, the game
+                carries on as a business.
+              </li>
+              <li>
+                Tap a town's houses to see how many people live there, how many took a train or gave up today, and
+                how fast it's growing. The checklist now ends with turning a profit, and has a bonus for good service.
+              </li>
+              <li>
+                The showcases run on money too. They start with $1,000,000, and the big cities in
+                <a href="/?showcase=developed">the developed showcase</a> make a healthy profit while the small towns
+                in the other one take a few days to pay. Add <code>&amp;money=</code> and an amount to the address to
+                start with a different sum, or <code>&amp;money=free</code> to build for free with no money at all.
+              </li>
+            </ul>
+            <span class="saves reset">Saved games from before this update can't be continued; you'll start a new map</span>
+          </article>
 
-      <article>
-        <h2>Signals and passing loops</h2>
-        <time datetime="2026-10-03">3 October 2026</time>
-        <ul>
-          <li>
-            A new Signal tool (press G) puts a signal on a straight piece of your track for $10,000. Trains wait at
-            a signal while the track beyond it has another train on it, and its lamp shows red.
-          </li>
-          <li>
-            Build a passing loop, a second track beside the line, longer than your trains, with a signal at each
-            end of each side. Trains meeting head-on then wait at the loop and pass each other instead of getting
-            stuck for good. Now you can run more than one train on a line.
-          </li>
-          <li>
-            A train waiting at a signal looks for another way round, so it takes the free side of the loop by
-            itself. Track without signals works exactly as before.
-          </li>
-          <li>
-            The showcases now have a passing loop halfway along the passenger line and two passenger trains, so
-            they carry about twice as many people.
-          </li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
+          <article>
+            <h3>Collect the railway's materials at an interchange</h3>
+            <ul>
+              <li>
+                The railway's Main Line train still drops its materials at the depot, and now you can use them. Build
+                a freight station of your own within 3 tiles of the depot (shown with a blue outline while the
+                Station tool is selected), and the railway passes the materials straight across to it.
+              </li>
+              <li>
+                The depot gets a big load each time the Main Line train comes in, where a factory makes a steady
+                trickle, so an interchange is worth a line of its own. Run a freight train from it to your towns.
+              </li>
+              <li>
+                Several interchanges share the depot's load. Every new map leaves room for one beside the depot.
+              </li>
+              <li>Station names beside each other no longer overlap on the map.</li>
+              <li>
+                In both showcases, the depot's materials now reach the towns through an interchange too. It's the
+                biggest supplier on the map, so its freight train serves more towns than a factory's, and waits at
+                the interchange for each delivery so every town on its round gets a fair share.
+              </li>
+            </ul>
+            <span class="saves kept">Your saved game carries over</span>
+          </article>
 
-      <article>
-        <h2>Freight pays its way</h2>
-        <time datetime="2026-10-03">3 October 2026</time>
-        <ul>
-          <li>
-            Towns now pay $1,000 a tonne for the materials you deliver, up from $400. A freight line that keeps up
-            with its factory makes money on its own, and a line from the railway's interchange makes even more.
-          </li>
-          <li>A freight train that runs half empty can still lose money, and the Lines report will tell you.</li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
+          <article>
+            <h3>The main line is the railway's, and towns that look like towns</h3>
+            <ul>
+              <li>
+                The main line now belongs to the railway alone, as in the original A-Train. Your track can cross it,
+                straight across, but can't join it, and you can't build stations on it. Your trains can't call at the
+                depot or the ends of the line.
+              </li>
+              <li>
+                Trains go straight over a crossing with the main line, and the railway's train keeps to its own line,
+                so it never ends up head-on with one of yours.
+              </li>
+              <li>
+                Materials for your towns come from the factories. The railway still brings materials in to its depot,
+                and if the depot is close enough to a town, that town builds with them.
+              </li>
+              <li>
+                If your saved game had trains on the main line, they're sold for the usual refund when you load it,
+                and the depot and the ends of the line come off your timetables. Everything else carries on as it was.
+              </li>
+              <li>
+                Buildings come in all shapes and sizes now, instead of plain boxes. Houses have pitched roofs in
+                different colours, and some have chimneys. Two-storey buildings are brick terraces or small flats. At
+                three storeys you get brick and stone blocks, some L-shaped, with machinery on the roof. Four-storey
+                buildings are towers that step back as they rise, some topped with a mast. Every building has rows
+                of windows.
+              </li>
+              <li>
+                Open <a href="/?showcase=developed">simtrain.pages.dev/?showcase=developed</a> for a map whose towns
+                have already grown. One is a city with a skyline of towers and houses spreading out round it, and the
+                others range from busy towns down to villages.
+              </li>
+              <li>
+                Both showcases now play by the same rules you do: a passenger line joins every town, and each factory
+                has a freight line to the towns nearest it. Building is free, and opening a showcase replaces the game
+                saved in your browser, so use Export first if you want to keep yours.
+              </li>
+            </ul>
+            <span class="saves kept">Your saved game carries over</span>
+          </article>
 
-      <article>
-        <h2>See how each line is doing</h2>
-        <time datetime="2026-10-03">3 October 2026</time>
-        <ul>
-          <li>
-            Lines, in the Game menu and in Finances, lists every train's line with today's or yesterday's
-            figures. You'll see how many riders or tonnes it carried, how full it ran, how long its riders had
-            waited, and what it made after running costs.
-          </li>
-          <li>
-            Each line gets a verdict, such as Healthy, Busy, Full (riders left behind), Long waits, Losing money,
-            Mostly empty, Running light or No route, with a suggestion for what to change.
-          </li>
-          <li>
-            Tap a line, or any train, to see its trips, riders or tonnes, money in and out for today and
-            yesterday, and how many got on and off at each stop.
-          </li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
+          <article>
+            <h3>Sound effects</h3>
+            <ul>
+              <li>
+                Building now sounds like building: track clanks into place, stations go up to hammering, and a new
+                train sounds its horn. Bulldozing rumbles.
+              </li>
+              <li>
+                A soft buzz tells you when something can't be built, and the message says why. Each step you tick
+                off on the checklist chimes, a bell rings when a town is connected, and there's a fanfare when you
+                win.
+              </li>
+              <li>Turn sound off or on with the speaker button in the toolbar (or press M). The game remembers your choice.</li>
+            </ul>
+            <span class="saves kept">Your saved game carries over</span>
+          </article>
 
-      <article>
-        <h2>Pick your own scenario</h2>
-        <time datetime="2026-10-03">3 October 2026</time>
-        <ul>
-          <li>
-            New scenario… in the Game menu sets up a game for you. Choose a normal game, a showcase, or the
-            developed showcase with its city.
-          </li>
-          <li>
-            Pick a map by number, roll the dice for a random one, or leave it blank. For showcases, choose the
-            money to start with: free building, $250k, $1M, $5M, or type your own amount, such as 750k.
-          </li>
-          <li>
-            Start it straight away, or copy the link. Opening the link later starts the same scenario again, on
-            the same map with the same money, so it's easy to try something twice or share it.
-          </li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
+          <article>
+            <h3>A guided tour instead of a wall of text</h3>
+            <ul>
+              <li>
+                A new game now starts with a short tour that lights up one part of the screen at a time: a town on the
+                map, your checklist, the tools, your money and time left, the clock, and the Game menu. Skip it any
+                time.
+              </li>
+              <li>
+                While you play, a glowing pointer shows where to go next: which tool to pick, which town to build in,
+                where to drag your track, which station to put a train on, and the button for its timetable. Fold the
+                checklist away and the pointer goes with it.
+              </li>
+              <li>
+                The clock now stays stopped until you start it, so take your time building your first line. When your
+                train is ready, the pointer shows you the 1× button.
+              </li>
+              <li>
+                After your first game you get a short welcome instead of the whole tour. Take the tour again from the
+                Game menu, or read the full rules under How to play.
+              </li>
+            </ul>
+            <span class="saves kept">Your saved game carries over</span>
+          </article>
 
-      <article>
-        <h2>Passengers, fares and a railway that has to pay its way</h2>
-        <time datetime="2026-10-03">3 October 2026</time>
-        <ul>
-          <li>
-            Towns now have people, and people take the train. Every hour, riders turn up at each town's passenger
-            station, more from bigger towns. You can see them waiting on the platform.
-          </li>
-          <li>
-            Your passenger trains pick them up and carry them to the next town on the line, and they pay a fare by
-            the distance. A car seats 40.
-          </li>
-          <li>
-            Riders give up if no train comes within four hours. The figures on the platform turn amber, then red,
-            as they get close.
-          </li>
-          <li>
-            Each town has a service rating: Good, Fair or Poor, shown as a coloured dot above its name. Good
-            service lets a town grow at full pace with the materials you bring, fair at half pace, and poor not at
-            all. Leave a town badly served for long and it starts to shrink.
-          </li>
-          <li>
-            Trains cost money every hour they run, and track and stations cost upkeep every midnight. Towns pay
-            for the materials you deliver. Tap your money to open Finances, where you can see today's and
-            yesterday's books and take out a loan.
-          </li>
-          <li>
-            You start with about enough for a first line and a train, so the fares have to pay for the rest. Two
-            midnights in a row in the red and the company goes bankrupt. Once every town is connected, the game
-            carries on as a business.
-          </li>
-          <li>
-            Tap a town's houses to see how many people live there, how many took a train or gave up today, and
-            how fast it's growing. The checklist now ends with turning a profit, and has a bonus for good service.
-          </li>
-          <li>
-            The showcases run on money too. They start with $1,000,000, and the big cities in
-            <a href="/?showcase=developed">the developed showcase</a> make a healthy profit while the small towns
-            in the other one take a few days to pay. Add <code>&amp;money=</code> and an amount to the address to
-            start with a different sum, or <code>&amp;money=free</code> to build for free with no money at all.
-          </li>
-        </ul>
-        <span class="saves reset">Saved games from before this update can't be continued; you'll start a new map</span>
-      </article>
+          <article>
+            <h3>Play on iPad, with a checklist to guide you</h3>
+            <ul>
+              <li>
+                SimTrain now works with touch. Tap to build and to pick things. Drag one finger to lay track or
+                bulldoze. Drag with two fingers to move the map and pinch to zoom.
+              </li>
+              <li>
+                Nothing gets built until you lift your finger, so if you change your mind halfway through a drag, put a
+                second finger down to cancel it.
+              </li>
+              <li>
+                On a touchscreen the game starts with the Select tool, so a one-finger drag moves the map and doesn't
+                lay track by accident. Buttons are bigger, and holding the iPad upright puts the train and station
+                details at the bottom of the screen.
+              </li>
+              <li>
+                A goal checklist on the left walks you through your first line: a station in a town, a second one,
+                track between them, a train, its stops, and its first run. Each step ticks off as you do it, and its
+                button picks the tool you need. If your train gets stuck, the checklist says why.
+              </li>
+              <li>
+                The checklist then shows which towns are connected. Tap a town's name to jump to it. After your first
+                line there's a bonus step for growing a town with materials. Tap the goal counter to hide the checklist
+                or show it again.
+              </li>
+              <li>
+                The welcome screen is shorter, and the details on freight, the main line and money fold away until you
+                want them. Save, Export, Import, New game and How to play are now in the Game menu, and every panel has
+                a ✕ to close it.
+              </li>
+            </ul>
+            <span class="saves kept">Your saved game carries over</span>
+          </article>
+      </details>
 
-      <article>
-        <h2>Collect the railway's materials at an interchange</h2>
-        <time datetime="2026-10-03">3 October 2026</time>
-        <ul>
-          <li>
-            The railway's Main Line train still drops its materials at the depot, and now you can use them. Build
-            a freight station of your own within 3 tiles of the depot (shown with a blue outline while the
-            Station tool is selected), and the railway passes the materials straight across to it.
-          </li>
-          <li>
-            The depot gets a big load each time the Main Line train comes in, where a factory makes a steady
-            trickle, so an interchange is worth a line of its own. Run a freight train from it to your towns.
-          </li>
-          <li>
-            Several interchanges share the depot's load. Every new map leaves room for one beside the depot.
-          </li>
-          <li>Station names beside each other no longer overlap on the map.</li>
-          <li>
-            In both showcases, the depot's materials now reach the towns through an interchange too. It's the
-            biggest supplier on the map, so its freight train serves more towns than a factory's, and waits at
-            the interchange for each delivery so every town on its round gets a fair share.
-          </li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
+      <details class="day">
+        <summary>
+          <time datetime="2026-10-02">2 October 2026</time>
+          <span class="day-sum">Freight stations, and towns that grow</span>
+          <span class="day-count">2 updates</span>
+          <span class="saves reset">Saved games reset</span>
+        </summary>
+          <article>
+            <h3>Watch the towns grow</h3>
+            <ul>
+              <li>
+                Open <a href="/?showcase">simtrain.pages.dev/?showcase</a> for a map that's already up and running:
+                a passenger line joins every town, and each town has its own freight line bringing materials in from
+                off the map. Press 8× and watch the towns fill in and build upwards.
+              </li>
+              <li>The lines never share track, so no train gets stuck waiting for another.</li>
+              <li>There's no goal and building is free, so you can add to it however you like.</li>
+              <li>
+                Opening a showcase replaces the game saved in your browser. Use Export first if you want to keep
+                yours.
+              </li>
+            </ul>
+            <span class="saves kept">Your saved game carries over</span>
+          </article>
 
-      <article>
-        <h2>The main line is the railway's, and towns that look like towns</h2>
-        <time datetime="2026-10-03">3 October 2026</time>
-        <ul>
-          <li>
-            The main line now belongs to the railway alone, as in the original A-Train. Your track can cross it,
-            straight across, but can't join it, and you can't build stations on it. Your trains can't call at the
-            depot or the ends of the line.
-          </li>
-          <li>
-            Trains go straight over a crossing with the main line, and the railway's train keeps to its own line,
-            so it never ends up head-on with one of yours.
-          </li>
-          <li>
-            Materials for your towns come from the factories. The railway still brings materials in to its depot,
-            and if the depot is close enough to a town, that town builds with them.
-          </li>
-          <li>
-            If your saved game had trains on the main line, they're sold for the usual refund when you load it,
-            and the depot and the ends of the line come off your timetables. Everything else carries on as it was.
-          </li>
-          <li>
-            Buildings come in all shapes and sizes now, instead of plain boxes. Houses have pitched roofs in
-            different colours, and some have chimneys. Two-storey buildings are brick terraces or small flats. At
-            three storeys you get brick and stone blocks, some L-shaped, with machinery on the roof. Four-storey
-            buildings are towers that step back as they rise, some topped with a mast. Every building has rows
-            of windows.
-          </li>
-          <li>
-            Open <a href="/?showcase=developed">simtrain.pages.dev/?showcase=developed</a> for a map whose towns
-            have already grown. One is a city with a skyline of towers and houses spreading out round it, and the
-            others range from busy towns down to villages.
-          </li>
-          <li>
-            Both showcases now play by the same rules you do: a passenger line joins every town, and each factory
-            has a freight line to the towns nearest it. Building is free, and opening a showcase replaces the game
-            saved in your browser, so use Export first if you want to keep yours.
-          </li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
+          <article>
+            <h3>Freight stations, and towns that grow</h3>
+            <ul>
+              <li>
+                Stations now come in two kinds: passenger and freight. Pick which in the Station tool. Passenger
+                trains stop only at passenger stations and freight trains only at freight stations; both can still use
+                the exits at either end of the main line.
+              </li>
+              <li>
+                A freight station has a yard beside the platform where its materials pile up. Press R to turn the
+                station and to choose which side the yard goes on. A freight station costs $70,000, yard included, and
+                any trees in the way are cleared for free.
+              </li>
+              <li>
+                Unload materials at a town's freight station and the town uses them straight away: every 15 minutes it
+                puts up a new house or adds a storey to a building, up to four storeys, tallest in the middle of town.
+                You can watch it grow on the map.
+              </li>
+              <li>Only freight stations collect from factories, and the railway's depot on the main line is now a freight station.</li>
+              <li>Any of your trains running between two towns still connects them for the goal.</li>
+            </ul>
+            <span class="saves reset">Saved games from before this update can't be continued; you'll start a new map</span>
+          </article>
+      </details>
 
-      <article>
-        <h2>Sound effects</h2>
-        <time datetime="2026-10-03">3 October 2026</time>
-        <ul>
-          <li>
-            Building now sounds like building: track clanks into place, stations go up to hammering, and a new
-            train sounds its horn. Bulldozing rumbles.
-          </li>
-          <li>
-            A soft buzz tells you when something can't be built, and the message says why. Each step you tick
-            off on the checklist chimes, a bell rings when a town is connected, and there's a fanfare when you
-            win.
-          </li>
-          <li>Turn sound off or on with the speaker button in the toolbar (or press M). The game remembers your choice.</li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
+      <details class="day">
+        <summary>
+          <time datetime="2026-10-01">1 October 2026</time>
+          <span class="day-sum">Factories, freight and the main line</span>
+          <span class="day-count">5 updates</span>
+          <span class="saves reset">Saved games reset</span>
+        </summary>
+          <article>
+            <h3>Stockpiles show up in the woods</h3>
+            <ul>
+              <li>
+                Stations with trees all around them now show their stockpile too. Before, the white cubes only
+                appeared on open grass, so a station in the woods showed just its tonnage.
+              </li>
+              <li>
+                The trees beside the platform make way for the pile. Laying track there still costs the usual $2,000 to
+                clear the woods.
+              </li>
+            </ul>
+            <span class="saves kept">Your saved game carries over</span>
+          </article>
 
-      <article>
-        <h2>A guided tour instead of a wall of text</h2>
-        <time datetime="2026-10-03">3 October 2026</time>
-        <ul>
-          <li>
-            A new game now starts with a short tour that lights up one part of the screen at a time: a town on the
-            map, your checklist, the tools, your money and time left, the clock, and the Game menu. Skip it any
-            time.
-          </li>
-          <li>
-            While you play, a glowing pointer shows where to go next: which tool to pick, which town to build in,
-            where to drag your track, which station to put a train on, and the button for its timetable. Fold the
-            checklist away and the pointer goes with it.
-          </li>
-          <li>
-            The clock now stays stopped until you start it, so take your time building your first line. When your
-            train is ready, the pointer shows you the 1× button.
-          </li>
-          <li>
-            After your first game you get a short welcome instead of the whole tour. Take the tour again from the
-            Game menu, or read the full rules under How to play.
-          </li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
+          <article>
+            <h3>Materials you can see</h3>
+            <ul>
+              <li>Materials are now plain white cubes, as in the original A-Train: one cube for every 10 tonnes.</li>
+              <li>
+                A station's stockpile is stacked beside its platform, behind it when there's room. The exact tonnage
+                is shown above the station's name.
+              </li>
+              <li>Loaded freight wagons carry their load as cubes too, so you can see which trains are full.</li>
+              <li>Station names sit a little higher, so a full pile doesn't hide them.</li>
+            </ul>
+            <span class="saves kept">Your saved game carries over</span>
+          </article>
 
-      <article>
-        <h2>Play on iPad, with a checklist to guide you</h2>
-        <time datetime="2026-10-03">3 October 2026</time>
-        <ul>
-          <li>
-            SimTrain now works with touch. Tap to build and to pick things. Drag one finger to lay track or
-            bulldoze. Drag with two fingers to move the map and pinch to zoom.
-          </li>
-          <li>
-            Nothing gets built until you lift your finger, so if you change your mind halfway through a drag, put a
-            second finger down to cancel it.
-          </li>
-          <li>
-            On a touchscreen the game starts with the Select tool, so a one-finger drag moves the map and doesn't
-            lay track by accident. Buttons are bigger, and holding the iPad upright puts the train and station
-            details at the bottom of the screen.
-          </li>
-          <li>
-            A goal checklist on the left walks you through your first line: a station in a town, a second one,
-            track between them, a train, its stops, and its first run. Each step ticks off as you do it, and its
-            button picks the tool you need. If your train gets stuck, the checklist says why.
-          </li>
-          <li>
-            The checklist then shows which towns are connected. Tap a town's name to jump to it. After your first
-            line there's a bonus step for growing a town with materials. Tap the goal counter to hide the checklist
-            or show it again.
-          </li>
-          <li>
-            The welcome screen is shorter, and the details on freight, the main line and money fold away until you
-            want them. Save, Export, Import, New game and How to play are now in the Game menu, and every panel has
-            a ✕ to close it.
-          </li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
+          <article>
+            <h3>The Main Line train</h3>
+            <p>The main line now has a train of its own, just like in A-Train.</p>
+            <ul>
+              <li>
+                The railway's grey <strong>Main Line</strong> train comes in from each end of the main line full of
+                materials and unloads them at the <strong>depot</strong>, a station on the main line near the towns.
+                Pick them up there with your own freight trains.
+              </li>
+              <li>
+                It's free and runs itself. It isn't yours, so you can't sell it or change its timetable, and the depot
+                can't be removed.
+              </li>
+              <li>
+                The main line belongs to the railway too: you can't bulldoze its track, but you can join onto it,
+                branch off it and build your own stations on it.
+              </li>
+              <li>
+                It shares the line with your trains. Either can hold up the other, and two trains meeting head-on on
+                a single track will get stuck, so plan passing loops.
+              </li>
+              <li>Its trips don't count towards connecting the towns.</li>
+            </ul>
+            <span class="saves reset">Saved games from before this update can't be continued; you'll start a new map</span>
+          </article>
 
-      <article>
-        <h2>Watch the towns grow</h2>
-        <time datetime="2026-10-02">2 October 2026</time>
-        <ul>
-          <li>
-            Open <a href="/?showcase">simtrain.pages.dev/?showcase</a> for a map that's already up and running:
-            a passenger line joins every town, and each town has its own freight line bringing materials in from
-            off the map. Press 8× and watch the towns fill in and build upwards.
-          </li>
-          <li>The lines never share track, so no train gets stuck waiting for another.</li>
-          <li>There's no goal and building is free, so you can add to it however you like.</li>
-          <li>
-            Opening a showcase replaces the game saved in your browser. Use Export first if you want to keep
-            yours.
-          </li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
+          <article>
+            <h3>The main line</h3>
+            <ul>
+              <li>Every new map starts with a main line running from one edge of the map to the other.</li>
+              <li>
+                Each end is an exit. A train that stops at an exit leaves the map and comes back an hour later on the
+                same track. A freight train comes back full of materials, free of charge.
+              </li>
+              <li>If another train is standing at the exit, a returning train waits off the map until it's clear.</li>
+              <li>Exits can't be bulldozed, and you don't set Load or Unload there: trains fill up on their own.</li>
+            </ul>
+            <span class="saves reset">Saved games from before this update can't be continued; you'll start a new map</span>
+          </article>
 
-      <article>
-        <h2>Freight stations, and towns that grow</h2>
-        <time datetime="2026-10-02">2 October 2026</time>
-        <ul>
-          <li>
-            Stations now come in two kinds: passenger and freight. Pick which in the Station tool. Passenger
-            trains stop only at passenger stations and freight trains only at freight stations; both can still use
-            the exits at either end of the main line.
-          </li>
-          <li>
-            A freight station has a yard beside the platform where its materials pile up. Press R to turn the
-            station and to choose which side the yard goes on. A freight station costs $70,000, yard included, and
-            any trees in the way are cleared for free.
-          </li>
-          <li>
-            Unload materials at a town's freight station and the town uses them straight away: every 15 minutes it
-            puts up a new house or adds a storey to a building, up to four storeys, tallest in the middle of town.
-            You can watch it grow on the map.
-          </li>
-          <li>Only freight stations collect from factories, and the railway's depot on the main line is now a freight station.</li>
-          <li>Any of your trains running between two towns still connects them for the goal.</li>
-        </ul>
-        <span class="saves reset">Saved games from before this update can't be continued; you'll start a new map</span>
-      </article>
+          <article>
+            <h3>Factories and freight</h3>
+            <ul>
+              <li>
+                Every new map has two <strong>factories</strong>. Each makes 10 tonnes of materials every hour into the
+                yard of any station inside its orange outline (shown while the Station tool is selected). Click a
+                factory to see where its output goes.
+              </li>
+              <li>
+                Every station now has a <strong>yard</strong> that holds 200 tonnes. When a factory's yards are full,
+                its output is lost.
+              </li>
+              <li>
+                <strong>Freight trains:</strong> with the Train tool, choose Freight next to the number of cars. Each
+                car holds 20 tonnes.
+              </li>
+              <li>
+                Each stop on a freight train's timetable can be set to <strong>Load</strong>,
+                <strong>Unload</strong> or neither. Trains keep loading for as long as they wait, so a longer wait at
+                a Load stop picks up more.
+              </li>
+              <li>
+                Materials don't do anything yet. Growing towns will use them in a future update, and freight doesn't
+                count towards connecting the towns.
+              </li>
+            </ul>
+            <span class="saves reset">Saved games from before this update can't be continued; you'll start a new map</span>
+          </article>
+      </details>
 
-      <article>
-        <h2>Stockpiles show up in the woods</h2>
-        <time datetime="2026-10-01">1 October 2026</time>
-        <ul>
-          <li>
-            Stations with trees all around them now show their stockpile too. Before, the white cubes only
-            appeared on open grass, so a station in the woods showed just its tonnage.
-          </li>
-          <li>
-            The trees beside the platform make way for the pile. Laying track there still costs the usual $2,000 to
-            clear the woods.
-          </li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
-
-      <article>
-        <h2>Materials you can see</h2>
-        <time datetime="2026-10-01">1 October 2026</time>
-        <ul>
-          <li>Materials are now plain white cubes, as in the original A-Train: one cube for every 10 tonnes.</li>
-          <li>
-            A station's stockpile is stacked beside its platform, behind it when there's room. The exact tonnage
-            is shown above the station's name.
-          </li>
-          <li>Loaded freight wagons carry their load as cubes too, so you can see which trains are full.</li>
-          <li>Station names sit a little higher, so a full pile doesn't hide them.</li>
-        </ul>
-        <span class="saves kept">Your saved game carries over</span>
-      </article>
-
-      <article>
-        <h2>The Main Line train</h2>
-        <time datetime="2026-10-01">1 October 2026</time>
-        <p>The main line now has a train of its own, just like in A-Train.</p>
-        <ul>
-          <li>
-            The railway's grey <strong>Main Line</strong> train comes in from each end of the main line full of
-            materials and unloads them at the <strong>depot</strong>, a station on the main line near the towns.
-            Pick them up there with your own freight trains.
-          </li>
-          <li>
-            It's free and runs itself. It isn't yours, so you can't sell it or change its timetable, and the depot
-            can't be removed.
-          </li>
-          <li>
-            The main line belongs to the railway too: you can't bulldoze its track, but you can join onto it,
-            branch off it and build your own stations on it.
-          </li>
-          <li>
-            It shares the line with your trains. Either can hold up the other, and two trains meeting head-on on
-            a single track will get stuck, so plan passing loops.
-          </li>
-          <li>Its trips don't count towards connecting the towns.</li>
-        </ul>
-        <span class="saves reset">Saved games from before this update can't be continued; you'll start a new map</span>
-      </article>
-
-      <article>
-        <h2>The main line</h2>
-        <time datetime="2026-10-01">1 October 2026</time>
-        <ul>
-          <li>Every new map starts with a main line running from one edge of the map to the other.</li>
-          <li>
-            Each end is an exit. A train that stops at an exit leaves the map and comes back an hour later on the
-            same track. A freight train comes back full of materials, free of charge.
-          </li>
-          <li>If another train is standing at the exit, a returning train waits off the map until it's clear.</li>
-          <li>Exits can't be bulldozed, and you don't set Load or Unload there: trains fill up on their own.</li>
-        </ul>
-        <span class="saves reset">Saved games from before this update can't be continued; you'll start a new map</span>
-      </article>
-
-      <article>
-        <h2>Factories and freight</h2>
-        <time datetime="2026-10-01">1 October 2026</time>
-        <ul>
-          <li>
-            Every new map has two <strong>factories</strong>. Each makes 10 tonnes of materials every hour into the
-            yard of any station inside its orange outline (shown while the Station tool is selected). Click a
-            factory to see where its output goes.
-          </li>
-          <li>
-            Every station now has a <strong>yard</strong> that holds 200 tonnes. When a factory's yards are full,
-            its output is lost.
-          </li>
-          <li>
-            <strong>Freight trains:</strong> with the Train tool, choose Freight next to the number of cars. Each
-            car holds 20 tonnes.
-          </li>
-          <li>
-            Each stop on a freight train's timetable can be set to <strong>Load</strong>,
-            <strong>Unload</strong> or neither. Trains keep loading for as long as they wait, so a longer wait at
-            a Load stop picks up more.
-          </li>
-          <li>
-            Materials don't do anything yet. Growing towns will use them in a future update, and freight doesn't
-            count towards connecting the towns.
-          </li>
-        </ul>
-        <span class="saves reset">Saved games from before this update can't be continued; you'll start a new map</span>
-      </article>
-
-      <article>
-        <h2>First release</h2>
-        <time datetime="2026-09-30">30 September 2026</time>
-        <ul>
-          <li>Lay track, build stations and run trains on an isometric map.</li>
-          <li>Give each train a timetable: its stops in order, how long to wait at each, and set departure times.</li>
-          <li>
-            The goal: connect five towns by rail before the end of Day 5, on a fixed budget. Every map can be won.
-          </li>
-          <li>
-            The game saves itself in your browser. Export and Import let you keep a copy as a file, and New game
-            starts a fresh map.
-          </li>
-          <li>Run time at 1× to 8×, or pause; you can build while paused.</li>
-        </ul>
-      </article>
+      <details class="day">
+        <summary>
+          <time datetime="2026-09-30">30 September 2026</time>
+          <span class="day-sum">The first release</span>
+          <span class="day-count">1 update</span>
+        </summary>
+          <article>
+            <h3>First release</h3>
+            <ul>
+              <li>Lay track, build stations and run trains on an isometric map.</li>
+              <li>Give each train a timetable: its stops in order, how long to wait at each, and set departure times.</li>
+              <li>
+                The goal: connect five towns by rail before the end of Day 5, on a fixed budget. Every map can be won.
+              </li>
+              <li>
+                The game saves itself in your browser. Export and Import let you keep a copy as a file, and New game
+                starts a fresh map.
+              </li>
+              <li>Run time at 1× to 8×, or pause; you can build while paused.</li>
+            </ul>
+            <span class="saves kept">Your saved game carries over</span>
+          </article>
+      </details>
 
       <footer>
         <p>Next up: tell us what you would like to see next.</p>
