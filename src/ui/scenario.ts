@@ -2,8 +2,11 @@
  * The address that starts a game or showcase, from the choices in the New scenario dialog. main.ts
  * reads the same parameters back: `?seed=N` for a game, `?showcase` or `?showcase=developed` with an
  * optional `&seed=N` and `&money=N` or `&money=free` for a showcase; `&islands` on either asks for a
- * map with a town on an island. `?campaign=N` starts the campaign's Nth map.
+ * map with a town on an island, and `&size=small|large|huge` on a game a smaller or bigger map with
+ * fewer or more towns. `?campaign=N` starts the campaign's Nth map.
  */
+
+import type { MapSize } from "../sim/scenario";
 
 export type ScenarioMode = "campaign" | "game" | "showcase" | "developed";
 
@@ -17,6 +20,8 @@ export interface ScenarioChoice {
   islands?: boolean;
   /** Campaign only: which map, counting from 0. */
   level?: number;
+  /** Games only, for now: how big a map, with how many towns. */
+  size?: MapSize;
 }
 
 export const MONEY_PRESETS: ReadonlyArray<number | "free"> = ["free", 250_000, 1_000_000, 5_000_000];
@@ -28,7 +33,8 @@ export function scenarioQuery(choice: ScenarioChoice, randomSeed: () => number):
   if (choice.mode === "campaign") return `?campaign=${(choice.level ?? 0) + 1}`;
   const seed = choice.seed ?? randomSeed();
   const islands = choice.islands ? "&islands" : "";
-  if (choice.mode === "game") return `?seed=${seed}${islands}`;
+  const size = choice.size && choice.size !== "normal" ? `&size=${choice.size}` : "";
+  if (choice.mode === "game") return `?seed=${seed}${size}${islands}`;
   const kind = choice.mode === "developed" ? "showcase=developed" : "showcase";
   return `?${kind}&seed=${seed}&money=${choice.money}${islands}`;
 }
@@ -49,4 +55,9 @@ export function parseMoney(text: string): number | null {
   if (!Number.isFinite(value)) return null;
   const unit = match[2]?.toLowerCase();
   return Math.round(value * (unit === "m" ? 1_000_000 : unit === "k" ? 1_000 : 1));
+}
+
+/** A size named in a link, or Normal. */
+export function parseSize(text: string | null): MapSize {
+  return text === "small" || text === "large" || text === "huge" ? text : "normal";
 }

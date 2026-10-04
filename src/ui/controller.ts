@@ -120,7 +120,7 @@ export class Controller {
 
   select(selection: Selection): void {
     this.ui.selection = selection;
-    this.renderer.invalidate();
+    this.renderer.invalidateSelection();
   }
 
   say(text: string, kind: "info" | "good" | "error" = text.startsWith("✓") ? "good" : "info"): void {

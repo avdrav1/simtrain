@@ -30,6 +30,31 @@ export interface Overlay {
 
 type Pt = { x: number; y: number };
 
+/** Tiles along each side of a block of the map, drawn and shown on its own. */
+const CHUNK = 16;
+/** Pixels the tallest thing on a tile (a city block, a chimney) may stand above it. */
+const OBJECT_RISE = 160;
+const TERRAIN_CODE: Record<string, number> = { grass: 1, water: 2, forest: 3 };
+
+interface Chunk {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  ground: Graphics;
+  objects: Graphics;
+  night: Graphics;
+  /** Fingerprints of what was last drawn, so unchanged blocks aren't drawn again. */
+  groundSig: number;
+  objectSig: number;
+  nightDirty: boolean;
+  /** Its extent on the map, in the camera's pixels, for culling. */
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
 /** Previews: what can be built, what can't, and spans that will be bridges. */
 const PREVIEW_OK = 0xffffff;
 const PREVIEW_BAD = 0xff4d4d;
@@ -117,20 +142,22 @@ function shade(color: number, factor: number): number {
  */
 export class Renderer {
   readonly camera = new Container();
-  private readonly terrainLayer = new Graphics();
+  /** The ground, in blocks (see Chunk). */
+  private readonly terrainLayer = new Container();
   private readonly stationLayer = new Graphics();
   private readonly trackLayer = new Graphics();
   /** Trees and houses. Tall things only hide what is behind them, so they sit above all flat layers. */
   /** Open land where a business could go, on the ground under trees and buildings; drawn every frame while the Business tool is on. */
   private readonly landLayer = new Graphics();
-  private readonly objectLayer = new Graphics();
+  private readonly objectLayer = new Container();
   /**
    * The same trees, buildings and factories drawn for the night: darkened, with lit windows. It fades
    * in over the day's drawing as night falls, so windows light up while the order of things in front
    * and behind stays right. Drawn only when needed.
    */
-  private readonly nightObjectLayer = new Graphics();
-  private nightDrawn = false;
+  private readonly nightObjectLayer = new Container();
+  /** The map in blocks of CHUNK×CHUNK tiles, back to front: each drawn on its own, and only when on screen. */
+  private readonly chunks: Chunk[] = [];
   /**
    * Fades the night drawing in as one picture while dusk or dawn lasts. Plain alpha would fade each
    * shape on its own, so buildings behind would show through the ones in front.
@@ -152,6 +179,8 @@ export class Renderer {
   });
   private drawnVersion = -1;
   private drawnBuildings = -1;
+  /** The selection changed: only the stations, which show the selected one, need drawing again. */
+  private selectionDirty = false;
   /** Stockpile labels under each freight station; their text follows the stock every frame. */
   private stockLabels: Array<{ station: Station; label: Text }> = [];
 
@@ -171,6 +200,57 @@ export class Renderer {
       this.previewText,
     );
     this.previewText.anchor.set(0, 1);
+    const { width, height } = world;
+    for (let cy = 0; cy < height; cy += CHUNK) {
+      for (let cx = 0; cx < width; cx += CHUNK) {
+        const x1 = Math.min(width, cx + CHUNK);
+        const y1 = Math.min(height, cy + CHUNK);
+        const corners = [toScreen(cx, cy), toScreen(x1, cy), toScreen(x1, y1), toScreen(cx, y1)];
+        this.chunks.push({
+          x0: cx,
+          y0: cy,
+          x1,
+          y1,
+          ground: new Graphics(),
+          objects: new Graphics(),
+          night: new Graphics(),
+          groundSig: -1,
+          objectSig: -1,
+          nightDirty: true,
+          minX: Math.min(...corners.map((c) => c.x)),
+          maxX: Math.max(...corners.map((c) => c.x)),
+          // Trees, buildings and chimneys stand up above their tiles.
+          minY: Math.min(...corners.map((c) => c.y)) - OBJECT_RISE,
+          maxY: Math.max(...corners.map((c) => c.y)),
+        });
+      }
+    }
+    // Nearer blocks overlap farther ones, as tiles do within a block.
+    this.chunks.sort((a, b) => a.x0 + a.y0 - (b.x0 + b.y0) || a.x0 - b.x0);
+    for (const c of this.chunks) {
+      this.terrainLayer.addChild(c.ground);
+      this.objectLayer.addChild(c.objects);
+      this.nightObjectLayer.addChild(c.night);
+    }
+  }
+
+  /** Shows only the blocks on screen, and draws a block's night picture the first time it is needed. */
+  private cull(night: boolean): void {
+    const scale = this.camera.scale.x || 1;
+    const left = -this.camera.x / scale;
+    const top = -this.camera.y / scale;
+    const right = left + window.innerWidth / scale;
+    const bottom = top + window.innerHeight / scale;
+    for (const c of this.chunks) {
+      const visible = c.maxX >= left && c.minX <= right && c.maxY >= top && c.minY <= bottom;
+      c.ground.visible = visible;
+      c.objects.visible = visible;
+      c.night.visible = visible && night;
+      if (visible && night && c.nightDirty) {
+        this.drawObjectsInto(c.night, c, NIGHT_TINT);
+        c.nightDirty = false;
+      }
+    }
   }
 
   private tileCorners(tile: number): Pt[] {
@@ -187,9 +267,14 @@ export class Renderer {
       this.drawTrack();
       this.drawnVersion = this.world.version;
       this.drawnBuildings = this.world.buildingsVersion;
+      this.selectionDirty = false;
     } else if (this.drawnBuildings !== this.world.buildingsVersion) {
       this.drawObjects();
       this.drawnBuildings = this.world.buildingsVersion;
+    }
+    if (this.selectionDirty) {
+      this.drawStations(overlay.selectedStationId);
+      this.selectionDirty = false;
     }
     this.drawSky();
     this.drawMaterials();
@@ -216,10 +301,7 @@ export class Renderer {
       if (layer.tint !== tint) layer.tint = tint;
     }
     const dark = 1 - light;
-    if (dark > 0 && !this.nightDrawn) {
-      this.drawObjectsInto(this.nightObjectLayer, NIGHT_TINT);
-      this.nightDrawn = true;
-    }
+    this.cull(dark > 0);
     this.nightObjectLayer.visible = dark > 0;
     const fading = dark > 0 && dark < 1;
     this.nightFade.alpha = dark;
@@ -227,39 +309,76 @@ export class Renderer {
     this.objectLayer.visible = dark < 1;
   }
 
-  /** Forces static layers to redraw next frame (e.g. selection highlight changed). */
+  /** Forces every static layer to redraw next frame. */
   invalidate(): void {
     this.drawnVersion = -1;
     this.drawnBuildings = -1;
   }
 
+  /** The selection changed: redraw what shows it. */
+  invalidateSelection(): void {
+    this.selectionDirty = true;
+  }
+
+  /** Redraws the ground of the blocks whose terrain has changed. */
   private drawGround(): void {
-    const g = this.terrainLayer.clear();
-    const { width, height, terrain } = this.world;
-    for (let tile = 0; tile < width * height; tile++) {
-      const n = tileNoise(tile);
-      const kind = terrain[tile];
-      const color = kind === "water" ? WATER[n % 3]! : kind === "forest" ? FOREST_FLOOR : GRASS[n % 3]!;
-      g.poly(this.tileCorners(tile)).fill(color);
+    const { width, terrain } = this.world;
+    for (const c of this.chunks) {
+      let sig = 0x811c9dc5;
+      for (let y = c.y0; y < c.y1; y++) {
+        for (let x = c.x0; x < c.x1; x++) sig = Math.imul(sig ^ TERRAIN_CODE[terrain[y * width + x]!]!, 16777619);
+      }
+      if (sig === c.groundSig) continue;
+      c.groundSig = sig;
+      const g = c.ground.clear();
+      for (let y = c.y0; y < c.y1; y++) {
+        for (let x = c.x0; x < c.x1; x++) {
+          const tile = y * width + x;
+          const n = tileNoise(tile);
+          const kind = terrain[tile];
+          const color = kind === "water" ? WATER[n % 3]! : kind === "forest" ? FOREST_FLOOR : GRASS[n % 3]!;
+          g.poly(this.tileCorners(tile)).fill(color);
+        }
+      }
     }
   }
 
-  /** Trees, houses and factories, back-to-front in diagonal order so nearer ones overlap farther ones. */
+  /** Trees, houses and factories: redraws the blocks where any have changed. */
   drawObjects(): void {
-    this.drawObjectsInto(this.objectLayer);
-    this.nightDrawn = false;
+    const { width, terrain, buildingOf, buildingLevel, businessOf, factoryOf } = this.world;
+    for (const c of this.chunks) {
+      let sig = 0x811c9dc5;
+      for (let y = c.y0; y < c.y1; y++) {
+        for (let x = c.x0; x < c.x1; x++) {
+          const t = y * width + x;
+          sig = Math.imul(sig ^ TERRAIN_CODE[terrain[t]!]!, 16777619);
+          sig = Math.imul(sig ^ (buildingOf[t]! >= 0 ? buildingLevel[t]! + 1 : 0), 16777619);
+          sig = Math.imul(sig ^ businessOf[t]!, 16777619);
+          sig = Math.imul(sig ^ factoryOf[t]!, 16777619);
+        }
+      }
+      if (sig === c.objectSig) continue;
+      c.objectSig = sig;
+      this.drawObjectsInto(c.objects, c);
+      c.nightDirty = true;
+    }
   }
 
-  /** Draws the trees, buildings and factories into `objects`, darkened by `nightTint` for the night drawing. */
-  private drawObjectsInto(layer: Graphics, nightTint?: number): void {
-    const { width, height, terrain } = this.world;
+  /**
+   * Draws a block's trees, buildings and factories into `layer`, back-to-front in diagonal order so
+   * nearer ones overlap farther ones; darkened by `nightTint` for the night drawing.
+   */
+  private drawObjectsInto(layer: Graphics, chunk: Chunk, nightTint?: number): void {
+    const { width, terrain } = this.world;
     const paint = nightTint === undefined ? (c: number) => c : (c: number) => multiply(c, nightTint);
     const objects = layer.clear();
-    for (let diag = 0; diag < width + height - 1; diag++) {
-      for (let x = Math.max(0, diag - height + 1); x <= Math.min(width - 1, diag); x++) {
+    const businesses = new Map(this.world.businesses.map((b) => [b.id, b]));
+    const { x0, y0, x1, y1 } = chunk;
+    for (let diag = x0 + y0; diag <= x1 + y1 - 2; diag++) {
+      for (let x = Math.max(x0, diag - (y1 - 1)); x <= Math.min(x1 - 1, diag - y0); x++) {
         const y = diag - x;
         const tile = y * width + x;
-        const business = this.world.businesses.find((b) => b.id === this.world.businessOf[tile]);
+        const business = businesses.get(this.world.businessOf[tile]!);
         if (business) {
           // Drawn once, at its nearest tile, so it overlaps everything behind its whole footprint.
           const size = BUSINESSES[business.kind].size;

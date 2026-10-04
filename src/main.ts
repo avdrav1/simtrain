@@ -1,6 +1,6 @@
 import { Application } from "pixi.js";
 import { Renderer } from "./render/renderer";
-import { DEFAULT_SCENARIO, SHOWCASE_FUNDS, type ScenarioConfig, createScenario, createShowcase } from "./sim/scenario";
+import { DEFAULT_SCENARIO, MAP_SIZES, SHOWCASE_FUNDS, type ScenarioConfig, createScenario, createShowcase } from "./sim/scenario";
 import { CAMPAIGN, createCampaignLevel } from "./sim/campaign";
 import type { World } from "./sim/world";
 import { Controller, type UiState } from "./ui/controller";
@@ -8,6 +8,7 @@ import { formatMoney } from "./ui/format";
 import { Hud } from "./ui/hud";
 import { Sound } from "./ui/sound";
 import { downloadSave, importSaveFile, loadFromBrowser, saveToBrowser } from "./ui/persistence";
+import { parseSize } from "./ui/scenario";
 import "./style.css";
 
 /** Fixed simulation step in game minutes; keeps a train from skipping a tile in one step. */
@@ -34,12 +35,16 @@ function randomSeed(): number {
  * Builds a map with `make`, on an island map if `islands` asks for one, falling back to any map when
  * none is near the seed; with a line to add to the start notice either way.
  */
-function islandAware<T extends { world: World }>(make: (config: ScenarioConfig) => T, islands: boolean): T & { islandNotice: string } {
-  if (!islands) return { ...make(DEFAULT_SCENARIO), islandNotice: "" };
+function islandAware<T extends { world: World }>(
+  make: (config: ScenarioConfig) => T,
+  islands: boolean,
+  base: ScenarioConfig = DEFAULT_SCENARIO,
+): T & { islandNotice: string } {
+  if (!islands) return { ...make(base), islandNotice: "" };
   try {
-    return { ...make({ ...DEFAULT_SCENARIO, islandTown: true }), islandNotice: " One town is across the water: bridges reach it." };
+    return { ...make({ ...base, islandTown: true }), islandNotice: " One town is across the water: bridges reach it." };
   } catch {
-    return { ...make(DEFAULT_SCENARIO), islandNotice: " There is no island map near this seed, so this one has none." };
+    return { ...make(base), islandNotice: " There is no island map near this seed, so this one has none." };
   }
 }
 
@@ -76,8 +81,11 @@ function startingWorld(): { world: World; fresh: boolean; notice: string | null 
   }
   if (seedParam !== null) {
     history.replaceState(null, "", location.pathname);
-    const { world, islandNotice } = islandAware((config) => ({ world: createScenario(seed, config) }), islands);
-    return { world, fresh: true, notice: islandNotice.trim() || null };
+    // &size=small|large|huge: a smaller or bigger map, with fewer or more towns.
+    const size = parseSize(params.get("size"));
+    const { world, islandNotice } = islandAware((config) => ({ world: createScenario(seed, config) }), islands, MAP_SIZES[size]);
+    const sized = size === "normal" ? "" : ` A ${size} map: ${world.towns.length} towns.`;
+    return { world, fresh: true, notice: (sized + islandNotice).trim() || null };
   }
   const saved = loadFromBrowser();
   if (saved?.ok) return { world: saved.value, fresh: false, notice: "Resumed your saved game" };

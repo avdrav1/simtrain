@@ -34,6 +34,20 @@ export interface ScenarioConfig {
 
 /** At 1× a game day is 12 real minutes, so Day 5 is an hour of unpaused play. */
 export const DEFAULT_SCENARIO: ScenarioConfig = { size: 80, towns: 5, factories: 2, deadlineDay: 5, budgetMargin: 1.15 };
+
+export type MapSize = "small" | "normal" | "large" | "huge";
+export const MAP_SIZE_NAMES: readonly MapSize[] = ["small", "normal", "large", "huge"];
+
+/**
+ * The map sizes a game can be played on: more towns on a bigger map, and longer to link them up.
+ * Normal is DEFAULT_SCENARIO.
+ */
+export const MAP_SIZES: Record<MapSize, ScenarioConfig> = {
+  small: { ...DEFAULT_SCENARIO, size: 60, towns: 3, factories: 1, deadlineDay: 4 },
+  normal: DEFAULT_SCENARIO,
+  large: { ...DEFAULT_SCENARIO, size: 120, towns: 8, factories: 3, deadlineDay: 7 },
+  huge: { ...DEFAULT_SCENARIO, size: 160, towns: 12, factories: 5, deadlineDay: 9 },
+};
 /** The starting margin over the reference network's cost rises by this until it survives to the deadline, up to the most. */
 const BUDGET_MARGIN_STEP = 0.1;
 const MAX_BUDGET_MARGIN = 2;
@@ -42,6 +56,12 @@ const TOWN_NAMES = [
   "Ashford", "Brookvale", "Cedar Hill", "Dunmore", "Elmstead", "Fairhaven", "Glenrock", "Harrowgate",
   "Ivybridge", "Juniper Falls", "Kingsbury", "Larkspur", "Millbrook", "Northcliff", "Oakridge",
   "Pinehurst", "Queensferry", "Riverton", "Stonebridge", "Thornbury",
+];
+/** More names, for maps with more towns than TOWN_NAMES: kept apart so existing seeds keep their maps. */
+const MORE_TOWN_NAMES = [
+  "Upton Vale", "Westmere", "Yarrowby", "Alderbrook", "Bramley", "Coldwater", "Deepdale", "Easthaven",
+  "Foxley", "Greywell", "Hollins Cross", "Kestrel Bay", "Lowmoor", "Marshfield", "Newbury Mills",
+  "Oldcastle", "Redbank", "Saltash", "Tidewell", "Willowford",
 ];
 const FACTORY_KINDS = ["Quarry", "Brickworks", "Cement Works", "Sawmill", "Timber Yard"];
 /** Houses fill a square of this Chebyshev radius around a town centre. */
@@ -194,7 +214,7 @@ function layOut(seed: number, config: ScenarioConfig): World | null {
   }
   if (centres.length < config.towns) return null;
 
-  const names = shuffle([...TOWN_NAMES], rng);
+  const names = [...shuffle([...TOWN_NAMES], rng), ...MORE_TOWN_NAMES];
   centres.forEach(([x, y], i) => {
     const buildings: number[] = [];
     for (let oy = -HOUSE_RADIUS; oy <= HOUSE_RADIUS; oy++) {

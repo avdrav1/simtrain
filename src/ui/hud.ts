@@ -23,7 +23,7 @@ import {
   runningCost,
   serviceOf,
 } from "../sim/economy";
-import { SHOWCASE_FUNDS } from "../sim/scenario";
+import { MAP_SIZES, type MapSize, SHOWCASE_FUNDS } from "../sim/scenario";
 import { Coach, type Target, type TourStop } from "./coach";
 import { type LineReport, formatMinutes, lineReport } from "./lines";
 import { MODELS, type ModelId, defaultModel, modelSummary, modelsOf } from "../sim/models";
@@ -821,6 +821,7 @@ export class Hud {
       money: SHOWCASE_FUNDS,
       islands: false,
       level: this.world.campaign && this.world.goal?.status !== "won" ? this.world.campaign.level : nextLevel(progress),
+      size: "normal",
     };
     const random = () => Math.floor(Math.random() * (MAX_SEED + 1));
     const preview = el("code", { className: "scenario-link" });
@@ -858,6 +859,23 @@ export class Hud {
       () => choice.islands === true,
       (v) => (choice.islands = v),
     );
+    const sizes = segmented<MapSize>(
+      [
+        ["Small", "small"],
+        ["Normal", "normal"],
+        ["Large", "large"],
+        ["Huge", "huge"],
+      ],
+      () => choice.size ?? "normal",
+      (v) => (choice.size = v),
+    );
+    const sizeHint = el("span", { className: "hint" });
+    refresh.push(() => {
+      const c = MAP_SIZES[choice.size ?? "normal"];
+      sizeHint.textContent = `${c.towns} towns, ${c.size}×${c.size} tiles, until the end of ${MONTHS[c.deadlineDay - 1]}`;
+    });
+    const sizeRow = el("div", { className: "field-row" }, [el("label", {}, ["Size"]), sizes, sizeHint]);
+    refresh.push(() => (sizeRow.hidden = choice.mode !== "game"));
     const modeHint = el("p", { className: "hint" });
     refresh.push(() => {
       modeHint.textContent =
@@ -947,6 +965,7 @@ export class Hud {
         el("div", { className: "field-row" }, [el("label", {}, ["Start"]), mode]),
         modeHint,
         levels,
+        sizeRow,
         mapRow,
         landRow,
         moneyRow,
