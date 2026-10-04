@@ -1,0 +1,2 @@
+# Cloudflare Pages serves the release notes at /notes/ only; send the bare address there too.
+/notes /notes/ 301

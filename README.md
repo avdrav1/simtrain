@@ -18,7 +18,7 @@ pnpm exec wrangler login --scopes account:read user:read pages:write --use-keyri
 pnpm deploy:pages   # tests, builds, uploads dist/ as the production deployment
 ```
 
-Release notes for players live at **https://simtrain.pages.dev/notes**, built from `notes/index.html`. Every release that players will notice gets an entry at the top: a plain-language title, the date, what changed in the game, and whether saved games carry over (they don't when the save version changes). The full release checklist is in `CLAUDE.md`.
+Release notes for players live at **https://simtrain.pages.dev/notes/**, built from `notes/index.html`. Every release that players will notice gets an entry at the top: a plain-language title, the date, what changed in the game, and whether saved games carry over (they don't when the save version changes). The full release checklist is in `CLAUDE.md`.
 
 ## The goal: connect the towns
 

@@ -4,7 +4,7 @@ Read `README.md` for the game rules, controls and code layout. This file covers 
 
 ## Releasing: every commit, push and deploy
 
-Players read **https://simtrain.pages.dev/notes**, built from `notes/index.html`. Whenever a change is committed, pushed or deployed, check whether a player would notice it. If so, the release notes must say so in the same commit:
+Players read **https://simtrain.pages.dev/notes/**, built from `notes/index.html`. Whenever a change is committed, pushed or deployed, check whether a player would notice it. If so, the release notes must say so in the same commit:
 
 1. Entries are grouped by day. The newest day is a `<section class="day latest">` headed `<h2><time datetime="YYYY-MM-DD">4 October 2026</time></h2>`, shown open; every earlier day is a folded `<details class="day">` whose `<summary>` holds the `<time>`, a one-line `<span class="day-sum">` saying what that day brought (in player terms, not a list of every title), a `<span class="day-count">N updates</span>`, and, if any update that day reset saves, `<span class="saves reset">Saved games reset</span>`.
    - **Same day as the newest group:** add an `<article>` at the top of that section.
@@ -32,7 +32,7 @@ When the user says to ship (ship it, push it, deploy it), do all of this without
 3. **Check:** `pnpm typecheck && pnpm test`.
 4. **Push and deploy:** `git push origin master`. This starts the `Deploy` workflow.
 5. **Watch the deploy** to the end (GitHub Actions run for the pushed commit). If it fails, the site still serves the previous build: read the job log, fix on the branch, and ship again.
-6. **Verify** https://simtrain.pages.dev and https://simtrain.pages.dev/notes serve the new build: the script bundle name matches `dist/assets/main-*.js` from the deploy's build log, and the newest notes entry is there. The production alias can lag the deployment by up to half a minute. If the site can't be fetched from where you are, say so and ask the user to check.
+6. **Verify** https://simtrain.pages.dev and https://simtrain.pages.dev/notes/ serve the new build: the script bundle name matches `dist/assets/main-*.js` from the deploy's build log, and the newest notes entry is there. The production alias can lag the deployment by up to half a minute. If the site can't be fetched from where you are, say so and ask the user to check.
 7. **Clean up** branches merged into `master`. The `Deploy` workflow's `cleanup` job deletes them on GitHub after every successful deploy (a cloud session's git proxy refuses branch deletes, so don't rely on doing it from there); check its run removed them. Locally: `git fetch --prune origin && git branch -d <branch>` for each branch in `git branch --merged master` other than `master`. Never delete a branch that isn't fully merged; list those for the user instead.
 8. **Report** in a few lines: what shipped, the deploy run, whether the live site was confirmed, and which branches were deleted.
 
