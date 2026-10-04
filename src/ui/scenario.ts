@@ -2,10 +2,10 @@
  * The address that starts a game or showcase, from the choices in the New scenario dialog. main.ts
  * reads the same parameters back: `?seed=N` for a game, `?showcase` or `?showcase=developed` with an
  * optional `&seed=N` and `&money=N` or `&money=free` for a showcase; `&islands` on either asks for a
- * map with a town on an island.
+ * map with a town on an island. `?campaign=N` starts the campaign's Nth map.
  */
 
-export type ScenarioMode = "game" | "showcase" | "developed";
+export type ScenarioMode = "campaign" | "game" | "showcase" | "developed";
 
 export interface ScenarioChoice {
   mode: ScenarioMode;
@@ -15,6 +15,8 @@ export interface ScenarioChoice {
   money: number | "free";
   /** A map with a town on an island, reached by bridge. */
   islands?: boolean;
+  /** Campaign only: which map, counting from 0. */
+  level?: number;
 }
 
 export const MONEY_PRESETS: ReadonlyArray<number | "free"> = ["free", 250_000, 1_000_000, 5_000_000];
@@ -23,6 +25,7 @@ export const MONEY_PRESETS: ReadonlyArray<number | "free"> = ["free", 250_000, 1
 export const MAX_SEED = 999_999;
 
 export function scenarioQuery(choice: ScenarioChoice, randomSeed: () => number): string {
+  if (choice.mode === "campaign") return `?campaign=${(choice.level ?? 0) + 1}`;
   const seed = choice.seed ?? randomSeed();
   const islands = choice.islands ? "&islands" : "";
   if (choice.mode === "game") return `?seed=${seed}${islands}`;

@@ -127,7 +127,7 @@ The game saves to the browser every 30 seconds, when the tab is hidden or closed
 | `Esc` or ✕ | Close the panel |
 | `M`, or Sound in the Game menu | Sound effects on or off (remembered) |
 
-The **Game** menu is short and sectioned: **New game…**, **Reports** (Finances, Lines and Years as tabs of one panel), **Save** with Export and Import beside it, **Settings** (Night shading and Sound as switches) and **Help** (How to play, Take the tour). **New game…** builds the address for you: a game, a showcase or a developed showcase; a map number (blank for random, or roll the dice); and for showcases the money to start with (free, a preset, or a typed sum such as `750k`). Start it straight away, or copy the link to share or come back to (`src/ui/scenario.ts`).
+The **Game** menu is short and sectioned: **New game…**, **Reports** (Finances, Lines and Years as tabs of one panel), **Save** with Export and Import beside it, **Settings** (Night shading and Sound as switches) and **Help** (How to play, Take the tour). **Campaign** (`src/sim/campaign.ts`) is six goal maps on fixed seeds, each harder than the last: First line (3 towns, small map, generous money), Five towns, Across the water (an island town), Shoestring (least money, a month less), Big country (7 towns on a bigger map) and Archipelago (6 towns, an island, least money). Each still goes through `createScenario`, so the reference network can win it. A win earns up to three stars (`campaignStars`): winning, a full day (month) to spare, and no loan with a quarter of the starting funds in hand. The best stars per map are kept in this browser (`simtrain.campaign`, `src/ui/progress.ts`); a map opens once the one before it is won. `?campaign=N` starts map N, and `World.campaign` marks the map in the save. **New game…** builds the address for you: a game, a showcase or a developed showcase; a map number (blank for random, or roll the dice); and for showcases the money to start with (free, a preset, or a typed sum such as `750k`). Start it straight away, or copy the link to share or come back to (`src/ui/scenario.ts`).
 
 **Touchscreens (iPad):** tap to build and select; drag one finger to lay track or bulldoze, or to move the map with Select (the starting tool on touch). Two fingers pan and pinch to zoom. Nothing is built until the finger lifts, and a second finger down cancels it. Buttons get larger on touch.
 
@@ -187,4 +187,4 @@ test/        vitest, simulation only
 8. Train models and upgrades ← done
 9. Bridges, and towns on islands ← done
 10. Charts of the company's history ← done
-11. A campaign of maps
+11. A campaign of maps ← done

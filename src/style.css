@@ -1547,3 +1547,80 @@ button.primary:hover {
 .chart-foot .tabs {
   margin: 0;
 }
+
+/* ---- Campaign: the map list in New game…, and the stars on the end card ---- */
+
+.levels {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.levels button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 12px;
+  text-align: left;
+  justify-content: flex-start;
+}
+
+.levels button.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.levels button:disabled {
+  opacity: 0.45;
+}
+
+.levels .level-num {
+  flex: 0 0 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--control-press);
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.levels .level-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  white-space: normal;
+}
+
+.levels .level-text span {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.levels .level-stars,
+.modal .stars {
+  color: var(--gold);
+  letter-spacing: 2px;
+  white-space: nowrap;
+}
+
+.modal .stars {
+  margin: 4px 0;
+  font-size: 30px;
+  text-align: center;
+}
+
+.modal .star-list {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+  color: var(--text-dim);
+}
+
+.modal .star-list li.met {
+  color: var(--text);
+}

@@ -30,6 +30,8 @@ import { MODELS, type ModelId, defaultModel, modelSummary, modelsOf } from "../s
 import { BUSINESSES, BUSINESS_KINDS, type BusinessKind } from "../sim/business";
 import { type IconName, icon } from "./icons";
 import { type Series, chart } from "./chart";
+import { CAMPAIGN, STAR_FUNDS_SHARE, campaignStars } from "../sim/campaign";
+import { campaignProgress, levelOpen, nextLevel, recordStars, starText } from "./progress";
 import type { DaySnapshot } from "../sim/economy";
 import { type Objectives, type Step, type StepAction, objectives, playerStations } from "./objectives";
 import { MAX_SEED, MONEY_PRESETS, type ScenarioChoice, type ScenarioMode, parseMoney, parseSeed, scenarioQuery } from "./scenario";
@@ -464,7 +466,7 @@ export class Hud {
       title: this.guideFolded ? "Show the checklist" : "Hide the checklist",
       onclick: () => this.foldGuide(!this.guideFolded),
     }, [this.guideFolded ? "▸" : "▾"]);
-    const header = el("div", { className: "guide-head" }, [fold, el("strong", {}, ["Goal: connect the towns"])]);
+    const header = el("div", { className: "guide-head" }, [fold, el("strong", {}, [this.mapName() ?? "Goal: connect the towns"])]);
     this.guideLive = null;
     this.guide.replaceChildren(header);
     this.stepButton = null;
@@ -646,7 +648,7 @@ export class Hud {
       title: "Connect the towns",
       text: full
         ? `Link ${list} by rail before the end of ${dayName(goal.deadlineDay)}. Here's a quick look round first.`
-        : `Link ${list} by rail before the end of ${dayName(goal.deadlineDay)}. The checklist on the left shows what to do next; the tour is in the Game menu.`,
+        : `Link ${list} by rail before the end of ${dayName(goal.deadlineDay)}. The checklist on the left shows what to do next; the tour is in the Game menu.${this.world.campaign ? "" : " For a run of maps that get harder, try Campaign in Game → New game…."}`,
       target: () => null,
     };
     const town = this.world.towns[0];
@@ -795,7 +797,14 @@ export class Hud {
   /** The New scenario dialog: what to start, on which map, with how much money, as a link or straight away. */
   showScenario(): void {
     const wasPaused = this.ui.paused;
-    const choice: ScenarioChoice = { mode: this.world.goal ? "game" : "showcase", seed: null, money: SHOWCASE_FUNDS, islands: false };
+    const progress = campaignProgress();
+    const choice: ScenarioChoice = {
+      mode: this.world.campaign ? "campaign" : this.world.goal ? "game" : "showcase",
+      seed: null,
+      money: SHOWCASE_FUNDS,
+      islands: false,
+      level: this.world.campaign && this.world.goal?.status !== "won" ? this.world.campaign.level : nextLevel(progress),
+    };
     const random = () => Math.floor(Math.random() * (MAX_SEED + 1));
     const preview = el("code", { className: "scenario-link" });
     const refresh: Array<() => void> = [];
@@ -816,6 +825,7 @@ export class Hud {
     };
     const mode = segmented<ScenarioMode>(
       [
+        ["Campaign", "campaign"],
         ["Game", "game"],
         ["Showcase", "showcase"],
         ["Developed", "developed"],
@@ -834,7 +844,9 @@ export class Hud {
     const modeHint = el("p", { className: "hint" });
     refresh.push(() => {
       modeHint.textContent =
-        choice.mode === "game"
+        choice.mode === "campaign"
+          ? "Six maps, each harder than the last. Win one to open the next, and earn up to three stars on each."
+          : choice.mode === "game"
           ? "Connect the towns before the deadline, with just enough money to start."
           : choice.mode === "showcase"
             ? "A running network to watch or build on: towns joined by passenger and freight lines."
@@ -872,7 +884,35 @@ export class Hud {
       update();
     };
     const moneyRow = el("div", { className: "field-row" }, [el("label", {}, ["Money"]), presets, custom]);
-    refresh.push(() => (moneyRow.hidden = choice.mode === "game"));
+    refresh.push(() => (moneyRow.hidden = choice.mode === "game" || choice.mode === "campaign"));
+    const levels = el("ol", { className: "levels" });
+    CAMPAIGN.forEach((level, i) => {
+      const open = levelOpen(i, progress);
+      const stars = progress[i] ?? 0;
+      const b = el("button", {
+        type: "button",
+        disabled: !open,
+        title: open ? `Map ${i + 1}: ${level.name}` : "Win the map before to open this one",
+        onclick: () => {
+          choice.level = i;
+          update();
+        },
+      }, [
+        el("span", { className: "level-num" }, [open ? String(i + 1) : "🔒"]),
+        el("span", { className: "level-text" }, [el("strong", {}, [level.name]), el("span", {}, [level.blurb])]),
+        el("span", { className: "level-stars" }, [stars ? starText(stars) : ""]),
+      ]);
+      refresh.push(() => b.classList.toggle("active", choice.level === i));
+      levels.append(el("li", {}, [b]));
+    });
+    const mapRow = el("div", { className: "field-row" }, [el("label", {}, ["Map"]), seedInput, dice]);
+    const landRow = el("div", { className: "field-row" }, [el("label", {}, ["Land"]), islands]);
+    refresh.push(() => {
+      const campaign = choice.mode === "campaign";
+      levels.hidden = !campaign;
+      mapRow.hidden = campaign;
+      landRow.hidden = campaign;
+    });
     const query = () => scenarioQuery(choice, random);
     const copy = el("button", {
       onclick: () => {
@@ -889,8 +929,9 @@ export class Hud {
       [
         el("div", { className: "field-row" }, [el("label", {}, ["Start"]), mode]),
         modeHint,
-        el("div", { className: "field-row" }, [el("label", {}, ["Map"]), seedInput, dice]),
-        el("div", { className: "field-row" }, [el("label", {}, ["Land"]), islands]),
+        levels,
+        mapRow,
+        landRow,
         moneyRow,
         el("p", { className: "hint" }, ["Link: ", preview]),
       ],
@@ -998,11 +1039,53 @@ export class Hud {
           ? [`The company spent two midnights in a row in the red and went bankrupt on ${when}, with ${goal.connected.length} of ${total} towns connected.`]
           : [`Time ran out at the end of ${dayName(goal.deadlineDay)} with ${goal.connected.length} of ${total} towns connected.`];
     const title = status === "won" ? "All towns connected!" : goal.bankrupt ? "Bankrupt" : "Time's up";
+    const campaign = this.world.campaign;
+    if (campaign && CAMPAIGN[campaign.level]) {
+      const level = campaign.level;
+      const query = (n: number) => scenarioQuery({ mode: "campaign", seed: null, money: "free", level: n }, () => 0);
+      const buttons = [el("button", { onclick: () => this.closeModal(true) }, ["Keep playing"])];
+      const lines: Array<string | HTMLElement> = [...body];
+      if (status === "won") {
+        const stars = campaignStars(this.world);
+        recordStars(level, stars);
+        const left = goal.deadlineDay * MINUTES_PER_DAY - (goal.endedAt ?? 0) >= MINUTES_PER_DAY;
+        const kept = this.world.loan === 0 && (this.world.money ?? 0) >= goal.startingFunds * STAR_FUNDS_SHARE;
+        lines.push(
+          el("p", { className: "stars" }, [starText(stars)]),
+          el("ul", { className: "star-list" }, [
+            el("li", { className: "met" }, ["★ Every town connected"]),
+            el("li", { className: left ? "met" : "" }, [`${left ? "★" : "☆"} A full month to spare`]),
+            el("li", { className: kept ? "met" : "" }, [
+              `${kept ? "★" : "☆"} No loan, and a quarter of the starting money (${formatMoney(Math.round(goal.startingFunds * STAR_FUNDS_SHARE))}) in hand`,
+            ]),
+          ]),
+        );
+        buttons.push(el("button", { onclick: () => this.actions.start(query(level)) }, ["Replay"]));
+        if (CAMPAIGN[level + 1]) {
+          lines.push(`Next: ${CAMPAIGN[level + 1]!.name}. ${CAMPAIGN[level + 1]!.blurb}`);
+          buttons.push(el("button", { className: "primary", onclick: () => this.actions.start(query(level + 1)) }, ["Next map"]));
+        } else {
+          lines.push("That's the last map of the campaign. Well done!");
+        }
+      } else {
+        lines.push("Try the map again, or keep playing it without a goal.");
+        buttons.push(el("button", { className: "primary", onclick: () => this.actions.start(query(level)) }, ["Try again"]));
+      }
+      this.openModal(`${this.mapName()}: ${status === "won" ? "won!" : title.toLowerCase()}`, lines, buttons);
+      return;
+    }
     const after = status === "won" ? "Keep playing, or start a new map." : "You can keep playing this map without a goal, or start a new one.";
     this.openModal(title, [...body, after], [
       el("button", { onclick: () => this.closeModal(true) }, ["Keep playing"]),
       el("button", { className: "primary", onclick: () => this.actions.newGame() }, ["New game"]),
     ]);
+  }
+
+  /** "Map 3: Across the water" on a campaign map, else null. */
+  private mapName(): string | null {
+    const c = this.world.campaign;
+    const level = c ? CAMPAIGN[c.level] : undefined;
+    return level ? `Map ${c!.level + 1}: ${level.name}` : null;
   }
 
   private goalText(): string {

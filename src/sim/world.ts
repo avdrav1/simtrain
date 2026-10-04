@@ -313,6 +313,8 @@ export class World implements TrainWorld {
   /** When the company went bankrupt, if it has; with no goal in play (a showcase) it carries on regardless. */
   bankruptAt: number | null = null;
   goal: Goal | null = null;
+  /** Which campaign map this is, if it is one (src/sim/campaign.ts). */
+  campaign: { level: number } | null = null;
   /**
    * Bumped on every change views draw from cached layers (terrain, track, stations, towns, factories,
    * trains, goal). Stockpiles and cargo change without bumping it; views read those every frame.

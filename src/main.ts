@@ -1,6 +1,7 @@
 import { Application } from "pixi.js";
 import { Renderer } from "./render/renderer";
 import { DEFAULT_SCENARIO, SHOWCASE_FUNDS, type ScenarioConfig, createScenario, createShowcase } from "./sim/scenario";
+import { CAMPAIGN, createCampaignLevel } from "./sim/campaign";
 import type { World } from "./sim/world";
 import { Controller, type UiState } from "./ui/controller";
 import { formatMoney } from "./ui/format";
@@ -48,6 +49,13 @@ function startingWorld(): { world: World; fresh: boolean; notice: string | null 
   const seed = seedParam !== null && Number.isFinite(Number(seedParam)) ? Number(seedParam) : randomSeed();
   // &islands asks for a map with a town on an island, which only a bridge reaches.
   const islands = params.has("islands");
+  // ?campaign=N: the campaign's Nth map.
+  const campaignParam = Number(params.get("campaign"));
+  if (Number.isInteger(campaignParam) && campaignParam >= 1 && campaignParam <= CAMPAIGN.length) {
+    history.replaceState(null, "", location.pathname);
+    const level = CAMPAIGN[campaignParam - 1]!;
+    return { world: createCampaignLevel(campaignParam - 1), fresh: true, notice: `Map ${campaignParam}: ${level.name}. ${level.blurb}` };
+  }
   if (params.has("showcase")) {
     history.replaceState(null, "", location.pathname);
     const developed = params.get("showcase") === "developed";

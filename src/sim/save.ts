@@ -125,6 +125,8 @@ const saveSchema = z.object({
   history: z.array(daySnapshot).default([]),
   yearTargets: z.object({ year: z.number().int().positive(), netWorth: money, riders: count }).nullable().default(null),
   yearStartPopulation: z.record(z.string(), count).default({}),
+  // Missing from games saved before the campaign: they aren't campaign maps.
+  campaign: z.object({ level: count }).nullable().default(null),
   redMidnights: count,
   bankruptAt: minutes.nullable(),
   towns: z.array(
@@ -262,6 +264,7 @@ export function serializeWorld(world: World): SaveData {
     history: structuredClone(world.history),
     yearTargets: world.yearTargets ? { ...world.yearTargets } : null,
     yearStartPopulation: Object.fromEntries(Object.entries(world.yearStartPopulation).map(([k, v]) => [k, v])),
+    campaign: world.campaign ? { ...world.campaign } : null,
     redMidnights: world.redMidnights,
     bankruptAt: world.bankruptAt,
     towns: world.towns.map((t) => ({
@@ -523,6 +526,7 @@ export function deserializeWorld(json: unknown): Result<World> {
     if (!townExists(Number(id))) return damaged("a year's tally names a missing town");
     world.yearStartPopulation[Number(id)] = people;
   }
+  world.campaign = data.campaign ? { ...data.campaign } : null;
   world.redMidnights = data.redMidnights;
   world.bankruptAt = data.bankruptAt;
   world.goal = data.goal ? { ...data.goal, connected: [...data.goal.connected] } : null;
