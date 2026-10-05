@@ -7,5 +7,5 @@ compatibility_date = "2026-10-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "simtrain-telemetry"
-database_id = "PENDING"
+database_id = "5d4712f6-0f5a-4c42-bfd0-4e76b474d3d6"
 migrations_dir = "migrations"
