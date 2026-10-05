@@ -36,6 +36,7 @@ import { Overview } from "./overview";
 import { ageYears, reliability, wearFactor } from "../sim/wear";
 import { CAMPAIGN, STAR_FUNDS_SHARE, campaignStars } from "../sim/campaign";
 import { campaignProgress, levelOpen, nextLevel, recordStars, starText } from "./progress";
+import { telemetry } from "../telemetry/client";
 import type { DaySnapshot } from "../sim/economy";
 import { type Objectives, type Step, type StepAction, objectives, playerStations } from "./objectives";
 import { MAX_SEED, MONEY_PRESETS, type ScenarioChoice, type ScenarioMode, parseMoney, parseSeed, scenarioQuery } from "./scenario";
@@ -347,6 +348,10 @@ export class Hud {
       toggle("Night shading", "Darken the map at night, or keep it light all day", actions.nightShading(), () => actions.toggleNight()),
       toggle("Overview map", "A small map of the whole world in the corner, to jump around it", Overview.wanted(world), () => this.overview.toggle()),
       this.muteItem,
+      toggle("Share play statistics", "Send anonymous figures on how the game goes (no names, no saved games) to help improve it", telemetry.enabled, () => {
+        telemetry.setEnabled(!telemetry.enabled);
+        return telemetry.enabled;
+      }),
       heading("Help"),
       menuItem("How to play", "The goal, controls and rules", () => this.showIntro()),
       menuItem("Take the tour", "A quick look round the controls", () => this.startTour(true)),
@@ -542,6 +547,7 @@ export class Hud {
     this.doneSteps = done;
     if (!before) return;
     const fresh = all.filter((s) => s.done && !before.has(s.id));
+    for (const step of fresh) telemetry.track("step_done", { step: step.id, minutes: Math.round(this.world.time) });
     // The walkthrough steps can tick together when the first train runs; name only the last.
     const last = fresh.at(-1);
     if (!last) return;
@@ -808,7 +814,10 @@ export class Hud {
             target: () => [this.menuButton],
           },
         ];
-    this.coach.startTour(stops, () => setFlag(TOUR_SEEN_KEY));
+    this.coach.startTour(stops, (completed, stop) => {
+      setFlag(TOUR_SEEN_KEY);
+      telemetry.track("tour_end", { full, completed, stop: completed ? stops.length : stop + 1, stops: stops.length });
+    });
   }
 
   /** The first time Signal, Business or Train is picked, a card on what it is for. Shown once per browser. */
@@ -1296,16 +1305,47 @@ export class Hud {
     const status = this.world.goal?.status ?? null;
     if (status !== this.seenGoalStatus) {
       this.seenGoalStatus = status;
-      if (status === "won" || status === "lost") this.showEnd(status);
+      if (status === "won" || status === "lost") {
+        const goal = this.world.goal!;
+        telemetry.track("goal_end", {
+          status,
+          bankrupt: goal.bankrupt,
+          minutes: Math.round(goal.endedAt ?? this.world.time),
+          deadlineDay: goal.deadlineDay,
+          connected: goal.connected.length,
+          towns: this.world.towns.length,
+          money: this.world.money,
+          startingFunds: goal.startingFunds,
+          loan: this.world.loan,
+          campaign: this.world.campaign ? this.world.campaign.level + 1 : null,
+          stars: status === "won" && this.world.campaign ? campaignStars(this.world) : null,
+        });
+        this.showEnd(status);
+      }
     }
     // Bankrupt with no goal in play (a showcase, or after winning): say so, and carry on.
     if (this.world.years.length > this.seenYears) {
       this.seenYears = this.world.years.length;
-      this.showYear(this.world.years.at(-1)!);
+      const report = this.world.years.at(-1)!;
+      telemetry.track("year_closed", {
+        year: report.year,
+        profit: report.operatingProfit,
+        tax: report.tax,
+        netWorth: report.netWorth,
+        riders: report.riders,
+        tonnes: report.tonnes,
+        population: report.population,
+        targets: report.targets.length,
+        targetsMet: report.targets.filter((t) => t.met).length,
+      });
+      this.showYear(report);
     }
     if (this.world.bankruptAt !== this.seenBankruptAt) {
       this.seenBankruptAt = this.world.bankruptAt;
-      if (this.world.bankruptAt !== null && !this.world.goal?.bankrupt) this.showBankrupt();
+      if (this.world.bankruptAt !== null && !this.world.goal?.bankrupt) {
+        telemetry.track("bankrupt", { minutes: Math.round(this.world.bankruptAt), money: this.world.money, loan: this.world.loan });
+        this.showBankrupt();
+      }
     }
 
     for (const train of this.world.trains) {

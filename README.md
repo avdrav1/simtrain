@@ -181,13 +181,40 @@ Every train is one of these models (`src/sim/models.ts`). Pick the model next to
 - **Signals** split your track into blocks (`blocks()` in `src/sim/world.ts`). A block next to a signal is *guarded*: a train looks up to two steps ahead, and won't pass a signal into a guarded block another train is in or has been given a clear signal into. Once it has a clear signal, the block is its until it goes through. Crossings are see-through, so lines that cross keep their own blocks; the main line is never part of one. Track with no signal next to it behaves exactly as before.
 - A train held at a signal looks for another way to its stop, once a game minute, that keeps out of the block it's waiting for: the free side of a passing loop. So a **passing loop** works when each side is longer than the trains using it and has a signal at each end; trains then wait at the loop and pass there. A train held up by another just in front of it, with no signal involved, waits as before.
 
+## Play statistics
+
+The game posts anonymous play events to `/api/events`, a Pages Function (`functions/api/events.ts`) that stores them in the D1 database `simtrain-telemetry` (binding `DB` in `wrangler.toml`; schema in `migrations/`). The client is `src/telemetry/client.ts`; the batch format and the list of event names, shared by both ends, are in `src/telemetry/batch.ts`.
+
+- **Events:** `session_start` (how the game began: new, resumed, campaign or showcase; seed, map fingerprint `mapSalt`, size, touch, screen), `tour_end` (completed or skipped, at which stop), `step_done` (checklist step id), `goal_end` (won, timed out or bankrupt; towns connected, money, campaign stars), `bankrupt`, `year_closed` (the year report's figures), `session_end` (seconds on the page and the state of play) and `error` (uncaught errors and rejections, up to 5 distinct ones a visit).
+- **Privacy:** a visit is a random UUID made at page load and never stored; no cookies, names or saves. The server adds its clock, the host and Cloudflare's country. Settings → **Share play statistics** turns it off (remembered as `simtrain.telemetry`); it starts off when the browser sends Global Privacy Control or Do Not Track.
+- **Sending:** events queue and go out with `sendBeacon` every minute, when the tab is hidden, on an error and when the page is left. Only a built game posts; under `pnpm dev` each batch is logged to the console instead. The endpoint refuses whole any batch over 32 KB, over 50 events, or with an unknown event name.
+- **Local run:** `pnpm build && pnpm exec wrangler d1 migrations apply simtrain-telemetry --local && pnpm exec wrangler pages dev` serves the built game with the function and a local database on port 8788.
+- **Schema changes:** add a numbered file to `migrations/` and run `pnpm exec wrangler d1 migrations apply simtrain-telemetry --remote` before shipping the code that needs it.
+- **Reading it** (`pnpm exec wrangler d1 execute simtrain-telemetry --remote --command "…"`; drop rows whose `host` isn't `simtrain.pages.dev` to leave out previews and local runs):
+
+```sql
+-- Visits and how they started, by day
+SELECT date(received_at / 1000, 'unixepoch') AS day, json_extract(props, '$.kind') AS kind, count(*) FROM events
+WHERE name = 'session_start' GROUP BY day, kind ORDER BY day DESC;
+-- How far new players get through the checklist
+SELECT json_extract(props, '$.step') AS step, count(DISTINCT session) FROM events WHERE name = 'step_done' GROUP BY step ORDER BY 2 DESC;
+-- Wins and losses per campaign map
+SELECT json_extract(props, '$.campaign') AS map, json_extract(props, '$.status') AS status, json_extract(props, '$.bankrupt') AS bankrupt, count(*)
+FROM events WHERE name = 'goal_end' GROUP BY map, status, bankrupt;
+-- Most common errors in a build
+SELECT build, json_extract(props, '$.message') AS message, count(*) FROM events WHERE name = 'error' GROUP BY build, message ORDER BY 3 DESC LIMIT 20;
+```
+
 ## Layout
 
 ```
-src/sim/     pure simulation, no rendering: world, track, routing, trains, industry, town growth, time, scenario, save format
-src/render/  PixiJS isometric renderer
-src/ui/      input controller, HTML HUD, browser save storage
-test/        vitest, simulation only
+src/sim/        pure simulation, no rendering: world, track, routing, trains, industry, town growth, time, scenario, save format
+src/render/     PixiJS isometric renderer
+src/ui/         input controller, HTML HUD, browser save storage
+src/telemetry/  play statistics: the client and the batch format it shares with the endpoint
+functions/      Cloudflare Pages Functions: /api/events
+migrations/     D1 schema for the play statistics
+test/           vitest, simulation only
 ```
 
 ## Roadmap

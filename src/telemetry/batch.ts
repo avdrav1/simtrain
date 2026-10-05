@@ -1,0 +1,59 @@
+import { z } from "zod";
+
+/**
+ * The shape of a batch of play events, as the game sends it to /api/events and the Pages Function
+ * (functions/api/events.ts) checks it. Shared by both, so they can't drift apart.
+ */
+
+export const EVENT_NAMES = [
+  /** The page loaded a game: new, resumed, campaign or showcase. */
+  "session_start",
+  /** The opening tour closed, at the end or skipped part way. */
+  "tour_end",
+  /** A checklist step was ticked off. */
+  "step_done",
+  /** The connect goal was won or lost. */
+  "goal_end",
+  /** Bankrupt with no goal in play (a showcase, or after winning). */
+  "bankrupt",
+  /** A year's books closed. */
+  "year_closed",
+  /** The page was left. */
+  "session_end",
+  /** An uncaught error or rejected promise. */
+  "error",
+] as const;
+
+export type EventName = (typeof EVENT_NAMES)[number];
+export type PropValue = string | number | boolean | null;
+export type Props = Record<string, PropValue>;
+
+/** Largest request body the endpoint reads, in bytes. */
+export const MAX_BODY_BYTES = 32_768;
+/** Most events in one batch; the client splits longer queues. */
+export const MAX_EVENTS = 50;
+/** Most properties on one event. */
+export const MAX_PROPS = 20;
+/** Longest string property, in characters (room for a trimmed stack trace). */
+export const MAX_STRING = 2000;
+
+// Zod numbers refuse NaN and Infinity already.
+const value = z.union([z.string().max(MAX_STRING), z.number(), z.boolean(), z.null()]);
+
+const event = z.object({
+  name: z.enum(EVENT_NAMES),
+  /** Milliseconds since the page loaded. */
+  t: z.number().int().nonnegative(),
+  props: z.record(z.string().max(40), value).refine((p) => Object.keys(p).length <= MAX_PROPS, "too many properties"),
+});
+
+export const batchSchema = z.object({
+  /** A random UUID made when the page loads. */
+  session: z.uuid(),
+  /** The commit the game was built from. */
+  build: z.string().min(1).max(40),
+  events: z.array(event).min(1).max(MAX_EVENTS),
+});
+
+export type Batch = z.infer<typeof batchSchema>;
+export type TelemetryEvent = Batch["events"][number];

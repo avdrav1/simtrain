@@ -59,6 +59,9 @@ function place(bubble: HTMLElement, arrow: HTMLElement, box: DOMRect): void {
   arrow.style.left = `${Math.max(14, Math.min(w - 14, centre - left))}px`;
 }
 
+/** Called when a tour closes: whether it was seen to the end, and the stop it closed on (counting from 0). */
+type TourDone = (completed: boolean, stop: number) => void;
+
 export class Coach {
   private readonly layer: HTMLDivElement;
   /** Darkens everything but the target; its box is the target's. */
@@ -71,7 +74,7 @@ export class Coach {
   private readonly hintArrow: HTMLDivElement;
   private readonly hintText: HTMLSpanElement;
   private readonly hintRing: HTMLDivElement;
-  private tour: { stops: TourStop[]; index: number; done: () => void } | null = null;
+  private tour: { stops: TourStop[]; index: number; done: TourDone } | null = null;
 
   constructor(root: HTMLElement) {
     this.spot = el("div", "coach-spot");
@@ -93,24 +96,25 @@ export class Coach {
     return this.tour !== null;
   }
 
-  startTour(stops: TourStop[], done: () => void): void {
+  startTour(stops: TourStop[], done: TourDone): void {
     this.tour = { stops, index: 0, done };
     this.layer.hidden = false;
     this.show();
   }
 
-  private finish(): void {
+  /** `completed`: the player went through to the last stop rather than skipping. */
+  private finish(completed: boolean): void {
     const tour = this.tour;
     this.tour = null;
     this.layer.hidden = true;
-    tour?.done();
+    tour?.done(completed, tour.index);
   }
 
   private go(delta: number): void {
     const tour = this.tour;
     if (!tour) return;
     tour.index += delta;
-    if (tour.index >= tour.stops.length) this.finish();
+    if (tour.index >= tour.stops.length) this.finish(true);
     else this.show();
   }
 
@@ -130,7 +134,7 @@ export class Coach {
       el("div", "coach-actions", [
         // A single card is a tip, not a tour: no count, and a plain "Got it".
         el("span", "coach-count", [tour.stops.length > 1 ? `${tour.index + 1} of ${tour.stops.length}` : ""]),
-        ...(last ? [] : [button("Skip", "link", () => this.finish())]),
+        ...(last ? [] : [button("Skip", "link", () => this.finish(false))]),
         ...(tour.index > 0 ? [button("Back", "", () => this.go(-1))] : []),
         button(tour.stops.length === 1 ? "Got it" : last ? "Let's go" : "Next", "primary", () => this.go(1)),
       ]),
