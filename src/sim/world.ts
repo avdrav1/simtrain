@@ -57,7 +57,21 @@ import {
   emptyTrainYear,
   operatingProfit,
 } from "./economy";
-import { BUILD_INTERVAL, GROWTH_RADIUS, STOREY_COST, type BuildingUse, USES, growthJitter, heightLimit, isPark, landUse, townReach } from "./growth";
+import {
+  BUILD_INTERVAL,
+  DISTRICT_RADIUS,
+  GROWTH_RADIUS,
+  STOREY_COST,
+  type BuildingUse,
+  USES,
+  districtLevel,
+  districtReach,
+  growthJitter,
+  heightLimit,
+  isPark,
+  landUse,
+  townReach,
+} from "./growth";
 import {
   FACTORY_CATCHMENT,
   FACTORY_OUTPUT,
@@ -2499,27 +2513,36 @@ export class World implements TrainWorld {
   /**
    * The building job a town takes next with `budget` tonnes to spend: the lowest-scoring of a new
    * house beside its others and a storey on one of its buildings, so it fills in near the centre
-   * before building up.
+   * before building up. Within its outline, or its station districts: up to DISTRICT_RADIUS tiles
+   * round its passenger platforms, tallest beside them.
    */
   private nextBuildingJob(town: Town, budget: Stock): { tile: number; cost: number; cargo: Cargo; raise: boolean; use: BuildingUse } | null {
     let best: { tile: number; cost: number; cargo: Cargo; score: number; raise: boolean; use: BuildingUse } | null = null;
     const centre = this.index(town.x, town.y);
+    // Its passenger platforms, as x, y pairs: it can also build round them, beyond its outline.
+    const platforms: number[] = [];
+    for (const s of this.passengerStations(town)) for (const p of s.tiles) platforms.push(p % this.width, Math.floor(p / this.width));
     for (let y = town.y - GROWTH_RADIUS; y <= town.y + GROWTH_RADIUS; y++) {
       for (let x = town.x - GROWTH_RADIUS; x <= town.x + GROWTH_RADIUS; x++) {
         const t = this.index(x, y);
         if (t < 0) continue;
         const reach = townReach(town, x, y);
-        if (reach > 1) continue;
+        let d = Infinity;
+        for (let i = 0; i < platforms.length; i += 2) d = Math.min(d, Math.hypot(x - platforms[i]!, y - platforms[i + 1]!));
+        const inDistrict = d <= DISTRICT_RADIUS;
+        if (reach > 1 && !inDistrict) continue;
+        const effective = inDistrict ? Math.min(reach, districtReach(d)) : reach;
         // Inside out, with a nudge per tile so the edge grows raggedly, towards the railway, and onto hills last.
-        const place = () => reach * 14 + growthJitter(town, t) * 2.5 - this.railwayPull(x, y) + (this.terrain[t] === "hill" ? 1 : 0);
+        const place = () => effective * 14 + growthJitter(town, t) * 2.5 - this.railwayPull(x, y) + (this.terrain[t] === "hill" ? 1 : 0);
         let job: { cost: number; cargo: Cargo; score: number; raise: boolean; use: BuildingUse } | null = null;
         if (this.buildingOf[t] === town.id) {
           const level = this.buildingLevel[t]!;
-          if (level < heightLimit(town, t, reach)) {
+          const limit = Math.max(reach <= 1 ? heightLimit(town, t, reach) : 0, inDistrict ? districtLevel(d) : 0);
+          if (level < limit) {
             job = { cost: STOREY_COST * (level + 1), cargo: storeyCargo(level + 1), score: place() + level * 3, raise: true, use: USES[this.buildingUse[t]!]! };
           }
-        } else if (this.isOpen(t) && this.besideTown(x, y, town.id) && (reach < 0.15 || !isPark(town, t))) {
-          job = { cost: STOREY_COST, cargo: storeyCargo(1), score: place(), raise: false, use: landUse(town, t, centre, reach) };
+        } else if (this.isOpen(t) && this.besideTown(x, y, town.id) && (effective < 0.15 || !isPark(town, t))) {
+          job = { cost: STOREY_COST, cargo: storeyCargo(1), score: place(), raise: false, use: landUse(town, t, centre, effective, d <= 2) };
         }
         // Each job is built of one cargo, Timber low and Stone high, and needs enough of it. Stone stands
         // in for Timber when there isn't enough timber; nothing stands in for Stone.

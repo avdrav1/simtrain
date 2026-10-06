@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { S } from "../src/sim/dir";
-import { MAX_LEVEL, heightLimit, townReach } from "../src/sim/growth";
+import { E, N, S, W } from "../src/sim/dir";
+import { DISTRICT_RADIUS, MAX_LEVEL, heightLimit, townReach } from "../src/sim/growth";
 import { STOCKPILE_CAPACITY } from "../src/sim/industry";
 import { SHOWCASE_FUNDS, createShowcase } from "../src/sim/scenario";
 import { World } from "../src/sim/world";
@@ -65,6 +65,67 @@ describe("town growth", () => {
       expect(world.yardOf[tile]).toBe(-1);
     }
     expect(world.buildingLevel[world.index(town.x, town.y)]).toBe(MAX_LEVEL);
+  });
+});
+
+describe("station districts", () => {
+  /**
+   * Platby, one house at (20, 15) on a 40×30 map, with a freight station serving it, and (with
+   * `passenger`) a passenger station 4 tiles out on the side where the town's outline ends soonest,
+   * so there is open land past the outline within 3 tiles of the platform. The freight station is on
+   * the opposite side.
+   */
+  function platby(passenger: boolean) {
+    const world = new World(40, 30);
+    const town = world.addTown("Platby", 20, 15, [world.index(20, 15)]);
+    const sides = [
+      { dx: 4, dy: 0, axis: "y" as const, back: W },
+      { dx: -4, dy: 0, axis: "y" as const, back: E },
+      { dx: 0, dy: 4, axis: "x" as const, back: N },
+      { dx: 0, dy: -4, axis: "x" as const, back: S },
+    ];
+    // Tiles past the outline within 3 of the platform's middle and ends, for each side.
+    const beyond = (s: (typeof sides)[number]) => {
+      let n = 0;
+      for (let y = 0; y < 30; y++) {
+        for (let x = 0; x < 40; x++) {
+          const near = [-1, 0, 1].some((k) => Math.hypot(x - (20 + s.dx + (s.axis === "x" ? k : 0)), y - (15 + s.dy + (s.axis === "y" ? k : 0))) <= 3);
+          if (near && townReach(town, x, y) > 1) n++;
+        }
+      }
+      return n;
+    };
+    const side = sides.reduce((a, b) => (beyond(b) > beyond(a) ? b : a));
+    expect(beyond(side)).toBeGreaterThan(0);
+    const goods = unwrap(world.placeStation(20 - side.dx, 15 - side.dy, side.axis, side.back));
+    expect(goods.townId).toBe(town.id);
+    const station = passenger ? unwrap(world.placeStation(20 + side.dx, 15 + side.dy, side.axis)) : null;
+    if (station) expect(station.townId).toBe(town.id);
+    // Three days of plenty, kept well served so it builds at full pace.
+    for (let hour = 0; hour < 72; hour++) {
+      goods.stock = { timber: STOCKPILE_CAPACITY, stone: STOCKPILE_CAPACITY };
+      if (station) town.rating = 0.9;
+      run(world, 60);
+    }
+    const platform = (station?.tiles ?? []).map((t) => [t % world.width, Math.floor(t / world.width)] as const);
+    const toPlatform = (t: number) => Math.min(...platform.map(([px, py]) => Math.hypot((t % world.width) - px, Math.floor(t / world.width) - py)));
+    const reachOf = (t: number) => townReach(town, t % world.width, Math.floor(t / world.width));
+    return { world, town, toPlatform, reachOf };
+  }
+
+  it("let a town build past its outline round its passenger platforms, tallest beside them", () => {
+    const { world, town, toPlatform, reachOf } = platby(true);
+    const outside = town.buildings.filter((t) => reachOf(t) > 1);
+    expect(outside.length).toBeGreaterThan(0);
+    for (const t of outside) expect(toPlatform(t)).toBeLessThanOrEqual(DISTRICT_RADIUS);
+    const beside = town.buildings.filter((t) => toPlatform(t) <= 1.5);
+    expect(beside.some((t) => world.buildingLevel[t] === MAX_LEVEL || world.buildingLevel[t]! > heightLimit(town, t, reachOf(t)))).toBe(true);
+  });
+
+  it("leave a town with no passenger station inside its outline", () => {
+    const { town, reachOf } = platby(false);
+    expect(town.buildings.length).toBeGreaterThan(10);
+    expect(town.buildings.filter((t) => reachOf(t) > 1)).toEqual([]);
   });
 });
 

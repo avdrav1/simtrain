@@ -4,6 +4,7 @@ import { type Dir, E, N, S, W } from "../sim/dir";
 import { CAR_LENGTH, type TrainKind, pointBehindHead } from "../sim/train";
 import { type Axis, COSTS, ROUGH_GROUND, World, trainCost } from "../sim/world";
 import { runningCost } from "../sim/economy";
+import { DISTRICT_RADIUS } from "../sim/growth";
 import { MODELS, type ModelId, modelSummary } from "../sim/models";
 import { BUSINESSES, type BusinessKind } from "../sim/business";
 import { formatMoney } from "./format";
@@ -239,7 +240,8 @@ export class Controller {
         const town = world.townNear(tiles);
         const factory = freight ? world.factoryNear(tiles) : undefined;
         const depot = freight ? world.depotNear(tiles) : undefined;
-        const serves = [town && `serves ${town.name}`, factory && `collects from ${factory.name}`, depot && `takes from ${depot.name}`]
+        const servesTown = town && (freight ? `serves ${town.name}` : `serves ${town.name}, which can grow up to ${DISTRICT_RADIUS} tiles round it`);
+        const serves = [servesTown, factory && `collects from ${factory.name}`, depot && `takes from ${depot.name}`]
           .filter(Boolean)
           .join(", ");
         hint = reason ?? `${hint}: ${serves || (freight ? "not near any town, factory or depot" : "not near any town")}`;

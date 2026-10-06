@@ -5,6 +5,8 @@ export const STOREY_COST = 10;
 export const MAX_LEVEL = 4;
 /** Towns look this far (Chebyshev) from their centre for room to grow; their shape keeps them well inside it. */
 export const GROWTH_RADIUS = 12;
+/** A town can also build within this many tiles (straight line) of any of its passenger platforms, outside its outline. */
+export const DISTRICT_RADIUS = 5;
 /** A town's reach, in tiles, on average round its edge. */
 const TOWN_SIZE = 7.5;
 /** Share of a town's ground left open as parks and gardens. */
@@ -70,6 +72,16 @@ export function isPark(town: Place, tile: number): boolean {
 /** A small, fixed nudge for each tile, so a town's edge grows raggedly rather than ring by ring. */
 export function growthJitter(town: Place, tile: number): number {
   return hash(townSeed(town), tile, 7);
+}
+
+/** Tallest building allowed `d` tiles from the nearest platform: 4 storeys within 1.5, 3 within 2.5, 2 within 3.5, else 1. */
+export function districtLevel(d: number): number {
+  return d <= 1.5 ? 4 : d <= 2.5 ? 3 : d <= 3.5 ? 2 : 1;
+}
+
+/** How far out a district tile counts as, for the order of building: like the town's ring at 0.3 by the platform, its edge at the district's. */
+export function districtReach(d: number): number {
+  return 0.3 + (0.7 * d) / DISTRICT_RADIUS;
 }
 
 /** What a town building is for. Stored per tile in World.buildingUse as an index into USES. */
