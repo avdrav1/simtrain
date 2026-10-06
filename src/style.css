@@ -223,6 +223,35 @@ kbd {
   box-shadow: none;
 }
 
+/* When the three islands don't fit side by side (the HUD measures them), the time pill takes a
+   second row, leaving the tools top left and money and the Game menu top right; on a screen too
+   narrow even for those two, the company island wraps as well rather than run off the edge. */
+.toolbar.bar.stacked {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.toolbar.bar.stacked .group.build {
+  order: 1;
+}
+
+.toolbar.bar.stacked .group.company {
+  order: 2;
+}
+
+/* A zero-height item a whole row wide: the time pill always starts the second row. */
+.toolbar.bar.stacked::after {
+  content: "";
+  order: 3;
+  flex-basis: 100%;
+  height: 0;
+}
+
+.toolbar.bar.stacked .group.time {
+  order: 4;
+}
+
+
 .toolbar .group {
   display: flex;
   align-items: center;
@@ -673,10 +702,51 @@ button.primary:hover {
 }
 
 
-.guide .fold {
-  padding: 0 6px;
+/* The heading is the minimise button: the whole row, with a chevron at the right. */
+.guide .guide-head.toggle {
+  width: 100%;
+  min-height: 0;
+  padding: 4px 6px;
+  margin: -4px -6px 2px;
+  box-sizing: content-box;
   background: none;
   border: none;
+  border-radius: var(--radius-sm);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.guide .guide-head.toggle:hover {
+  background: var(--control-hover);
+}
+
+.guide .guide-head.toggle .chevron {
+  margin-left: auto;
+  padding-left: 8px;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--text-dim);
+}
+
+.guide .guide-progress {
+  color: var(--text-dim);
+  font-weight: 600;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+/* Minimised: a small pill that keeps its progress, on any screen. */
+.guide.folded {
+  width: auto;
+  align-self: flex-start;
+  padding: 6px 10px;
+}
+
+.guide.folded .guide-head.toggle {
+  margin: -2px -4px;
+  width: auto;
+  gap: 10px;
 }
 
 .guide .steps {
@@ -870,11 +940,6 @@ button.primary:hover {
     padding: 4px 0;
   }
 
-  .guide .fold {
-    min-height: 32px;
-    padding: 0 8px;
-  }
-
   kbd {
     display: none;
   }
@@ -891,35 +956,6 @@ button.primary:hover {
   .hint-bar {
     bottom: 64px;
     font-size: 14px;
-  }
-}
-
-/* An iPad held upright: the top bar doesn't fit on one row, so the time pill takes a second row,
-   leaving the tools top left and money and the Game menu top right. */
-@media (max-width: 1100px) {
-  .toolbar.bar {
-    flex-wrap: wrap;
-    row-gap: 6px;
-  }
-
-  .toolbar.bar .group.build {
-    order: 1;
-  }
-
-  .toolbar.bar .group.company {
-    order: 2;
-  }
-
-  /* A zero-height item a whole row wide: the time pill always starts the second row. */
-  .toolbar.bar::after {
-    content: "";
-    order: 3;
-    flex-basis: 100%;
-    height: 0;
-  }
-
-  .toolbar.bar .group.time {
-    order: 4;
   }
 }
 

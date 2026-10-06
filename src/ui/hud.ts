@@ -207,6 +207,7 @@ export class Hud {
     const time = el("div", { className: "group time" });
     const company = el("div", { className: "group company" });
     toolbar.append(build, time, company);
+    this.fitBar(toolbar, [build, time, company]);
     const tools = el("div", { className: "tools" });
     for (const { tool, label, key, icon: name } of TOOLS) {
       const button = el("button", { className: "tool", title: `${label} (${key})`, onclick: () => controller.setTool(tool) }, [
@@ -373,6 +374,21 @@ export class Hud {
     this.connectedCount = world.goal?.connected.length ?? 0;
   }
 
+  /**
+   * Puts the top bar on two rows (see `.toolbar.bar.stacked`) whenever its three groups don't fit
+   * side by side: on a narrow screen, a laptop whose wider mouse-sized buttons need more room, at a
+   * browser zoom, or once the money grows longer. The groups keep their widths either way, so it settles.
+   */
+  private fitBar(bar: HTMLElement, groups: HTMLElement[]): void {
+    const fit = () => {
+      const gap = parseFloat(getComputedStyle(bar).columnGap) || 0;
+      const needed = groups.reduce((sum, g) => sum + (g.hidden ? 0 : g.getBoundingClientRect().width), 0) + gap * (groups.length - 1);
+      bar.classList.toggle("stacked", needed > bar.clientWidth + 0.5);
+    };
+    const watch = new ResizeObserver(fit);
+    for (const node of [bar, ...groups]) watch.observe(node);
+  }
+
   private foldGuide(folded: boolean): void {
     this.guideFolded = folded;
     this.guideKey = "";
@@ -391,6 +407,29 @@ export class Hud {
     this.controller.setTool(action.tool);
     if (action.tool === "station") this.ui.stationKind = action.stationKind;
     if (action.tool === "train") this.ui.trainKind = action.trainKind;
+  }
+
+  /**
+   * The checklist's heading, which is also its minimise button: tap anywhere on it to tuck the
+   * checklist away to a small pill, which keeps showing `progress`, and tap again to open it.
+   */
+  private guideHeader(title: string, progress: () => string): HTMLElement {
+    const folded = this.guideFolded;
+    const summary = el("span", { className: "guide-progress" });
+    const button = el(
+      "button",
+      { className: "guide-head toggle", title: folded ? "Show the checklist" : "Minimise the checklist", ariaExpanded: String(!folded), onclick: () => this.foldGuide(!this.guideFolded) },
+      [el("strong", {}, [title]), ...(folded ? [summary] : []), el("span", { className: "chevron", ariaHidden: "true" }, [folded ? "⌄" : "⌃"])],
+    );
+    // Folded, the pill keeps its progress up to date; open, the list below does that.
+    this.guideLive = folded
+      ? () => {
+          const text = progress();
+          if (summary.textContent !== text) summary.textContent = text;
+        }
+      : null;
+    this.guideLive?.();
+    return button;
   }
 
   /** The goal checklist: ticks off the steps to a first line, then counts the towns. */
@@ -417,13 +456,11 @@ export class Hud {
 
   /** A showcase with money has no goal: the checklist shows just the year's targets. */
   private buildTargetsGuide(): void {
-    const fold = el("button", {
-      className: "fold",
-      title: this.guideFolded ? "Show the targets" : "Hide the targets",
-      onclick: () => this.foldGuide(!this.guideFolded),
-    }, [this.guideFolded ? "▸" : "▾"]);
-    this.guideLive = null;
-    this.guide.replaceChildren(el("div", { className: "guide-head" }, [fold, el("strong", {}, [`Year ${this.world.yearTargets!.year} targets`])]));
+    const targetsDone = () => {
+      const all = this.world.targetProgress();
+      return `${all.filter((t) => t.met).length} of ${all.length} done`;
+    };
+    this.guide.replaceChildren(this.guideHeader(`Year ${this.world.yearTargets!.year} targets`, targetsDone));
     this.guide.classList.toggle("folded", this.guideFolded);
     if (this.guideFolded) return;
     const { list, live } = this.targetsList();
@@ -478,14 +515,8 @@ export class Hud {
 
   private buildGuide(obj: Objectives): void {
     const goal = this.world.goal!;
-    const fold = el("button", {
-      className: "fold",
-      title: this.guideFolded ? "Show the checklist" : "Hide the checklist",
-      onclick: () => this.foldGuide(!this.guideFolded),
-    }, [this.guideFolded ? "▸" : "▾"]);
-    const header = el("div", { className: "guide-head" }, [fold, el("strong", {}, [this.mapName() ?? "Goal: connect the towns"])]);
-    this.guideLive = null;
-    this.guide.replaceChildren(header);
+    const townsDone = () => `${goal.connected.length} of ${this.world.towns.length} towns`;
+    this.guide.replaceChildren(this.guideHeader(this.mapName() ?? "Goal: connect the towns", townsDone));
     this.stepButton = null;
     this.guide.classList.toggle("folded", this.guideFolded);
     if (this.guideFolded) return;
