@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { runningCost } from "../src/sim/economy";
-import { MODELS } from "../src/sim/models";
+import { MODELS, type ModelId } from "../src/sim/models";
 import { deserializeWorld, serializeWorld } from "../src/sim/save";
 import { MINUTES_PER_DAY } from "../src/sim/time";
 import { cargoCapacity } from "../src/sim/train";
@@ -96,6 +96,16 @@ describe("train models", () => {
     const result = world.modelChangeCost(train.id, "express");
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toMatch(/50 riders/);
+  });
+
+  it("refuse a model that isn't one, rather than throw: what the train panel asks before any other is on sale", () => {
+    const { world, a } = line();
+    world.goal = { deadlineDay: 9, startingFunds: 0, status: "playing", connected: [], endedAt: null, bankrupt: false };
+    const train = unwrap(world.addTrain(a.id, 1));
+    expect(world.modelChangeCost(train.id, "commuter")).toEqual({ ok: false, reason: expect.stringMatching(/February, Year 1/) });
+    expect(world.modelChangeCost(train.id, "" as ModelId).ok).toBe(false);
+    expect(world.changeModel(train.id, "" as ModelId).ok).toBe(false);
+    expect(world.checkTrain(a.id, 1, "passenger", "" as ModelId)).not.toBeNull();
   });
 
   it("save and load, and trains from older saves are the first model of their kind", () => {

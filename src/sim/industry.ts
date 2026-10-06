@@ -8,6 +8,10 @@ export const FACTORY_OUTPUT = 10;
 export const STOCKPILE_CAPACITY = 200;
 /** Game minutes a train spends off the map after leaving by an exit; it comes back full. */
 export const OFF_MAP_MINUTES = 60;
+/** What factories are, by name; the kind decides the cargo (see factoryCargo). */
+export const FACTORY_KINDS = ["Quarry", "Brickworks", "Cement Works", "Sawmill", "Timber Yard"];
+/** Factories keep at least this far apart, straight line between their north corners. */
+export const FACTORY_SPACING = 12;
 
 /** What freight trains carry: Timber builds houses and their first storeys, Stone the taller ones. */
 export type Cargo = "timber" | "stone";
@@ -46,6 +50,8 @@ export interface Factory {
   y: number;
   /** Footprint tiles; track and stations cannot be built over them. */
   tiles: number[];
+  /** Run out and closed for good: it makes nothing more, though it still stands (see events.ts). */
+  closed: boolean;
 }
 
 /** Chebyshev distance from tile (x, y) to the footprint of a factory whose north corner is (fx, fy); 0 on it. */

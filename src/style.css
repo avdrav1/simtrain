@@ -838,6 +838,38 @@ button.primary:hover {
   font-style: italic;
 }
 
+/* A town's request: the title is a link to the town; the terms line holds the bonus and Decline. */
+.guide .steps > li.request::before {
+  content: "✉";
+  color: var(--gold);
+}
+
+.guide .steps > li.request .title {
+  font-weight: 600;
+  text-align: left;
+}
+
+.guide .steps > li.request .request-terms {
+  color: var(--text-dim);
+  opacity: 1;
+}
+
+.guide .steps > li.happening::before {
+  content: "★";
+  color: var(--gold);
+}
+
+.guide .steps > li.happening p {
+  color: var(--text-dim);
+  opacity: 1;
+}
+
+.guide-note {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
 .guide .steps p {
   margin: 4px 0 6px;
   opacity: 0.85;

@@ -1,0 +1,11 @@
+# Cloudflare Pages project config: the source of truth for production and preview (not the dashboard).
+name = "simtrain"
+pages_build_output_dir = "./dist"
+compatibility_date = "2026-10-01"
+
+# Play statistics posted to /api/events (functions/api/events.ts). Schema in migrations/.
+[[d1_databases]]
+binding = "DB"
+database_name = "simtrain-telemetry"
+database_id = "5d4712f6-0f5a-4c42-bfd0-4e76b474d3d6"
+migrations_dir = "migrations"

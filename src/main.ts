@@ -8,7 +8,11 @@ import { formatMoney } from "./ui/format";
 import { Hud } from "./ui/hud";
 import { Sound } from "./ui/sound";
 import { downloadSave, importSaveFile, loadFromBrowser, saveToBrowser } from "./ui/persistence";
+import { playerStations } from "./ui/objectives";
 import { parseSize } from "./ui/scenario";
+import { mapSalt } from "./sim/requests";
+import { MINUTES_PER_DAY } from "./sim/time";
+import { telemetry } from "./telemetry/client";
 import "./style.css";
 
 /** Fixed simulation step in game minutes; keeps a train from skipping a tile in one step. */
@@ -48,7 +52,10 @@ function islandAware<T extends { world: World }>(
   }
 }
 
-function startingWorld(): { world: World; fresh: boolean; notice: string | null } {
+/** How this page's game came about, for the play statistics. */
+type StartKind = "new" | "resumed" | "campaign" | "showcase" | "showcase-developed";
+
+function startingWorld(): { world: World; fresh: boolean; notice: string | null; kind: StartKind; seed: number | null } {
   const params = new URLSearchParams(location.search);
   const seedParam = params.get("seed");
   const seed = seedParam !== null && Number.isFinite(Number(seedParam)) ? Number(seedParam) : randomSeed();
@@ -59,7 +66,7 @@ function startingWorld(): { world: World; fresh: boolean; notice: string | null 
   if (Number.isInteger(campaignParam) && campaignParam >= 1 && campaignParam <= CAMPAIGN.length) {
     history.replaceState(null, "", location.pathname);
     const level = CAMPAIGN[campaignParam - 1]!;
-    return { world: createCampaignLevel(campaignParam - 1), fresh: true, notice: `Map ${campaignParam}: ${level.name}. ${level.blurb}` };
+    return { world: createCampaignLevel(campaignParam - 1), fresh: true, notice: `Map ${campaignParam}: ${level.name}. ${level.blurb}`, kind: "campaign", seed: null };
   }
   if (params.has("showcase")) {
     history.replaceState(null, "", location.pathname);
@@ -77,6 +84,8 @@ function startingWorld(): { world: World; fresh: boolean; notice: string | null 
     return {
       world,
       fresh: false,
+      kind: developed ? "showcase-developed" : "showcase",
+      seed,
       notice: developed
         ? `Showcase: the towns have grown up round their stations, joined by rail for passengers and freight from the factories${missed}. ${money}; press 8× to watch them keep growing.${split}${islandNotice}`
         : `Showcase: the towns are joined by rail and freight trains bring them materials from the factories${missed}. ${money}; press 8× to watch the towns grow.${split}${islandNotice}`,
@@ -88,15 +97,39 @@ function startingWorld(): { world: World; fresh: boolean; notice: string | null 
     const size = parseSize(params.get("size"));
     const { world, islandNotice } = islandAware((config) => ({ world: createScenario(seed, config) }), islands, MAP_SIZES[size]);
     const sized = size === "normal" ? "" : ` A ${size} map: ${world.towns.length} towns.`;
-    return { world, fresh: true, notice: (sized + islandNotice).trim() || null };
+    return { world, fresh: true, notice: (sized + islandNotice).trim() || null, kind: "new", seed };
   }
   const saved = loadFromBrowser();
-  if (saved?.ok) return { world: saved.value, fresh: false, notice: "Resumed your saved game" };
+  if (saved?.ok) return { world: saved.value, fresh: false, notice: "Resumed your saved game", kind: "resumed", seed: null };
   const notice = saved ? `Could not resume your saved game (${saved.reason}). Started a new one.` : null;
-  return { world: createScenario(randomSeed()), fresh: true, notice };
+  const fallbackSeed = randomSeed();
+  return { world: createScenario(fallbackSeed), fresh: true, notice, kind: "new", seed: fallbackSeed };
 }
 
-const { world, fresh, notice } = startingWorld();
+const { world, fresh, notice, kind, seed } = startingWorld();
+
+telemetry.start(() => ({
+  day: Math.floor(world.time / MINUTES_PER_DAY) + 1,
+  money: world.money,
+  goal: world.goal?.status ?? null,
+  connected: world.goal?.connected.length ?? null,
+  trains: world.trains.filter((t) => !t.railway).length,
+  stations: playerStations(world).length,
+  speed: ui.speed,
+  paused: ui.paused,
+}));
+telemetry.track("session_start", {
+  kind,
+  seed,
+  map: mapSalt(world),
+  width: world.width,
+  towns: world.towns.length,
+  campaign: world.campaign ? world.campaign.level + 1 : null,
+  goal: world.goal?.status ?? null,
+  day: Math.floor(world.time / MINUTES_PER_DAY) + 1,
+  touch: matchMedia("(pointer: coarse)").matches,
+  screen: `${innerWidth}x${innerHeight}`,
+});
 
 const app = new Application();
 await app.init({ resizeTo: window, background: "#1a2229", antialias: true, autoDensity: true, resolution: devicePixelRatio });

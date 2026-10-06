@@ -1,6 +1,6 @@
 import { BUSINESS_REACH } from "./business";
 import { DIRS, type Dir, E, N, S, W, bit } from "./dir";
-import { FACTORY_CATCHMENT, FACTORY_SIZE, type Factory, OFF_MAP_MINUTES, distanceToFactory } from "./industry";
+import { FACTORY_CATCHMENT, FACTORY_KINDS, FACTORY_SIZE, FACTORY_SPACING, type Factory, OFF_MAP_MINUTES, distanceToFactory } from "./industry";
 import { PEOPLE_PER_STOREY } from "./economy";
 import { createRng } from "./rng";
 import { deserializeWorld, serializeWorld } from "./save";
@@ -11,6 +11,7 @@ import { MAX_CARS, TRAIN_SPEED } from "./train";
 import {
   type Axis,
   CATCHMENT,
+  FACTORY_TOWN_GAP,
   INTERCHANGE_REACH,
   type Result,
   STATION_LENGTH,
@@ -64,14 +65,10 @@ const MORE_TOWN_NAMES = [
   "Foxley", "Greywell", "Hollins Cross", "Kestrel Bay", "Lowmoor", "Marshfield", "Newbury Mills",
   "Oldcastle", "Redbank", "Saltash", "Tidewell", "Willowford",
 ];
-const FACTORY_KINDS = ["Quarry", "Brickworks", "Cement Works", "Sawmill", "Timber Yard"];
 /** Houses fill a square of this Chebyshev radius around a town centre. */
 const HOUSE_RADIUS = 2;
 const HOUSE_DENSITY = 0.55;
 const EDGE_MARGIN = 5;
-/** Factories keep this far (Chebyshev) from town centres, so no station both serves a town and collects from a factory. */
-const FACTORY_TOWN_GAP = CATCHMENT + FACTORY_CATCHMENT + 3;
-const FACTORY_SPACING = 12;
 const FUNDS_ROUNDING = 50_000;
 const MAX_ATTEMPTS = 20;
 /** Edge points tried at each end of the main line, nearest the towns first. */
@@ -382,22 +379,6 @@ function hasInterchangeSite(world: World, x: number, y: number, axis: Axis, yard
   return false;
 }
 
-/** Whether a freight station could go somewhere within the catchment of a factory at (x, y), clear of its footprint. */
-function hasStationSite(world: World, x: number, y: number): boolean {
-  const reach = FACTORY_CATCHMENT + 1;
-  for (let gy = y - reach; gy < y + FACTORY_SIZE + reach; gy++) {
-    for (let gx = x - reach; gx < x + FACTORY_SIZE + reach; gx++) {
-      for (const axis of ["x", "y"] as const) {
-        const tiles = world.stationTiles(gx, gy, axis);
-        if (!tiles || !yardSides(axis).some((d) => world.checkStation(gx, gy, axis, d) === null)) continue;
-        const dists = tiles.map((t) => distanceToFactory(x, y, t % world.width, Math.floor(t / world.width)));
-        if (Math.min(...dists) > 0 && dists.some((d) => d <= FACTORY_CATCHMENT)) return true;
-      }
-    }
-  }
-  return false;
-}
-
 /**
  * Factories on the towns' landmass, away from the towns and from each other, each with room for a
  * station to collect from it. Each is named after the nearest town. False if they do not all fit.
@@ -421,7 +402,7 @@ function placeFactories(world: World, land: Uint8Array, rng: () => number, count
   for (const [x, y] of candidates) {
     if (world.factories.length === count) break;
     if (world.factories.some((f) => Math.hypot(f.x - x, f.y - y) < FACTORY_SPACING)) continue;
-    if (!hasStationSite(world, x, y)) continue;
+    if (!world.factoryStationSite(x, y)) continue;
     const town = [...world.towns].sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0]!;
     world.addFactory(`${town.name} ${kinds[world.factories.length % kinds.length]}`, x, y);
   }

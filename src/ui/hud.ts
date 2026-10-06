@@ -4,6 +4,8 @@ import { FACTORY_OUTPUT, OFF_MAP_MINUTES, STOCKPILE_CAPACITY } from "../sim/indu
 import { MINUTES_PER_DAY, MONTHS, YEAR_DAYS, dayName, departuresEvery, formatClock, formatDateTime, minuteOfDay, parseDepartures, yearOf } from "../sim/time";
 import { type FreightAction, MAX_CARS, type Train, type TrainKind, cargoCapacity } from "../sim/train";
 import { COSTS, type GoalStatus, ROUGH_GROUND, type Station, type StopInput, type World, trainCost, trainRefund } from "../sim/world";
+import { eventTitle, factoryOutput } from "../sim/events";
+import { inBusiness, requestDue, requestProgress, requestTitle } from "../sim/requests";
 import { type Controller, STATION_TURNS, type Tool, type UiState } from "./controller";
 import { formatMoney } from "./format";
 import {
@@ -26,7 +28,7 @@ import {
 import { MAP_SIZES, type MapSize, SHOWCASE_FUNDS } from "../sim/scenario";
 import { Coach, type Target, type TourStop } from "./coach";
 import { type LineReport, type LineSort, type Tone, compareLines, formatMinutes, lineReport, routeSummary, shortMinutes } from "./lines";
-import { MODELS, type ModelId, defaultModel, modelSummary, modelsOf } from "../sim/models";
+import { MODELS, type ModelId, defaultModel, isModelId, modelSummary, modelsOf } from "../sim/models";
 import { BUSINESSES, BUSINESS_KINDS, type BusinessKind } from "../sim/business";
 import { type IconName, icon } from "./icons";
 import { type Series, chart } from "./chart";
@@ -34,6 +36,7 @@ import { Overview } from "./overview";
 import { ageYears, reliability, wearFactor } from "../sim/wear";
 import { CAMPAIGN, STAR_FUNDS_SHARE, campaignStars } from "../sim/campaign";
 import { campaignProgress, levelOpen, nextLevel, recordStars, starText } from "./progress";
+import { telemetry } from "../telemetry/client";
 import type { DaySnapshot } from "../sim/economy";
 import { type Objectives, type Step, type StepAction, objectives, playerStations } from "./objectives";
 import { MAX_SEED, MONEY_PRESETS, type ScenarioChoice, type ScenarioMode, parseMoney, parseSeed, scenarioQuery } from "./scenario";
@@ -191,6 +194,8 @@ export class Hud {
   private lastTool: Tool | null = null;
   /** Year reports already shown; a new one opens its card. */
   private seenYears: number;
+  /** The last piece of news shown, so each new one gets a toast. */
+  private seenNews: number;
   /** Goal status last seen, so the end screen shows once, when it changes. */
   private seenGoalStatus: GoalStatus | null;
 
@@ -344,6 +349,10 @@ export class Hud {
       toggle("Night shading", "Darken the map at night, or keep it light all day", actions.nightShading(), () => actions.toggleNight()),
       toggle("Overview map", "A small map of the whole world in the corner, to jump around it", Overview.wanted(world), () => this.overview.toggle()),
       this.muteItem,
+      toggle("Share play statistics", "Send anonymous figures on how the game goes (no names, no saved games) to help improve it", telemetry.enabled, () => {
+        telemetry.setEnabled(!telemetry.enabled);
+        return telemetry.enabled;
+      }),
       heading("Help"),
       menuItem("How to play", "The goal, controls and rules", () => this.showIntro()),
       menuItem("Take the tour", "A quick look round the controls", () => this.startTour(true)),
@@ -371,6 +380,7 @@ export class Hud {
     this.seenGoalStatus = world.goal?.status ?? null;
     this.seenBankruptAt = world.bankruptAt;
     this.seenYears = world.years.length;
+    this.seenNews = world.news.at(-1)?.id ?? 0;
     this.connectedCount = world.goal?.connected.length ?? 0;
   }
 
@@ -465,8 +475,12 @@ export class Hud {
     if (this.guideFolded) return;
     const { list, live } = this.targetsList();
     const help = el("button", { className: "link", onclick: () => this.showIntro() }, ["How to play"]);
-    this.guide.append(list, el("div", { className: "guide-foot" }, [help]));
-    this.guideLive = live;
+    const business = this.businessLists();
+    this.guide.append(list, ...business.nodes, el("div", { className: "guide-foot" }, [help]));
+    this.guideLive = () => {
+      live();
+      business.live();
+    };
   }
 
   /** The year's targets as a checklist, kept up to date. */
@@ -493,6 +507,71 @@ export class Hud {
     return { list, live };
   }
 
+  /** Towns' open requests and what is going on on the map, once the company is in business. */
+  private businessLists(): { nodes: HTMLElement[]; live: () => void } {
+    const world = this.world;
+    if (!inBusiness(world)) return { nodes: [], live: () => {} };
+    const nodes: HTMLElement[] = [el("div", { className: "guide-head sub" }, [el("strong", {}, ["Town requests"])])];
+    const rows: Array<() => void> = [];
+    if (world.requests.length === 0) {
+      nodes.push(el("p", { className: "guide-note" }, ["None open. Now and then a town asks for something, with a bonus for doing it in time."]));
+    } else {
+      const list = el("ol", { className: "steps" });
+      for (const r of world.requests) {
+        const progress = el("p", {});
+        const decline = el("button", {
+          className: "link",
+          title: "Turn it down: no bonus, and no harm done",
+          onclick: () => {
+            const result = world.declineRequest(r.id);
+            this.controller.say(result.ok ? "Request declined" : result.reason, result.ok ? "info" : "error");
+          },
+        }, ["Decline"]);
+        const town = world.towns.find((t) => t.id === r.townId);
+        list.append(
+          el("li", { className: "request" }, [
+            el("button", {
+              className: "link title",
+              title: "Look at this town",
+              onclick: () => {
+                if (!town) return;
+                this.controller.centerOn(town.x + 0.5, town.y + 0.5);
+                this.controller.select({ kind: "town", id: town.id });
+              },
+            }, [requestTitle(world, r)]),
+            progress,
+            el("p", { className: "request-terms" }, [`${formatMoney(r.reward)} bonus ${requestDue(r)} · `, decline]),
+          ]),
+        );
+        rows.push(() => {
+          const text = requestProgress(world, r);
+          if (progress.textContent !== text) progress.textContent = text;
+        });
+      }
+      nodes.push(list);
+    }
+    if (world.events.length > 0) {
+      nodes.push(el("div", { className: "guide-head sub" }, [el("strong", {}, ["Happening now"])]));
+      nodes.push(
+        el(
+          "ol",
+          { className: "steps" },
+          world.events.map((e) =>
+            el("li", { className: "happening" }, [
+              el("span", { className: "title" }, [eventTitle(world, e)]),
+              el("p", {}, [e.until - world.time <= MINUTES_PER_DAY ? "Until midnight" : `Until the end of ${dayName(Math.round(e.until / MINUTES_PER_DAY))}`]),
+            ]),
+          ),
+        ),
+      );
+    }
+    const live = () => {
+      for (const row of rows) row();
+    };
+    live();
+    return { nodes, live };
+  }
+
   /** Says so when a step is ticked off in play (not when the game is first loaded). */
   private announce(obj: Objectives): void {
     const connected = this.world.goal?.connected.length ?? 0;
@@ -505,6 +584,7 @@ export class Hud {
     this.doneSteps = done;
     if (!before) return;
     const fresh = all.filter((s) => s.done && !before.has(s.id));
+    for (const step of fresh) telemetry.track("step_done", { step: step.id, minutes: Math.round(this.world.time) });
     // The walkthrough steps can tick together when the first train runs; name only the last.
     const last = fresh.at(-1);
     if (!last) return;
@@ -552,10 +632,12 @@ export class Hud {
     } else {
       this.guide.append(list);
     }
-    this.guide.append(el("div", { className: "guide-foot" }, [help]));
+    const business = this.businessLists();
+    this.guide.append(...business.nodes, el("div", { className: "guide-foot" }, [help]));
     this.guideLive = () => {
       for (const f of liveTrains) f();
       targetsLive?.();
+      business.live();
     };
   }
 
@@ -677,6 +759,10 @@ export class Hud {
         more("Years and tax", [
           "Each game day counts as a month. At the end of December the year's books close: a report shows how you did, and 30% of a profitable year's running profit goes in tax. Finances shows the year so far and past years.",
         ]),
+        more("Town requests and happenings", [
+          "Once the towns are linked (or from the start in a showcase with money), towns ask for things now and then: Timber or Stone delivered, a passenger line to another town, or more of their people taking the train. Each shows in the checklist with its bonus and the month it must be done by. Do it in time for the bonus and a better rating in that town; miss it and the town thinks less of your railway. Decline one you don't want, at no cost.",
+          "Things happen on the map too. A town's fair sends out twice the riders for a day. A factory may work double shifts or stop work for a while, a new factory may open, and once the game is well on an old one may run out and close for good. The checklist shows what is going on.",
+        ]),
         more("Map sizes and getting around", [
           "New game… offers Small, Normal, Large and Huge maps: from 3 towns to 12, with longer to link them up on a bigger map. Showcases come in every size too; on Large and Huge maps their towns are on separate lines of about four, meeting in towns where riders change. On a big map the overview in the corner shows all of it: tap or drag on it to look somewhere else, pick a town to go straight there, or press Whole map to zoom right out. It steps aside while a panel is open. Turn it on or off under Settings in the Game menu.",
         ]),
@@ -759,7 +845,10 @@ export class Hud {
             target: () => [this.menuButton],
           },
         ];
-    this.coach.startTour(stops, () => setFlag(TOUR_SEEN_KEY));
+    this.coach.startTour(stops, (completed, stop) => {
+      setFlag(TOUR_SEEN_KEY);
+      telemetry.track("tour_end", { full, completed, stop: completed ? stops.length : stop + 1, stops: stops.length });
+    });
   }
 
   /** The first time Signal, Business or Train is picked, a card on what it is for. Shown once per browser. */
@@ -1032,6 +1121,7 @@ export class Hud {
         row("Fares", l.fares),
         row("Freight delivered", l.freight),
         row("Businesses", l.business),
+        row("Town requests", l.requests),
         row("Running trains", -l.running),
         row("Upkeep", -l.upkeep),
         row("Loan interest", -l.interest),
@@ -1246,16 +1336,47 @@ export class Hud {
     const status = this.world.goal?.status ?? null;
     if (status !== this.seenGoalStatus) {
       this.seenGoalStatus = status;
-      if (status === "won" || status === "lost") this.showEnd(status);
+      if (status === "won" || status === "lost") {
+        const goal = this.world.goal!;
+        telemetry.track("goal_end", {
+          status,
+          bankrupt: goal.bankrupt,
+          minutes: Math.round(goal.endedAt ?? this.world.time),
+          deadlineDay: goal.deadlineDay,
+          connected: goal.connected.length,
+          towns: this.world.towns.length,
+          money: this.world.money,
+          startingFunds: goal.startingFunds,
+          loan: this.world.loan,
+          campaign: this.world.campaign ? this.world.campaign.level + 1 : null,
+          stars: status === "won" && this.world.campaign ? campaignStars(this.world) : null,
+        });
+        this.showEnd(status);
+      }
     }
     // Bankrupt with no goal in play (a showcase, or after winning): say so, and carry on.
     if (this.world.years.length > this.seenYears) {
       this.seenYears = this.world.years.length;
-      this.showYear(this.world.years.at(-1)!);
+      const report = this.world.years.at(-1)!;
+      telemetry.track("year_closed", {
+        year: report.year,
+        profit: report.operatingProfit,
+        tax: report.tax,
+        netWorth: report.netWorth,
+        riders: report.riders,
+        tonnes: report.tonnes,
+        population: report.population,
+        targets: report.targets.length,
+        targetsMet: report.targets.filter((t) => t.met).length,
+      });
+      this.showYear(report);
     }
     if (this.world.bankruptAt !== this.seenBankruptAt) {
       this.seenBankruptAt = this.world.bankruptAt;
-      if (this.world.bankruptAt !== null && !this.world.goal?.bankrupt) this.showBankrupt();
+      if (this.world.bankruptAt !== null && !this.world.goal?.bankrupt) {
+        telemetry.track("bankrupt", { minutes: Math.round(this.world.bankruptAt), money: this.world.money, loan: this.world.loan });
+        this.showBankrupt();
+      }
     }
 
     for (const train of this.world.trains) {
@@ -1263,6 +1384,12 @@ export class Hud {
       if (until === null || this.seenBreakdowns.get(train.id) === until) continue;
       this.seenBreakdowns.set(train.id, until);
       this.controller.say(`${train.name} has broken down: running again at ${formatClock(until)}`, "error");
+    }
+    for (const news of this.world.news) {
+      if (news.id <= this.seenNews) continue;
+      this.seenNews = news.id;
+      this.toast(news.text, news.tone === "bad" ? "error" : news.tone);
+      if (news.tone === "good") this.controller.sound.play("step");
     }
     const msg = this.ui.message;
     if (msg !== null && msg !== this.shownMessage) {
@@ -1774,6 +1901,7 @@ export class Hud {
       ["Fares", (l) => l.fares],
       ["Freight delivered", (l) => l.freight],
       ["Businesses", (l) => l.business],
+      ["Town requests", (l) => l.requests],
       ["Running trains", (l) => -l.running],
       ["Upkeep", (l) => -l.upkeep],
       ["Loan interest", (l) => -l.interest],
@@ -2258,7 +2386,14 @@ export class Hud {
     }, ["Change model"]);
     const price = el("span", { className: "meta" });
     const refresh = () => {
-      const cost = this.world.modelChangeCost(train.id, pick.value as ModelId);
+      if (!isModelId(pick.value)) {
+        // Early in a game the other models aren't on sale yet.
+        const next = others[0];
+        price.textContent = next ? `No other model on sale yet: the ${next.name} comes in ${dayName(next.unlockDay)}` : "";
+        go.disabled = true;
+        return;
+      }
+      const cost = this.world.modelChangeCost(train.id, pick.value);
       price.textContent = !cost.ok ? cost.reason : this.world.money === null ? "" : cost.value >= 0 ? `costs ${formatMoney(cost.value)}` : `${formatMoney(-cost.value)} back`;
       go.disabled = !cost.ok;
     };
@@ -2376,6 +2511,10 @@ export class Hud {
       status,
       facts,
       growth,
+      ...world.requests
+        .filter((r) => r.townId === id)
+        .map((r) => el("p", { className: "status" }, [`✉ ${requestTitle(world, r)} ${requestDue(r)}: ${formatMoney(r.reward)} bonus`])),
+      ...world.events.filter((e) => e.townId === id).map((e) => el("p", { className: "status" }, [`★ ${eventTitle(world, e)}, until midnight.`])),
       ...(owned.length === 0
         ? []
         : [
@@ -2468,12 +2607,16 @@ export class Hud {
     const yards = [...this.world.stations.values()].filter((s) => s.factoryId === id);
     const status = el("div", { className: "status" });
     this.live = () => {
-      status.textContent =
-        yards.length === 0
-          ? "Idle: no station collects from it"
-          : yards.every((s) => s.stock[factory.cargo] >= STOCKPILE_CAPACITY)
-            ? "Yard full: output is lost until a freight train loads"
-            : `Producing ${FACTORY_OUTPUT} t of ${factory.cargo} an hour`;
+      const event = this.world.events.find((e) => e.factoryId === id);
+      status.textContent = factory.closed
+        ? "Closed for good: it has run out. Its yards keep what they hold"
+        : event?.kind === "strike"
+          ? `Stopped work until the end of ${dayName(Math.round(event.until / MINUTES_PER_DAY))}: no output`
+          : yards.length === 0
+            ? "Idle: no station collects from it"
+            : yards.every((s) => s.stock[factory.cargo] >= STOCKPILE_CAPACITY)
+              ? "Yard full: output is lost until a freight train loads"
+              : `Producing ${factoryOutput(this.world, factory)} t of ${factory.cargo} an hour${event?.kind === "boom" ? `: double shifts until the end of ${dayName(Math.round(event.until / MINUTES_PER_DAY))}` : ""}`;
     };
     this.panel.append(
       el("h2", {}, [factory.name]),

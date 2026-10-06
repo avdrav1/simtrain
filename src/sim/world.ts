@@ -60,8 +60,10 @@ import {
   factoryCargo,
   storeyCargo,
 } from "./industry";
-import { MODELS, type ModelId, defaultModel } from "./models";
+import { MODELS, type ModelId, defaultModel, isModelId } from "./models";
 import { BREAKDOWN_MINUTES, OVERHAUL_SHARE, REPAIR_SHARE, ageYears, breakdownChance, roll, wearFactor } from "./wear";
+import { type MapEvent, endEvents, factoryOutput, rollEvent, townRiderFactor } from "./events";
+import { type TownRequest, declineRequest, offerRequest, recordDelivery, settleRequests } from "./requests";
 import { type Arrivals, BUSINESSES, BUSINESS_REACH, type BusinessKind, hourlyIncome, saleValue } from "./business";
 import type { RouteStep } from "./route";
 import type { Terrain } from "./terrain";
@@ -102,6 +104,8 @@ export function yardSides(axis: Axis): [Dir, Dir] {
 export const STATION_LENGTH = 3;
 /** A station serves a town when any platform tile is within this many tiles (Chebyshev) of its centre. */
 export const CATCHMENT = 4;
+/** Factories keep this far (Chebyshev) from town centres, so no station both serves a town and collects from a factory. */
+export const FACTORY_TOWN_GAP = CATCHMENT + FACTORY_CATCHMENT + 3;
 
 /** Construction prices, in whole dollars. */
 export const COSTS = {
@@ -255,6 +259,17 @@ export interface Goal {
   bankrupt: boolean;
 }
 
+/** Something the player should hear about: a town's request made, met or missed, or a happening on the map. */
+export interface News {
+  id: number;
+  at: number;
+  text: string;
+  tone: "good" | "bad" | "info";
+}
+
+/** How much news is kept; the HUD shows each as it comes. */
+const NEWS_KEPT = 20;
+
 const TRAIN_COLORS = [0xd8433b, 0x2f7fd8, 0xe8a33a, 0x3aa865, 0x9b59b6, 0x1abc9c, 0xe67e22, 0xecf0f1];
 
 /** The day's tally for a station, made on first use. */
@@ -336,6 +351,13 @@ export class World implements TrainWorld {
   goal: Goal | null = null;
   /** Which campaign map this is, if it is one (src/sim/campaign.ts). */
   campaign: { level: number } | null = null;
+  /** What towns have asked for and not yet had or missed (see requests.ts). */
+  requests: TownRequest[] = [];
+  /** Happenings on the map still going on: fairs, booms, stoppages (see events.ts). */
+  events: MapEvent[] = [];
+  /** The latest news, oldest first. Not saved. */
+  news: News[] = [];
+  private nextNewsId = 1;
   /**
    * Bumped on every change views draw from cached layers (terrain, track, stations, towns, factories,
    * trains, goal). Stockpiles and cargo change without bumping it; views read those every frame.
@@ -349,6 +371,8 @@ export class World implements TrainWorld {
   nextStationId = 1;
   nextTrainId = 1;
   nextBusinessId = 1;
+  nextRequestId = 1;
+  nextEventId = 1;
 
   constructor(width: number, height: number, terrain?: Terrain[]) {
     this.width = width;
@@ -421,6 +445,24 @@ export class World implements TrainWorld {
     this.ledger.today[kind] += amount;
   }
 
+  /** Credits a town request's bonus. */
+  payRequest(amount: number): void {
+    if (this.money === null) return;
+    this.money += amount;
+    this.ledger.today.requests += amount;
+  }
+
+  /** Passes on news for the player. */
+  announce(text: string, tone: News["tone"]): void {
+    this.news.push({ id: this.nextNewsId++, at: this.time, text, tone });
+    if (this.news.length > NEWS_KEPT) this.news.shift();
+  }
+
+  /** Turns down a town's request, at no cost. */
+  declineRequest(id: number): Result {
+    return declineRequest(this, id) ? ok(undefined) : fail("That request is no longer open");
+  }
+
   // ---- towns ----
 
   addTown(name: string, x: number, y: number, buildings: number[]): Town {
@@ -480,7 +522,7 @@ export class World implements TrainWorld {
         tiles.push(tile);
       }
     }
-    const factory: Factory = { id: this.factories.length + 1, name, cargo: factoryCargo(name), x, y, tiles };
+    const factory: Factory = { id: this.factories.length + 1, name, cargo: factoryCargo(name), x, y, tiles, closed: false };
     for (const tile of tiles) {
       this.factoryOf[tile] = factory.id;
       if (this.terrain[tile] === "forest") this.terrain[tile] = "grass";
@@ -490,16 +532,33 @@ export class World implements TrainWorld {
     return factory;
   }
 
-  /** The factory nearest any of `tiles`, if one is within its catchment. */
+  /** The working factory nearest any of `tiles`, if one is within its catchment. */
   factoryNear(tiles: readonly number[]): Factory | undefined {
     let best: { factory: Factory; dist: number } | undefined;
     for (const factory of this.factories) {
+      if (factory.closed) continue;
       for (const tile of tiles) {
         const dist = distanceToFactory(factory.x, factory.y, tile % this.width, Math.floor(tile / this.width));
         if (dist <= FACTORY_CATCHMENT && (!best || dist < best.dist)) best = { factory, dist };
       }
     }
     return best?.factory;
+  }
+
+  /** Whether a freight station could go somewhere within the catchment of a factory at (x, y), clear of its footprint. */
+  factoryStationSite(x: number, y: number): boolean {
+    const reach = FACTORY_CATCHMENT + 1;
+    for (let gy = y - reach; gy < y + FACTORY_SIZE + reach; gy++) {
+      for (let gx = x - reach; gx < x + FACTORY_SIZE + reach; gx++) {
+        for (const axis of ["x", "y"] as const) {
+          const tiles = this.stationTiles(gx, gy, axis);
+          if (!tiles || !yardSides(axis).some((d) => this.stationSiteReason(gx, gy, axis, d, false) === null)) continue;
+          const dists = tiles.map((t) => distanceToFactory(x, y, t % this.width, Math.floor(t / this.width)));
+          if (Math.min(...dists) > 0 && dists.some((d) => d <= FACTORY_CATCHMENT)) return true;
+        }
+      }
+    }
+    return false;
   }
 
   /** The railway's depots: its freight stations on the main line, where the Main Line train unloads. */
@@ -914,6 +973,11 @@ export class World implements TrainWorld {
 
   /** Why a station centred on (x,y) cannot be built; `yard` null for a passenger station, else the side of its freight yard. */
   checkStation(x: number, y: number, axis: Axis, yard: Dir | null = null, railway = false): string | null {
+    return this.stationSiteReason(x, y, axis, yard, railway) ?? this.unaffordable(yard === null ? COSTS.station : COSTS.freightStation);
+  }
+
+  /** Why a station centred on (x,y) cannot go there, whatever it costs. */
+  private stationSiteReason(x: number, y: number, axis: Axis, yard: Dir | null, railway: boolean): string | null {
     const tiles = this.stationTiles(x, y, axis);
     if (!tiles) return "Station must fit on the map";
     for (const tile of tiles) {
@@ -941,7 +1005,7 @@ export class World implements TrainWorld {
         if (this.track[y2] !== 0) return "The freight yard would cover track";
       }
     }
-    return this.unaffordable(yard === null ? COSTS.station : COSTS.freightStation);
+    return null;
   }
 
   /**
@@ -1248,6 +1312,7 @@ export class World implements TrainWorld {
 
   /** Why a train of `kind` can't be a `model`, or null if it can. */
   private modelReason(model: ModelId, kind: TrainKind): string | null {
+    if (!isModelId(model)) return "There is no such train model";
     const m = MODELS[model];
     if (m.kind !== kind) return `The ${m.name} is a ${m.kind} train`;
     if (!this.modelUnlocked(model)) return `The ${m.name} is on sale from ${dayName(m.unlockDay)}`;
@@ -1594,7 +1659,7 @@ export class World implements TrainWorld {
     for (const town of this.towns) {
       const stations = this.passengerStations(town);
       if (stations.length === 0) continue;
-      const riders = Math.ceil(travellers(this.population(town)) * RIDERS_PER_PERSON_HOUR * factor);
+      const riders = Math.ceil(travellers(this.population(town)) * RIDERS_PER_PERSON_HOUR * factor * townRiderFactor(this, town.id));
       const bound = this.destinations(town, routes.get(town.id), riders);
       for (const [to, via, count] of bound) {
         let left = count;
@@ -1899,6 +1964,7 @@ export class World implements TrainWorld {
       this.charge("running", cost);
       train.stats.today.running += cost;
     }
+    settleRequests(this, at);
     for (const town of this.towns) {
       const service = serviceOf(town.rating);
       const served = this.passengerStations(town).length > 0;
@@ -1927,6 +1993,7 @@ export class World implements TrainWorld {
     }
     this.payBusinesses();
     this.newRiders(at);
+    endEvents(this, at);
   }
 
   /** At midnight: upkeep and interest are paid, the day's books close, and a company in the red too long goes bankrupt. */
@@ -1993,6 +2060,8 @@ export class World implements TrainWorld {
     addLedger(this.yearLedger, this.ledger.today);
     this.ledger = { today: emptyLedger(), yesterday: this.ledger.today };
     if (Math.round(at / MINUTES_PER_DAY) % YEAR_DAYS === 0) this.closeYear(at);
+    offerRequest(this, at);
+    rollEvent(this, at);
     if (this.money === null) {
       this.version++;
       return;
@@ -2148,7 +2217,7 @@ export class World implements TrainWorld {
    */
   private produce(): void {
     for (const factory of this.factories) {
-      let output = FACTORY_OUTPUT;
+      let output = factoryOutput(this, factory);
       for (const station of this.stations.values()) {
         if (output === 0) break;
         if (station.factoryId !== factory.id) continue;
@@ -2184,7 +2253,10 @@ export class World implements TrainWorld {
         train.stats.today.delivered += moved;
         if (moved > 0) tally(train.stats.today, station.id).off += moved;
         // Towns pay for what the player's trains bring them.
-        if (!train.railway && station.townId !== null) train.stats.today.earned += this.earn("freight", moved * FREIGHT_PAY_PER_TONNE);
+        if (!train.railway && station.townId !== null) {
+          train.stats.today.earned += this.earn("freight", moved * FREIGHT_PAY_PER_TONNE);
+          if (moved > 0) recordDelivery(this, station.townId, kind, moved);
+        }
       }
     }
   }

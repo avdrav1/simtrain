@@ -9,8 +9,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
-    "deploy:pages": "pnpm test && pnpm build && wrangler pages deploy dist --project-name simtrain --branch master"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p functions",
+    "deploy:pages": "pnpm test && VITE_BUILD=$(git rev-parse --short HEAD) pnpm build && wrangler pages deploy dist --project-name simtrain --branch master"
   },
   "devEngines": {
     "packageManager": {
@@ -26,6 +26,7 @@
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^1.62.2",
+    "@cloudflare/workers-types": "^5.20261004.1",
     "typescript": "^7.0.2",
     "vite": "^8.3.1",
     "vitest": "^5.0.2",
