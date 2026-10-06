@@ -184,6 +184,9 @@ const saveSchema = z.object({
       lostToday: count,
       poorSince: minutes.nullable(),
       residents: count,
+      // Missing from games saved before people moved between towns.
+      movedIn: count.default(0),
+      movedOut: count.default(0),
     }),
   ),
   factories: z.array(
@@ -340,6 +343,8 @@ export function serializeWorld(world: World): SaveData {
       lostToday: t.lostToday,
       poorSince: t.poorSince,
       residents: t.residents,
+      movedIn: t.movedIn,
+      movedOut: t.movedOut,
     })),
     factories: world.factories.map((f) => ({ id: f.id, name: f.name, x: f.x, y: f.y, closed: f.closed })),
     goal: world.goal ? { ...world.goal, connected: [...world.goal.connected] } : null,
@@ -446,6 +451,8 @@ export function deserializeWorld(json: unknown): Result<World> {
     town.lostToday = t.lostToday;
     town.poorSince = t.poorSince;
     town.residents = t.residents;
+    town.movedIn = t.movedIn;
+    town.movedOut = t.movedOut;
     if (town.residents > world.capacity(town)) return damaged(`${t.name} has more people than homes`);
   }
   const townExists = (id: number | null) => id === null || world.towns.some((t) => t.id === id);

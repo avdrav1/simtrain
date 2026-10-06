@@ -2469,12 +2469,13 @@ export class Hud {
       const cap = world.capacity(town);
       facts.textContent = `${pop.toLocaleString("en-US")} people, homes for ${cap.toLocaleString("en-US")} · ${waiting} waiting · today ${town.servedToday} took a train, ${town.lostToday} gave up`;
       const goal = Math.round(world.occupancyGoal(town) * cap);
+      const lastNight = town.movedIn + town.movedOut > 0 ? ` Last night ${town.movedIn} moved in and ${town.movedOut} moved out.` : "";
       moving.textContent =
-        goal > pop
+        (goal > pop
           ? "Moving in: people are arriving while the town is this well served and linked."
           : goal < pop
             ? "Moving out: better service and links to more towns would keep people here."
-            : "Settled: as full as its service and links allow.";
+            : "Settled: as full as its service and links allow.") + lastNight;
       const shrinking = town.poorSince !== null && world.time - town.poorSince >= SHRINK_AFTER;
       growth.textContent = shrinking
         ? "Shrinking: service has been poor too long, so the town is losing storeys."

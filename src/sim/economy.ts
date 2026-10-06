@@ -19,6 +19,12 @@ export const OCCUPANCY_LINKS = 0.1;
 export const LINKS_FOR_FULL = 3;
 /** Share of the gap to its target a town closes each hour (at least one person while there is a gap). */
 export const RESIDENT_DRIFT = 0.02;
+/** Each midnight, share of a town's people who move to a linked town, per unit of the gap in their targets, split across its links. */
+export const MIGRATION_RATE = 0.25;
+/** Gaps in target smaller than this move nobody. */
+export const MIGRATION_DEADBAND = 0.02;
+/** Migration never takes a town below this share of its homes lived in. */
+export const OCCUPANCY_FLOOR = 0.4;
 
 /** Share of its homes a town fills in the long run: by its service rating (null: no passenger station) and how many towns riders can reach from it. */
 export function occupancyTarget(rating: number | null, linked: number): number {

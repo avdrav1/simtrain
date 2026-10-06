@@ -11,6 +11,9 @@ import {
   OCCUPANCY_UNSERVED,
   occupancyTarget,
   residentStep,
+  MIGRATION_RATE,
+  MIGRATION_DEADBAND,
+  OCCUPANCY_FLOOR,
   RATING_SHRINK,
   RATING_SMOOTHING,
   RATING_START,
@@ -199,6 +202,9 @@ export interface Town {
   poorSince: number | null;
   /** People living in the town; at most `World.capacity(town)`. */
   residents: number;
+  /** People who moved in from and out to linked towns at the last midnight. */
+  movedIn: number;
+  movedOut: number;
 }
 
 /** Game minutes after building something during which Undo can still take it back. */
@@ -487,6 +493,8 @@ export class World implements TrainWorld {
       lostToday: 0,
       poorSince: null,
       residents: 0,
+      movedIn: 0,
+      movedOut: 0,
     };
     for (const tile of town.buildings) {
       if (tile < 0 || tile >= this.buildingOf.length || this.buildingOf[tile] !== -1) {
@@ -2019,12 +2027,13 @@ export class World implements TrainWorld {
     endEvents(this, at);
   }
 
-  /** At midnight: upkeep and interest are paid, the day's books close, and a company in the red too long goes bankrupt. */
+  /** At midnight: people move between linked towns, upkeep and interest are paid, the day's books close, and a company in the red too long goes bankrupt. */
   private closeDay(at: number): void {
     for (const town of this.towns) {
       town.servedToday = 0;
       town.lostToday = 0;
     }
+    this.migrate();
     const lines: Record<number, number> = {};
     let riders = 0;
     let tonnes = 0;
@@ -2100,6 +2109,48 @@ export class World implements TrainWorld {
       }
     }
     this.version++;
+  }
+
+  /**
+   * At midnight, people move from each town to the linked towns more attractive than it (a higher
+   * occupancy goal), in proportion to the gap and split across its links: never taking a town below
+   * OCCUPANCY_FLOOR of its homes, nor filling another past its homes. The biggest move is announced.
+   */
+  private migrate(): void {
+    const routes = this.routes();
+    const goal = new Map(this.towns.map((t) => [t.id, this.occupancyGoal(t, routes)]));
+    const start = new Map(this.towns.map((t) => [t.id, t.residents]));
+    const byId = new Map(this.towns.map((t) => [t.id, t]));
+    for (const town of this.towns) {
+      town.movedIn = 0;
+      town.movedOut = 0;
+    }
+    const moves: Array<{ from: Town; to: Town; count: number }> = [];
+    for (const a of this.towns) {
+      const reach = routes.get(a.id);
+      if (!reach || reach.size === 0) continue;
+      for (const [bId] of reach) {
+        const b = byId.get(bId);
+        if (!b) continue;
+        const pull = goal.get(b.id)! - goal.get(a.id)!;
+        if (pull <= MIGRATION_DEADBAND) continue;
+        const count = Math.floor((MIGRATION_RATE * start.get(a.id)! * pull) / reach.size);
+        if (count > 0) moves.push({ from: a, to: b, count });
+      }
+    }
+    let biggest: { from: Town; to: Town; n: number } | null = null;
+    for (const { from, to, count } of moves) {
+      const n = Math.min(count, from.residents - Math.round(OCCUPANCY_FLOOR * this.capacity(from)), this.capacity(to) - to.residents);
+      if (n <= 0) continue;
+      from.residents -= n;
+      to.residents += n;
+      from.movedOut += n;
+      to.movedIn += n;
+      if (!biggest || n > biggest.n) biggest = { from, to, n };
+    }
+    if (biggest && biggest.n >= 10 && biggest.n >= 0.05 * start.get(biggest.from.id)!) {
+      this.announce(`${biggest.n} people moved from ${biggest.from.name} to ${biggest.to.name}: better service and links there`, "info");
+    }
   }
 
   /**
