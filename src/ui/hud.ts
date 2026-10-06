@@ -702,7 +702,7 @@ export class Hud {
         more("Passengers and service", [
           `People in a town with a passenger station set out by train every hour, more from bigger towns, twice as many in the rush hours (07:00–09:00 and 17:00–19:00, when the clock turns amber) and half as many at night. Each wants a particular town your trains go to, more often big, near ones, and only boards a train heading there. They give up after ${PATIENCE / 60} hours if none comes. A Local seats ${SEATS_PER_CAR} a car; riders pay a fare by the distance when they reach their town. Big towns send fewer riders per head than small ones. Tap a station to see who is waiting for where.`,
           "Riders can change trains once, in a town two of your lines both call at, to reach a town no single train goes to: at the same station, or by walking across town to the other line's station. Fewer make a journey with a change than a straight one, and each leg pays its own fare.",
-          "Each town has a service rating. Good service lets it grow at full pace with materials, fair at half pace, and poor not at all; poor service for long and it starts to shrink. Tap a town's houses to see how it is doing.",
+          "Each town has a service rating. Good service lets it grow at full pace with materials, fair at half pace, and poor not at all; poor service for long and it starts to shrink. Tap a town's houses to see how it is doing. Not every home is lived in: good service and trains to more towns fill a town up, poor service empties it.",
         ]),
         more("Money", [
           `${goal ? `You have ${formatMoney(goal.startingFunds)}: about enough for a first line and a train, so the fares have to pay for the rest. ` : ""} Track costs ${formatMoney(COSTS.track)} a tile (+${formatMoney(COSTS.clearing)} to clear woods; bridges ${formatMoney(COSTS.bridge)} a span), passenger stations ${formatMoney(COSTS.station)}, freight stations ${formatMoney(COSTS.freightStation)}, a 1-car train ${formatMoney(trainCost(1))}. Removing a train refunds half its price; demolition refunds nothing.`,
@@ -2459,12 +2459,22 @@ export class Hud {
     const status = el("div", { className: "status" });
     const facts = el("p", { className: "meta" });
     const growth = el("p", { className: "hint" });
+    const moving = el("p", { className: "hint" });
     this.live = () => {
       const service = serviceOf(town.rating);
       status.textContent = `${SERVICE_LABEL[service]}${town.rating === null ? "" : ` (${Math.round(town.rating * 100)}%)`}`;
       status.className = `status service-${service}`;
       const waiting = stations.reduce((sum, s) => sum + world.waitingAt(s), 0);
-      facts.textContent = `${world.population(town).toLocaleString("en-US")} people · ${waiting} waiting · today ${town.servedToday} took a train, ${town.lostToday} gave up`;
+      const pop = world.population(town);
+      const cap = world.capacity(town);
+      facts.textContent = `${pop.toLocaleString("en-US")} people, homes for ${cap.toLocaleString("en-US")} · ${waiting} waiting · today ${town.servedToday} took a train, ${town.lostToday} gave up`;
+      const goal = Math.round(world.occupancyGoal(town) * cap);
+      moving.textContent =
+        goal > pop
+          ? "Moving in: people are arriving while the town is this well served and linked."
+          : goal < pop
+            ? "Moving out: better service and links to more towns would keep people here."
+            : "Settled: as full as its service and links allow.";
       const shrinking = town.poorSince !== null && world.time - town.poorSince >= SHRINK_AFTER;
       growth.textContent = shrinking
         ? "Shrinking: service has been poor too long, so the town is losing storeys."
@@ -2480,6 +2490,7 @@ export class Hud {
       status,
       facts,
       growth,
+      moving,
       ...world.requests
         .filter((r) => r.townId === id)
         .map((r) => el("p", { className: "status" }, [`✉ ${requestTitle(world, r)} ${requestDue(r)}: ${formatMoney(r.reward)} bonus`])),

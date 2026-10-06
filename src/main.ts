@@ -245,4 +245,4 @@ app.ticker.add((ticker) => {
   hud.update();
 });
 
-if (import.meta.env.DEV) Object.assign(window, { world, renderer });
+if (import.meta.env.DEV) Object.assign(window, { world, renderer, controller, ui });

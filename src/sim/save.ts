@@ -14,7 +14,7 @@ import { type Result, STATION_LENGTH, type Station, World, axisOf, yardSides } f
  * with a clear message rather than half-loaded, because a misread save silently corrupts a game.
  */
 export const SAVE_FORMAT = "simtrain-save";
-export const SAVE_VERSION = 6;
+export const SAVE_VERSION = 7;
 
 const TERRAIN_CODE: Record<Terrain, string> = { grass: "g", water: "w", forest: "f", hill: "h", mountain: "m", rock: "r", marsh: "s" };
 const TERRAIN_BY_CODE: Record<string, Terrain> = Object.fromEntries(Object.entries(TERRAIN_CODE).map(([t, c]) => [c, t as Terrain]));
@@ -183,6 +183,7 @@ const saveSchema = z.object({
       servedToday: count,
       lostToday: count,
       poorSince: minutes.nullable(),
+      residents: count,
     }),
   ),
   factories: z.array(
@@ -338,6 +339,7 @@ export function serializeWorld(world: World): SaveData {
       servedToday: t.servedToday,
       lostToday: t.lostToday,
       poorSince: t.poorSince,
+      residents: t.residents,
     })),
     factories: world.factories.map((f) => ({ id: f.id, name: f.name, x: f.x, y: f.y, closed: f.closed })),
     goal: world.goal ? { ...world.goal, connected: [...world.goal.connected] } : null,
@@ -443,6 +445,8 @@ export function deserializeWorld(json: unknown): Result<World> {
     town.servedToday = t.servedToday;
     town.lostToday = t.lostToday;
     town.poorSince = t.poorSince;
+    town.residents = t.residents;
+    if (town.residents > world.capacity(town)) return damaged(`${t.name} has more people than homes`);
   }
   const townExists = (id: number | null) => id === null || world.towns.some((t) => t.id === id);
 

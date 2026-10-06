@@ -8,8 +8,32 @@
 
 import { MODELS, type ModelId } from "./models";
 
-/** People living in each storey of a town's buildings. */
-export const PEOPLE_PER_STOREY = 10;
+/** Room for people in each storey of a town's buildings. */
+export const PEOPLE_PER_STOREY = 12;
+/** Share of its homes a town with no passenger station fills. */
+export const OCCUPANCY_UNSERVED = 0.8;
+/** Target share of homes lived in for a served town: OCCUPANCY_BASE + OCCUPANCY_PER_RATING × rating + OCCUPANCY_LINKS × min(1, linked / LINKS_FOR_FULL), at most 1. */
+export const OCCUPANCY_BASE = 0.62;
+export const OCCUPANCY_PER_RATING = 0.3;
+export const OCCUPANCY_LINKS = 0.1;
+export const LINKS_FOR_FULL = 3;
+/** Share of the gap to its target a town closes each hour (at least one person while there is a gap). */
+export const RESIDENT_DRIFT = 0.02;
+
+/** Share of its homes a town fills in the long run: by its service rating (null: no passenger station) and how many towns riders can reach from it. */
+export function occupancyTarget(rating: number | null, linked: number): number {
+  if (rating === null) return OCCUPANCY_UNSERVED;
+  return Math.min(1, OCCUPANCY_BASE + OCCUPANCY_PER_RATING * rating + OCCUPANCY_LINKS * Math.min(1, linked / LINKS_FOR_FULL));
+}
+
+/** A town's residents after an hour: a step toward `target` × `capacity`, at least one person when there is a gap, never past it. */
+export function residentStep(residents: number, capacity: number, target: number): number {
+  const gap = Math.round(target * capacity) - residents;
+  if (gap === 0) return residents;
+  const step = Math.min(Math.abs(gap), Math.max(1, Math.floor(Math.abs(gap) * RESIDENT_DRIFT)));
+  return residents + Math.sign(gap) * step;
+}
+
 /** Share of a town's people who set out by train each game hour, rounded up, from a town with a passenger station. */
 export const RIDERS_PER_PERSON_HOUR = 0.025;
 /**

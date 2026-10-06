@@ -18,7 +18,10 @@ function twoLines() {
   const west = world.addTown("Westby", 4, 6, [world.index(4, 6)]);
   const mid = world.addTown("Midby", 19, 6, [world.index(19, 6)]);
   const east = world.addTown("Eastby", 34, 6, [world.index(34, 6)]);
-  for (const town of [west, mid, east]) for (const t of town.buildings) world.buildingLevel[t] = 4;
+  for (const town of [west, mid, east]) {
+    for (const t of town.buildings) world.buildingLevel[t] = 4;
+    town.residents = world.capacity(town);
+  }
   unwrap(world.layTrack(World.trackPath(2, 10, 36, 10)));
   const w = unwrap(world.placeStation(4, 10, "x"));
   const m = unwrap(world.placeStation(19, 10, "x"));
@@ -98,7 +101,10 @@ describe("changing trains with a walk across town", () => {
     const west = world.addTown("Westby", 4, 6, [world.index(4, 6)]);
     const mid = world.addTown("Midby", 19, 11, [world.index(19, 11)]);
     const east = world.addTown("Eastby", 34, 16, [world.index(34, 16)]);
-    for (const town of [west, mid, east]) for (const t of town.buildings) world.buildingLevel[t] = 4;
+    for (const town of [west, mid, east]) {
+      for (const t of town.buildings) world.buildingLevel[t] = 4;
+      town.residents = world.capacity(town);
+    }
     unwrap(world.layTrack(World.trackPath(2, 9, 18, 9)));
     unwrap(world.layTrack(World.trackPath(20, 13, 37, 13)));
     const w = unwrap(world.placeStation(4, 9, "x"));

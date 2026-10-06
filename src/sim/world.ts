@@ -8,6 +8,9 @@ import {
   MAX_WAITING,
   PATIENCE,
   PEOPLE_PER_STOREY,
+  OCCUPANCY_UNSERVED,
+  occupancyTarget,
+  residentStep,
   RATING_SHRINK,
   RATING_SMOOTHING,
   RATING_START,
@@ -194,6 +197,8 @@ export interface Town {
   lostToday: number;
   /** When its rating last fell below RATING_SHRINK, while it stays there. */
   poorSince: number | null;
+  /** People living in the town; at most `World.capacity(town)`. */
+  residents: number;
 }
 
 /** Game minutes after building something during which Undo can still take it back. */
@@ -481,6 +486,7 @@ export class World implements TrainWorld {
       servedToday: 0,
       lostToday: 0,
       poorSince: null,
+      residents: 0,
     };
     for (const tile of town.buildings) {
       if (tile < 0 || tile >= this.buildingOf.length || this.buildingOf[tile] !== -1) {
@@ -490,6 +496,7 @@ export class World implements TrainWorld {
       this.buildingLevel[tile] = 1;
       if (this.terrain[tile] === "forest") this.terrain[tile] = "grass";
     }
+    town.residents = Math.round(this.capacity(town) * OCCUPANCY_UNSERVED);
     this.towns.push(town);
     this.version++;
     return town;
@@ -1624,9 +1631,24 @@ export class World implements TrainWorld {
 
   // ---- passengers ----
 
-  /** People living in a town: so many to each storey of its buildings. */
+  /** Storeys in all a town's buildings. */
+  storeys(town: Town): number {
+    return town.buildings.reduce((sum, t) => sum + this.buildingLevel[t]!, 0);
+  }
+
+  /** Room for people in a town: so many to each storey of its buildings. */
+  capacity(town: Town): number {
+    return this.storeys(town) * PEOPLE_PER_STOREY;
+  }
+
+  /** People living in a town (see Town.residents). */
   population(town: Town): number {
-    return town.buildings.reduce((sum, t) => sum + this.buildingLevel[t]!, 0) * PEOPLE_PER_STOREY;
+    return town.residents;
+  }
+
+  /** Share of its homes a town is heading toward filling, by its service and how many towns its riders can reach. */
+  occupancyGoal(town: Town, routes = this.routes()): number {
+    return occupancyTarget(town.rating, routes.get(town.id)?.size ?? 0);
   }
 
   private passengerStations(town: Town): Station[] {
@@ -1653,9 +1675,8 @@ export class World implements TrainWorld {
    * shared by size over distance (see `destinations`); with none linked yet they take any train to
    * another town. They are shared between the town's stations; the overflow goes home at once.
    */
-  private newRiders(at: number): void {
+  private newRiders(at: number, routes: Map<number, Map<number, number | null>>): void {
     const factor = hourFactor(minuteOfDay(at - 1));
-    const routes = this.routes();
     for (const town of this.towns) {
       const stations = this.passengerStations(town);
       if (stations.length === 0) continue;
@@ -1965,6 +1986,7 @@ export class World implements TrainWorld {
       train.stats.today.running += cost;
     }
     settleRequests(this, at);
+    const routes = this.routes();
     for (const town of this.towns) {
       const service = serviceOf(town.rating);
       const served = this.passengerStations(town).length > 0;
@@ -1990,9 +2012,10 @@ export class World implements TrainWorld {
       } else {
         town.poorSince = null;
       }
+      town.residents = residentStep(town.residents, this.capacity(town), this.occupancyGoal(town, routes));
     }
     this.payBusinesses();
-    this.newRiders(at);
+    this.newRiders(at, routes);
     endEvents(this, at);
   }
 
@@ -2363,7 +2386,7 @@ export class World implements TrainWorld {
    * centre first, and once all are one storey high, its outermost house, down to the size it started.
    */
   private shrinkTown(town: Town): void {
-    if (this.population(town) / PEOPLE_PER_STOREY <= town.minStoreys) return;
+    if (this.storeys(town) <= town.minStoreys) return;
     const dist = (t: number) => townReach(town, t % this.width, Math.floor(t / this.width));
     const tallest = [...town.buildings].sort((a, b) => this.buildingLevel[b]! - this.buildingLevel[a]! || dist(b) - dist(a))[0];
     if (tallest === undefined) return;
@@ -2375,6 +2398,7 @@ export class World implements TrainWorld {
       this.buildingOf[outermost] = -1;
       this.buildingLevel[outermost] = 0;
     }
+    town.residents = Math.min(town.residents, this.capacity(town));
     this.buildingsVersion++;
   }
 

@@ -1,7 +1,6 @@
 import { BUSINESS_REACH } from "./business";
 import { DIRS, type Dir, E, N, S, W, bit } from "./dir";
 import { FACTORY_CATCHMENT, FACTORY_KINDS, FACTORY_SIZE, FACTORY_SPACING, type Factory, OFF_MAP_MINUTES, distanceToFactory } from "./industry";
-import { PEOPLE_PER_STOREY } from "./economy";
 import { createRng } from "./rng";
 import { deserializeWorld, serializeWorld } from "./save";
 import { type Terrain, generateTerrain } from "./terrain";
@@ -1274,7 +1273,10 @@ export function createShowcase(
   if (developed) {
     developTowns(best.world, seed);
     // A grown town keeps its size however its trains do; it can only stall.
-    for (const town of best.world.towns) town.minStoreys = best.world.population(town) / PEOPLE_PER_STOREY;
+    for (const town of best.world.towns) {
+      town.minStoreys = best.world.storeys(town);
+      town.residents = best.world.capacity(town);
+    }
     // Grown towns send more riders than Locals can seat, now they ride to particular towns.
     for (const train of best.world.trains) if (train.kind === "passenger") train.model = "commuter";
   }

@@ -151,8 +151,11 @@ describe("land value", () => {
     const { world, west } = twoTowns();
     const shop = unwrap(world.placeBusiness(4, 8, "shop"));
     toNextHour(world);
+    // As many people as when it was bought.
+    west.residents = shop.boughtPopulation;
     expect(world.businessValue(shop)).toBe(150_000);
     for (const t of west.buildings) world.buildingLevel[t] = 2;
+    west.residents = 2 * shop.boughtPopulation;
     expect(world.businessValue(shop)).toBe(210_000);
     const before = world.money!;
     expect(unwrap(world.sellBusiness(shop.id))).toBe(210_000);

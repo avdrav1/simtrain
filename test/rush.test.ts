@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { RIDERS_PER_PERSON_HOUR, fare, hourFactor } from "../src/sim/economy";
 import { deserializeWorld, serializeWorld } from "../src/sim/save";
-import { World } from "../src/sim/world";
+import { type Town, World } from "../src/sim/world";
 import { daylight, skyTint } from "../src/render/daylight";
 
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
@@ -27,9 +27,10 @@ function threeTowns() {
   return { world, west, mid, east, w, m, e };
 }
 
-/** Puts `storeys` storeys on each of a town's buildings. */
-function grow(world: World, town: { buildings: number[] }, storeys: number): void {
+/** Puts `storeys` storeys on each of a town's buildings, and fills them. */
+function grow(world: World, town: Town, storeys: number): void {
   for (const t of town.buildings) world.buildingLevel[t] = storeys;
+  town.residents = world.capacity(town);
 }
 
 describe("rush hours", () => {
@@ -40,17 +41,20 @@ describe("rush hours", () => {
   });
 
   it("bring more riders to the platform in the rush hour and fewer at night", () => {
+    let people = 0;
     const riders = (hour: number) => {
       const { world, west, w } = threeTowns();
       grow(world, west, 20);
       world.time = (hour + 1) * 60 - 0.25;
       run(world, 0.25);
+      people = world.population(west);
       return world.waitingAt(w);
     };
-    const base = Math.ceil(200 * RIDERS_PER_PERSON_HOUR);
-    expect(riders(12)).toBe(base);
-    expect(riders(8)).toBe(2 * base);
-    expect(riders(2)).toBe(Math.ceil(base / 2));
+    const midday = riders(12);
+    const base = Math.ceil(people * RIDERS_PER_PERSON_HOUR);
+    expect(midday).toBe(base);
+    expect(riders(8)).toBe(Math.ceil(people * RIDERS_PER_PERSON_HOUR * 2));
+    expect(riders(2)).toBe(Math.ceil(people * RIDERS_PER_PERSON_HOUR * 0.5));
   });
 });
 

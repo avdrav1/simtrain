@@ -91,6 +91,7 @@ describe("closing the year", () => {
     runTo(world, YEAR_DAYS * MINUTES_PER_DAY - 30);
     // Westby has grown over the year by the time it closes.
     for (const t of west.buildings) world.buildingLevel[t] = 4;
+    west.residents = world.capacity(west);
     runTo(world, YEAR_DAYS * MINUTES_PER_DAY);
     const report = world.years[0]!;
     expect([report.best!.trainId, report.worst!.trainId].sort()).toEqual([train.id, other.id].sort());
