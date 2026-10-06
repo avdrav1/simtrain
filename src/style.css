@@ -397,6 +397,8 @@ kbd {
   background: rgba(8, 12, 16, 0.5);
   -webkit-backdrop-filter: blur(3px);
   backdrop-filter: blur(3px);
+  /* Over the top bar too, so a tall dialog never slides under it. */
+  z-index: 5;
 }
 
 .modal-backdrop[hidden] {
@@ -405,6 +407,10 @@ kbd {
 
 .modal {
   width: min(520px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  box-sizing: border-box;
   padding: 22px 26px;
   background: var(--surface-strong);
   -webkit-backdrop-filter: var(--blur);
@@ -449,7 +455,7 @@ button.primary:hover {
   position: absolute;
   left: 16px;
   bottom: 16px;
-  z-index: 4;
+  z-index: 6;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -1753,6 +1759,45 @@ button.primary:hover {
 
 .chart-foot .tabs {
   margin: 0;
+}
+
+/* ---- Start menu: the saved game to continue, above the New game choices ---- */
+
+.modal .continue {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--accent-strong);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+}
+
+.modal .continue > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.modal .continue .hint {
+  font-size: 13px;
+}
+
+.modal .continue button {
+  flex-shrink: 0;
+  padding-inline: 20px;
+}
+
+.modal h3 {
+  margin: 16px 0 8px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-dim);
 }
 
 /* ---- Campaign: the map list in New game…, and the stars on the end card ---- */

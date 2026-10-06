@@ -109,7 +109,7 @@ Once the company is in business (there is money, and the connect goal has been w
 
 ## Saving
 
-The game saves to the browser every 30 seconds, when the tab is hidden or closed, and when you press **Save**. Reloading the page resumes it.
+The game saves to the browser every 30 seconds, when the tab is hidden or closed, and when you press **Save**. **Opening the page** (with no link to a particular game) shows the start menu: the New game dialog, titled SimTrain, set to Campaign at your next map. With a saved game, that game is on the map behind it and a card at the top offers **Continue**; starting something new then asks before replacing it. With none, the map behind is only scenery and is never saved, and the menu can't be closed without choosing. **Open a save file…** imports an exported game. Links (`?campaign=N`, `?seed=N`, `?showcase`) still go straight to their game.
 
 - **Export** downloads the game as a JSON file and **Import** loads one back.
 - Files are validated before anything is replaced. A damaged file, or one from an incompatible version, is refused with a reason. Saves from before passenger and freight stations (versions 1–4) can't be loaded.
@@ -185,7 +185,7 @@ Every train is one of these models (`src/sim/models.ts`). Pick the model next to
 
 The game posts anonymous play events to `/api/events`, a Pages Function (`functions/api/events.ts`) that stores them in the D1 database `simtrain-telemetry` (binding `DB` in `wrangler.toml`; schema in `migrations/`). The client is `src/telemetry/client.ts`; the batch format and the list of event names, shared by both ends, are in `src/telemetry/batch.ts`.
 
-- **Events:** `session_start` (how the game began: new, resumed, campaign or showcase; seed, map fingerprint `mapSalt`, size, touch, screen), `tour_end` (completed or skipped, at which stop), `step_done` (checklist step id), `goal_end` (won, timed out or bankrupt; towns connected, money, campaign stars), `bankrupt`, `year_closed` (the year report's figures), `session_end` (seconds on the page and the state of play) and `error` (uncaught errors and rejections, up to 5 distinct ones a visit).
+- **Events:** `session_start` (how the game began: new, resumed, campaign, showcase, or `menu` for the start menu with no saved game; seed, map fingerprint `mapSalt`, size, touch, screen), `tour_end` (completed or skipped, at which stop), `step_done` (checklist step id), `goal_end` (won, timed out or bankrupt; towns connected, money, campaign stars), `bankrupt`, `year_closed` (the year report's figures), `session_end` (seconds on the page and the state of play) and `error` (uncaught errors and rejections, up to 5 distinct ones a visit).
 - **Privacy:** a visit is a random UUID made at page load and never stored; no cookies, names or saves. The server adds its clock, the host and Cloudflare's country. Settings → **Share play statistics** turns it off (remembered as `simtrain.telemetry`); it starts off when the browser sends Global Privacy Control or Do Not Track.
 - **Sending:** events queue and go out with `sendBeacon` every minute, when the tab is hidden, on an error and when the page is left. Only a built game posts; under `pnpm dev` each batch is logged to the console instead. The endpoint refuses whole any batch over 32 KB, over 50 events, or with an unknown event name.
 - **Local run:** `pnpm build && pnpm exec wrangler d1 migrations apply simtrain-telemetry --local && pnpm exec wrangler pages dev` serves the built game with the function and a local database on port 8788.

@@ -52,10 +52,18 @@ function islandAware<T extends { world: World }>(
   }
 }
 
-/** How this page's game came about, for the play statistics. */
-type StartKind = "new" | "resumed" | "campaign" | "showcase" | "showcase-developed";
+/** How this page's game came about, for the play statistics: "menu" is the start menu with no saved game. */
+type StartKind = "new" | "resumed" | "campaign" | "showcase" | "showcase-developed" | "menu";
 
-function startingWorld(): { world: World; fresh: boolean; notice: string | null; kind: StartKind; seed: number | null } {
+/** The start menu, shown when the page opens without a link to a particular game. */
+interface StartMenu {
+  /** Whether the world behind it is the saved game, to continue. */
+  saved: boolean;
+  /** Why a saved game couldn't be read, if it couldn't. */
+  problem: string | null;
+}
+
+function startingWorld(): { world: World; fresh: boolean; notice: string | null; kind: StartKind; seed: number | null; menu: StartMenu | null } {
   const params = new URLSearchParams(location.search);
   const seedParam = params.get("seed");
   const seed = seedParam !== null && Number.isFinite(Number(seedParam)) ? Number(seedParam) : randomSeed();
@@ -66,7 +74,7 @@ function startingWorld(): { world: World; fresh: boolean; notice: string | null;
   if (Number.isInteger(campaignParam) && campaignParam >= 1 && campaignParam <= CAMPAIGN.length) {
     history.replaceState(null, "", location.pathname);
     const level = CAMPAIGN[campaignParam - 1]!;
-    return { world: createCampaignLevel(campaignParam - 1), fresh: true, notice: `Map ${campaignParam}: ${level.name}. ${level.blurb}`, kind: "campaign", seed: null };
+    return { world: createCampaignLevel(campaignParam - 1), fresh: true, notice: `Map ${campaignParam}: ${level.name}. ${level.blurb}`, kind: "campaign", seed: null, menu: null };
   }
   if (params.has("showcase")) {
     history.replaceState(null, "", location.pathname);
@@ -86,6 +94,7 @@ function startingWorld(): { world: World; fresh: boolean; notice: string | null;
       fresh: false,
       kind: developed ? "showcase-developed" : "showcase",
       seed,
+      menu: null,
       notice: developed
         ? `Showcase: the towns have grown up round their stations, joined by rail for passengers and freight from the factories${missed}. ${money}; press 8× to watch them keep growing.${split}${islandNotice}`
         : `Showcase: the towns are joined by rail and freight trains bring them materials from the factories${missed}. ${money}; press 8× to watch the towns grow.${split}${islandNotice}`,
@@ -97,16 +106,18 @@ function startingWorld(): { world: World; fresh: boolean; notice: string | null;
     const size = parseSize(params.get("size"));
     const { world, islandNotice } = islandAware((config) => ({ world: createScenario(seed, config) }), islands, MAP_SIZES[size]);
     const sized = size === "normal" ? "" : ` A ${size} map: ${world.towns.length} towns.`;
-    return { world, fresh: true, notice: (sized + islandNotice).trim() || null, kind: "new", seed };
+    return { world, fresh: true, notice: (sized + islandNotice).trim() || null, kind: "new", seed, menu: null };
   }
+  // No link to a particular game: the start menu, over the saved game if there is one, else over a map
+  // to look at that is never saved.
   const saved = loadFromBrowser();
-  if (saved?.ok) return { world: saved.value, fresh: false, notice: "Resumed your saved game", kind: "resumed", seed: null };
-  const notice = saved ? `Could not resume your saved game (${saved.reason}). Started a new one.` : null;
-  const fallbackSeed = randomSeed();
-  return { world: createScenario(fallbackSeed), fresh: true, notice, kind: "new", seed: fallbackSeed };
+  if (saved?.ok) return { world: saved.value, fresh: false, notice: null, kind: "resumed", seed: null, menu: { saved: true, problem: null } };
+  const problem = saved ? `Your saved game couldn't be opened (${saved.reason}), so start a new one.` : null;
+  const backdrop = randomSeed();
+  return { world: createScenario(backdrop), fresh: false, notice: null, kind: "menu", seed: backdrop, menu: { saved: false, problem } };
 }
 
-const { world, fresh, notice, kind, seed } = startingWorld();
+const { world, fresh, notice, kind, seed, menu } = startingWorld();
 
 telemetry.start(() => ({
   day: Math.floor(world.time / MINUTES_PER_DAY) + 1,
@@ -173,7 +184,8 @@ controller.centerOn(
 let leaving = false;
 
 function autosave(): void {
-  if (leaving) return;
+  // The map behind the start menu when there's no saved game is only scenery: never saved over nothing.
+  if (leaving || (menu !== null && !menu.saved)) return;
   const result = saveToBrowser(world);
   if (!result.ok) controller.say(result.reason);
 }
@@ -210,13 +222,14 @@ const hud = new Hud(world, ui, controller, {
     return renderer.nightShading;
   },
   nightShading: () => renderer.nightShading,
-  start: (query) => {
-    if (!confirm("Start this scenario? The current game will be replaced.")) return;
+  start: (query, replacing = true) => {
+    if (replacing && !confirm("Start this scenario? The current game will be replaced.")) return;
     leaving = true;
     location.search = query;
   },
 }, document.getElementById("hud")!);
 if (notice) controller.say(notice);
+if (menu) hud.showStartMenu(menu.saved, menu.problem);
 if (fresh) hud.startTour();
 // Persist straight away: a fresh ?seed game must replace the old save before any refresh can resume it.
 autosave();

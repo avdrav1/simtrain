@@ -120,8 +120,8 @@ export interface GameActions {
   exportFile(): void;
   importFile(file: File): void;
   newGame(): void;
-  /** Leaves this game for the scenario at `query` (an address's ?… part), after asking. */
-  start(query: string): void;
+  /** Leaves this game for the scenario at `query` (an address's ?… part), first asking if that replaces a game. */
+  start(query: string, replacing?: boolean): void;
   /** Turns the map's night shading on or off; returns whether it is now on. */
   toggleNight(): boolean;
   nightShading(): boolean;
@@ -158,6 +158,8 @@ export class Hud {
   private readonly root: HTMLElement;
   /** The goal checklist under the toolbar. */
   private readonly guide: HTMLDivElement;
+  /** Picks a save file to open (Game → Import, and the start menu). */
+  private readonly fileInput: HTMLInputElement;
   private guideFolded: boolean;
   /** World.version the checklist was last built for, or -1 to rebuild. */
   private guideKey = "";
@@ -296,7 +298,7 @@ export class Hud {
     time.append(this.clock);
     company.append(this.funds, this.goalChip);
 
-    const fileInput = el("input", {
+    const fileInput = (this.fileInput = el("input", {
       type: "file",
       accept: "application/json,.json",
       hidden: true,
@@ -305,7 +307,7 @@ export class Hud {
         fileInput.value = "";
         if (file) actions.importFile(file);
       },
-    });
+    }));
     const menu = el("div", { className: "menu", hidden: true });
     const menuItem = (label: string, title: string, run: () => void) =>
       el("button", {
@@ -940,12 +942,30 @@ export class Hud {
     return open.sort((a, b) => distance(a) - distance(b))[0];
   }
 
+  /**
+   * What the game opens with: the New game dialog, on Campaign, with the saved game to continue at the
+   * top when there is one (the saved game is what's on the map behind it). `problem` says why a save
+   * couldn't be read. With no saved game there is nothing to go back to, so a choice has to be made.
+   */
+  showStartMenu(saved: boolean, problem: string | null): void {
+    this.showScenario({ saved, problem });
+  }
+
+  /** "Map 3: Across the water · March, Year 1 · 2 of 5 towns linked · $1,250,000": the game on the map, in a line. */
+  private gameSummary(): string {
+    const world = this.world;
+    const kind = this.mapName() ?? (world.goal ? "Game" : "Showcase");
+    const towns = world.goal ? ` · ${world.goal.connected.length} of ${world.towns.length} towns linked` : ` · ${world.towns.length} towns`;
+    const money = world.money === null ? "" : ` · ${formatMoney(world.money)}`;
+    return `${kind} · ${dayName(Math.floor(world.time / MINUTES_PER_DAY) + 1)}${towns}${money}`;
+  }
+
   /** The New scenario dialog: what to start, on which map, with how much money, as a link or straight away. */
-  showScenario(): void {
+  showScenario(opening?: { saved: boolean; problem: string | null }): void {
     const wasPaused = this.ui.paused;
     const progress = campaignProgress();
     const choice: ScenarioChoice = {
-      mode: this.world.campaign ? "campaign" : this.world.goal ? "game" : "showcase",
+      mode: opening || this.world.campaign ? "campaign" : this.world.goal ? "game" : "showcase",
       seed: null,
       money: SHOWCASE_FUNDS,
       islands: false,
@@ -1088,9 +1108,31 @@ export class Hud {
       },
     }, ["Copy link"]);
     update();
+    // Opening the game: the saved game to go back to, or why it couldn't be, above the choices.
+    const top: Node[] = [];
+    if (opening?.saved) {
+      top.push(
+        el("div", { className: "continue" }, [
+          el("div", {}, [el("strong", {}, ["Your saved game"]), el("span", { className: "hint" }, [this.gameSummary()])]),
+          el("button", {
+            className: "primary",
+            onclick: () => {
+              this.closeModal(true);
+              this.controller.say("Welcome back");
+            },
+          }, ["Continue"]),
+        ]),
+        el("h3", {}, ["Or start something new"]),
+      );
+    }
+    if (opening?.problem) top.push(el("p", { className: "hint" }, [opening.problem]));
+    const open = opening
+      ? el("button", { className: "link", title: "Open a game saved with Export", onclick: () => this.fileInput.click() }, ["Open a save file…"])
+      : null;
     this.openModal(
-      "New game",
+      opening ? "SimTrain" : "New game",
       [
+        ...top,
         el("div", { className: "field-row" }, [el("label", {}, ["Start"]), mode]),
         modeHint,
         levels,
@@ -1101,9 +1143,10 @@ export class Hud {
         el("p", { className: "hint" }, ["Link: ", preview]),
       ],
       [
-        el("button", { onclick: () => this.closeModal(!wasPaused) }, ["Cancel"]),
+        // Opening the game there is nothing to cancel back to: Continue stands for it when there's a save.
+        ...(opening ? (open ? [open] : []) : [el("button", { onclick: () => this.closeModal(!wasPaused) }, ["Cancel"])]),
         copy,
-        el("button", { className: "primary", onclick: () => this.actions.start(query()) }, ["Start"]),
+        el("button", { className: opening?.saved ? "" : "primary", onclick: () => this.actions.start(query(), !opening || opening.saved) }, ["Start"]),
       ],
     );
   }
