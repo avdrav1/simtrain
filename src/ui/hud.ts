@@ -1068,7 +1068,22 @@ export class Hud {
       update();
     };
     const moneyRow = el("div", { className: "field-row" }, [el("label", {}, ["Money"]), presets, custom]);
-    refresh.push(() => (moneyRow.hidden = choice.mode === "game" || choice.mode === "campaign"));
+    refresh.push(() => (moneyRow.hidden = choice.mode === "game" || choice.mode === "campaign" || choice.cheat === true));
+    const cheat = segmented<boolean>(
+      [
+        ["Off", false],
+        ["Unlimited money", true],
+      ],
+      () => choice.cheat === true,
+      (v) => (choice.cheat = v),
+    );
+    const cheatHint = el("span", { className: "hint" });
+    refresh.push(() => {
+      cheatHint.textContent = choice.cheat
+        ? `Buy anything and never go bankrupt.${choice.mode === "campaign" ? " A win opens the next map but earns no stars." : ""}`
+        : "";
+    });
+    const cheatRow = el("div", { className: "field-row" }, [el("label", {}, ["Cheats"]), cheat, cheatHint]);
     const levels = el("ol", { className: "levels" });
     CAMPAIGN.forEach((level, i) => {
       const open = levelOpen(i, progress);
@@ -1084,7 +1099,7 @@ export class Hud {
       }, [
         el("span", { className: "level-num" }, [open ? String(i + 1) : "🔒"]),
         el("span", { className: "level-text" }, [el("strong", {}, [level.name]), el("span", {}, [level.blurb])]),
-        el("span", { className: "level-stars" }, [stars ? starText(stars) : ""]),
+        el("span", { className: "level-stars", title: progress[i] === 0 ? "Won with unlimited money: no stars" : "" }, [stars ? starText(stars) : progress[i] === 0 ? "✓" : ""]),
       ]);
       refresh.push(() => b.classList.toggle("active", choice.level === i));
       levels.append(el("li", {}, [b]));
@@ -1140,6 +1155,7 @@ export class Hud {
         mapRow,
         landRow,
         moneyRow,
+        cheatRow,
         el("p", { className: "hint" }, ["Link: ", preview]),
       ],
       [
@@ -1254,7 +1270,16 @@ export class Hud {
       const query = (n: number) => scenarioQuery({ mode: "campaign", seed: null, money: "free", level: n }, () => 0);
       const buttons = [el("button", { onclick: () => this.closeModal(true) }, ["Keep playing"])];
       const lines: Array<string | HTMLElement> = [...body];
-      if (status === "won") {
+      if (status === "won" && this.world.unlimitedMoney) {
+        // A cheat win opens the next map but earns no stars, and never replaces stars earned fairly.
+        recordStars(level, 0);
+        lines.push("Unlimited money was on: this win opens the next map but earns no stars.");
+        buttons.push(el("button", { onclick: () => this.actions.start(query(level)) }, ["Replay"]));
+        if (CAMPAIGN[level + 1]) {
+          lines.push(`Next: ${CAMPAIGN[level + 1]!.name}. ${CAMPAIGN[level + 1]!.blurb}`);
+          buttons.push(el("button", { className: "primary", onclick: () => this.actions.start(query(level + 1)) }, ["Next map"]));
+        }
+      } else if (status === "won") {
         const stars = campaignStars(this.world);
         recordStars(level, stars);
         const left = goal.deadlineDay * MINUTES_PER_DAY - (goal.endedAt ?? 0) >= MINUTES_PER_DAY;
@@ -1366,9 +1391,13 @@ export class Hud {
     this.clock.classList.toggle("rush", rush);
     this.clock.title = `${formatDateTime(this.world.time)}${isRushHour(minuteOfDay(this.world.time)) ? ", rush hour: twice the riders" : ""}`;
     const money = this.world.money;
-    this.funds.textContent = money === null ? "" : `${formatMoney(money)}${this.world.loan > 0 ? ` · owe ${formatMoney(this.world.loan)}` : ""}`;
+    const unlimited = this.world.unlimitedMoney;
+    this.funds.textContent = money === null ? "" : `${formatMoney(money)}${this.world.loan > 0 ? ` · owe ${formatMoney(this.world.loan)}` : ""}${unlimited ? " ∞" : ""}`;
     this.funds.hidden = money === null;
-    this.funds.classList.toggle("red", money !== null && money < 0);
+    this.funds.title = unlimited
+      ? "Unlimited money (cheat): nothing is refused and you can't go bankrupt. Tap for your finances"
+      : "Cash in hand: tap for your finances";
+    this.funds.classList.toggle("red", money !== null && money < 0 && !unlimited);
     this.moneySounds();
     this.goalChip.textContent = this.goalText();
     this.goalChip.hidden = this.goalChip.textContent === "";
@@ -1934,8 +1963,10 @@ export class Hud {
     const takings = this.world.ledger.today.fares + this.world.ledger.today.freight;
     if (takings > this.lastTakings) this.controller.sound.play("coin");
     this.lastTakings = takings;
-    if (money < 0 && !this.wasRed) this.controller.sound.play("error");
-    this.wasRed = money < 0;
+    // With unlimited money a balance below zero is no warning.
+    const red = money < 0 && !this.world.unlimitedMoney;
+    if (red && !this.wasRed) this.controller.sound.play("error");
+    this.wasRed = red;
   }
 
   private buildFinancesPanel(): void {
@@ -2032,7 +2063,7 @@ export class Hud {
       ...businessSection,
 
       el("p", { className: "hint" }, [
-        `Trains cost money every hour they run; track and stations cost upkeep at midnight. Two midnights in a row in the red and the company is bankrupt. Each game day is a month: at the end of December the year's books close and ${Math.round(CORPORATE_TAX * 100)}% of a year's running profit is paid in tax.`,
+        `Trains cost money every hour they run; track and stations cost upkeep at midnight. ${world.unlimitedMoney ? "Unlimited money is on: nothing is refused and the company can't go bankrupt, however far into the red." : "Two midnights in a row in the red and the company is bankrupt."} Each game day is a month: at the end of December the year's books close and ${Math.round(CORPORATE_TAX * 100)}% of a year's running profit is paid in tax.`,
       ]),
       loanLine,
       el("div", { className: "actions" }, [

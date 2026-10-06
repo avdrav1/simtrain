@@ -117,7 +117,13 @@ function startingWorld(): { world: World; fresh: boolean; notice: string | null;
   return { world: createScenario(backdrop), fresh: false, notice: null, kind: "menu", seed: backdrop, menu: { saved: false, problem } };
 }
 
-const { world, fresh, notice, kind, seed, menu } = startingWorld();
+// &cheat=money on a link to a new game: the Unlimited money cheat. Read before startingWorld() tidies the address.
+const cheat = new URLSearchParams(location.search).get("cheat") === "money";
+const started = startingWorld();
+const { world, fresh, kind, seed, menu } = started;
+// Not for a resumed game, nor a showcase on Free, which has no money to cheat with.
+if (cheat && kind !== "resumed" && kind !== "menu" && world.money !== null) world.unlimitedMoney = true;
+const notice = world.unlimitedMoney && cheat ? `${started.notice ?? ""} Unlimited money is on.`.trim() : started.notice;
 
 telemetry.start(() => ({
   day: Math.floor(world.time / MINUTES_PER_DAY) + 1,
@@ -136,6 +142,7 @@ telemetry.track("session_start", {
   width: world.width,
   towns: world.towns.length,
   campaign: world.campaign ? world.campaign.level + 1 : null,
+  cheat: world.unlimitedMoney,
   goal: world.goal?.status ?? null,
   day: Math.floor(world.time / MINUTES_PER_DAY) + 1,
   touch: matchMedia("(pointer: coarse)").matches,

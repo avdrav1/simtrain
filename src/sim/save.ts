@@ -167,6 +167,8 @@ const saveSchema = z.object({
     .default([]),
   redMidnights: count,
   bankruptAt: minutes.nullable(),
+  // Missing from games saved before the cheat: off.
+  unlimitedMoney: z.boolean().default(false),
   towns: z.array(
     z.object({
       id: z.number().int().positive(),
@@ -324,6 +326,7 @@ export function serializeWorld(world: World): SaveData {
     events: world.events.map((e) => ({ ...e })),
     redMidnights: world.redMidnights,
     bankruptAt: world.bankruptAt,
+    unlimitedMoney: world.unlimitedMoney,
     towns: world.towns.map((t) => ({
       id: t.id,
       name: t.name,
@@ -608,6 +611,7 @@ export function deserializeWorld(json: unknown): Result<World> {
   world.nextEventId = data.nextEventId;
   world.redMidnights = data.redMidnights;
   world.bankruptAt = data.bankruptAt;
+  world.unlimitedMoney = data.unlimitedMoney;
   world.goal = data.goal ? { ...data.goal, connected: [...data.goal.connected] } : null;
   world.nextStationId = data.nextStationId;
   world.nextTrainId = data.nextTrainId;
