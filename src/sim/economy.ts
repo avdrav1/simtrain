@@ -8,15 +8,25 @@
 
 import { MODELS, type ModelId } from "./models";
 
-/** Room for people in each storey of a town's buildings. */
-export const PEOPLE_PER_STOREY = 12;
-/** Share of its homes a town with no passenger station fills. */
-export const OCCUPANCY_UNSERVED = 0.8;
-/** Target share of homes lived in for a served town: OCCUPANCY_BASE + OCCUPANCY_PER_RATING × rating + OCCUPANCY_LINKS × min(1, linked / LINKS_FOR_FULL), at most 1. */
-export const OCCUPANCY_BASE = 0.62;
+/** Room for people in each storey of a town's homes. */
+export const PEOPLE_PER_STOREY = 15;
+/** Jobs in each storey of a town's shops and workplaces. */
+export const JOBS_PER_STOREY = 15;
+/** Share of a town's people who work. */
+export const WORKER_SHARE = 0.5;
+/** Jobs an open factory offers its nearest town. */
+export const FACTORY_JOBS = 60;
+/** Share of its homes a town with no passenger station fills: OCCUPANCY_UNSERVED_BASE + OCCUPANCY_EMPLOYMENT × employment, at most 1. */
+export const OCCUPANCY_UNSERVED_BASE = 0.72;
+/**
+ * Target share of homes lived in for a served town: OCCUPANCY_BASE + OCCUPANCY_PER_RATING × rating +
+ * OCCUPANCY_LINKS × min(1, linked / LINKS_FOR_FULL) + OCCUPANCY_EMPLOYMENT × employment, at most 1.
+ */
+export const OCCUPANCY_BASE = 0.57;
 export const OCCUPANCY_PER_RATING = 0.3;
 export const OCCUPANCY_LINKS = 0.1;
 export const LINKS_FOR_FULL = 3;
+export const OCCUPANCY_EMPLOYMENT = 0.1;
 /** Share of the gap to its target a town closes each hour (at least one person while there is a gap). */
 export const RESIDENT_DRIFT = 0.02;
 /** Each midnight, share of a town's people who move to a linked town, per unit of the gap in their targets, split across its links. */
@@ -26,10 +36,16 @@ export const MIGRATION_DEADBAND = 0.02;
 /** Migration never takes a town below this share of its homes lived in. */
 export const OCCUPANCY_FLOOR = 0.4;
 
-/** Share of its homes a town fills in the long run: by its service rating (null: no passenger station) and how many towns riders can reach from it. */
-export function occupancyTarget(rating: number | null, linked: number): number {
-  if (rating === null) return OCCUPANCY_UNSERVED;
-  return Math.min(1, OCCUPANCY_BASE + OCCUPANCY_PER_RATING * rating + OCCUPANCY_LINKS * Math.min(1, linked / LINKS_FOR_FULL));
+/**
+ * Share of its homes a town fills in the long run: by its service rating (null: no passenger
+ * station), how many towns riders can reach from it, and the share of its workers with a job in reach.
+ */
+export function occupancyTarget(rating: number | null, linked: number, employment: number): number {
+  if (rating === null) return Math.min(1, OCCUPANCY_UNSERVED_BASE + OCCUPANCY_EMPLOYMENT * employment);
+  return Math.min(
+    1,
+    OCCUPANCY_BASE + OCCUPANCY_PER_RATING * rating + OCCUPANCY_LINKS * Math.min(1, linked / LINKS_FOR_FULL) + OCCUPANCY_EMPLOYMENT * employment,
+  );
 }
 
 /** A town's residents after an hour: a step toward `target` × `capacity`, at least one person when there is a gap, never past it. */
@@ -54,20 +70,27 @@ export function travellers(population: number): number {
   if (population <= DEMAND_FULL_UP_TO) return population;
   return DEMAND_FULL_UP_TO * (population / DEMAND_FULL_UP_TO) ** DEMAND_EXPONENT;
 }
-/**
- * How busy an hour is, by the minute of the day it starts at: half overnight (22:00–06:00), double in
- * the rush hours (07:00–09:00 and 17:00–19:00), normal otherwise. It averages 1 over a day.
- */
-export function hourFactor(minuteOfDay: number): number {
+/** Riders on other trips (shopping, visits, business) by hour: half overnight (22:00–06:00), normal otherwise. Rush hours now come from commuters. */
+export function leisureFactor(minuteOfDay: number): number {
   const hour = Math.floor(minuteOfDay / 60) % 24;
-  if (hour >= 22 || hour < 6) return 0.5;
-  if ((hour >= 7 && hour < 9) || (hour >= 17 && hour < 19)) return 2;
-  return 1;
+  return hour >= 22 || hour < 6 ? 0.5 : 1;
 }
 
-/** Whether `minuteOfDay` falls in a rush hour. */
+/** Share of each day's commuters setting out in each hour of the day: to work in the morning, home in the evening. */
+export const COMMUTE_OUT: Readonly<Record<number, number>> = { 6: 0.15, 7: 0.45, 8: 0.4 };
+export const COMMUTE_BACK: Readonly<Record<number, number>> = { 16: 0.15, 17: 0.45, 18: 0.4 };
+
+/** Riders of a daily flow of `count` setting out in `hour`: cumulative rounding, so each window adds up to `count` exactly. */
+export function commuteRiders(count: number, hour: number, table: Readonly<Record<number, number>>): number {
+  if (table[hour] === undefined) return 0;
+  const cum = (h: number) => Object.entries(table).reduce((sum, [k, share]) => (Number(k) <= h ? sum + share : sum), 0);
+  return Math.round(count * cum(hour)) - Math.round(count * cum(hour - 1));
+}
+
+/** Whether `minuteOfDay` falls in a rush hour: 07:00–09:00 or 17:00–19:00, when most commuters ride. */
 export function isRushHour(minuteOfDay: number): boolean {
-  return hourFactor(minuteOfDay) > 1;
+  const hour = Math.floor(minuteOfDay / 60) % 24;
+  return hour === 7 || hour === 8 || hour === 17 || hour === 18;
 }
 
 /** A journey with a change of train draws this share of the riders a straight one would. */

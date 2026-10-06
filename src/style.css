@@ -321,7 +321,7 @@ kbd {
   min-width: 110px;
 }
 
-/* Rush hour: twice the riders. */
+/* Rush hour: commuters. */
 .toolbar .clock.rush {
   color: var(--warn);
 }

@@ -9,6 +9,7 @@ import { drawBuilding, drawBusiness } from "./buildings";
 import { BUSINESSES, BUSINESS_REACH } from "../sim/business";
 import { NIGHT_TINT, daylight, multiply, skyTint } from "./daylight";
 import { minuteOfDay } from "../sim/time";
+import { USES } from "../sim/growth";
 import { toScreen } from "./iso";
 
 export interface Overlay {
@@ -389,14 +390,14 @@ export class Renderer {
 
   /** Trees, houses and factories: redraws the blocks where any have changed. */
   drawObjects(): void {
-    const { width, terrain, buildingOf, buildingLevel, businessOf, factoryOf } = this.world;
+    const { width, terrain, buildingOf, buildingLevel, buildingUse, businessOf, factoryOf } = this.world;
     for (const c of this.chunks) {
       let sig = 0x811c9dc5;
       for (let y = c.y0; y < c.y1; y++) {
         for (let x = c.x0; x < c.x1; x++) {
           const t = y * width + x;
           sig = Math.imul(sig ^ TERRAIN_CODE[terrain[t]!]!, 16777619);
-          sig = Math.imul(sig ^ (buildingOf[t]! >= 0 ? buildingLevel[t]! + 1 : 0), 16777619);
+          sig = Math.imul(sig ^ (buildingOf[t]! >= 0 ? (buildingLevel[t]! + 1) * 4 + buildingUse[t]! : 0), 16777619);
           sig = Math.imul(sig ^ businessOf[t]!, 16777619);
           sig = Math.imul(sig ^ factoryOf[t]!, 16777619);
           sig = Math.imul(sig ^ (this.world.factories[factoryOf[t]! - 1]?.closed ? 1 : 0), 16777619);
@@ -437,7 +438,7 @@ export class Renderer {
           continue;
         }
         if (this.world.buildingOf[tile]! >= 0) {
-          drawBuilding(objects, x, y, tile, this.world.buildingLevel[tile]!, nightTint);
+          drawBuilding(objects, x, y, tile, this.world.buildingLevel[tile]!, USES[this.world.buildingUse[tile]!]!, nightTint);
           continue;
         }
         const factory = this.world.factories[this.world.factoryOf[tile]! - 1];

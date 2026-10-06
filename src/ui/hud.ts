@@ -700,7 +700,7 @@ export class Hud {
           `The main line runs off the map at both ends and belongs to the railway. Its ${railway?.name ?? "Main Line"} train brings materials in from off the map and unloads them at ${depot?.name ?? "its depot"}, from where they go on to any freight station of yours within 3 tiles of it: an interchange, outlined in blue while the Station tool is selected. Your trains can't run on the main line or call at its stations; your track can cross it, straight across, but can't join it.`,
         ]),
         more("Passengers and service", [
-          `People in a town with a passenger station set out by train every hour, more from bigger towns, twice as many in the rush hours (07:00–09:00 and 17:00–19:00, when the clock turns amber) and half as many at night. Each wants a particular town your trains go to, more often big, near ones, and only boards a train heading there. They give up after ${PATIENCE / 60} hours if none comes. A Local seats ${SEATS_PER_CAR} a car; riders pay a fare by the distance when they reach their town. Big towns send fewer riders per head than small ones. Tap a station to see who is waiting for where.`,
+          `People in a town with a passenger station set out by train every hour, more from bigger towns: commuters riding to work in the morning rush (07:00–09:00) and home in the evening (17:00–19:00), when the clock turns amber, and fewer at night. Each wants a particular town your trains go to, more often big, near ones, and only boards a train heading there. They give up after ${PATIENCE / 60} hours if none comes. A Local seats ${SEATS_PER_CAR} a car; riders pay a fare by the distance when they reach their town. Big towns send fewer riders per head than small ones. Tap a station to see who is waiting for where. Shops and workplaces in the middle of town, your offices, shops and hotels, and factories all offer jobs; people from towns without enough work ride your trains to them.`,
           "Riders can change trains once, in a town two of your lines both call at, to reach a town no single train goes to: at the same station, or by walking across town to the other line's station. Fewer make a journey with a change than a straight one, and each leg pays its own fare.",
           "Each town has a service rating. Good service lets it grow at full pace with materials, fair at half pace, and poor not at all; poor service for long and it starts to shrink. Tap a town's houses to see how it is doing. Not every home is lived in: good service and trains to more towns fill a town up, poor service empties it.",
         ]),
@@ -1290,7 +1290,7 @@ export class Hud {
     const clock = `${MONTHS[day % YEAR_DAYS]!.slice(0, 3)} Y${yearOf(this.world.time)} ${formatClock(this.world.time)}`;
     if (this.clock.textContent !== clock) this.clock.textContent = clock;
     this.clock.classList.toggle("rush", rush);
-    this.clock.title = `${formatDateTime(this.world.time)}${isRushHour(minuteOfDay(this.world.time)) ? ", rush hour: twice the riders" : ""}`;
+    this.clock.title = `${formatDateTime(this.world.time)}${isRushHour(minuteOfDay(this.world.time)) ? ", rush hour: commuters on the move" : ""}`;
     const money = this.world.money;
     this.funds.textContent = money === null ? "" : `${formatMoney(money)}${this.world.loan > 0 ? ` · owe ${formatMoney(this.world.loan)}` : ""}`;
     this.funds.hidden = money === null;
@@ -2460,6 +2460,7 @@ export class Hud {
     const facts = el("p", { className: "meta" });
     const growth = el("p", { className: "hint" });
     const moving = el("p", { className: "hint" });
+    const commuting = el("p", { className: "meta" });
     this.live = () => {
       const service = serviceOf(town.rating);
       status.textContent = `${SERVICE_LABEL[service]}${town.rating === null ? "" : ` (${Math.round(town.rating * 100)}%)`}`;
@@ -2467,15 +2468,26 @@ export class Hud {
       const waiting = stations.reduce((sum, s) => sum + world.waitingAt(s), 0);
       const pop = world.population(town);
       const cap = world.capacity(town);
-      facts.textContent = `${pop.toLocaleString("en-US")} people, homes for ${cap.toLocaleString("en-US")} · ${waiting} waiting · today ${town.servedToday} took a train, ${town.lostToday} gave up`;
-      const goal = Math.round(world.occupancyGoal(town) * cap);
+      const jobs = world.jobs(town);
+      facts.textContent = `${pop.toLocaleString("en-US")} people, homes for ${cap.toLocaleString("en-US")} · ${jobs.toLocaleString("en-US")} jobs · ${waiting} waiting · today ${town.servedToday} took a train, ${town.lostToday} gave up`;
+      const routes = world.routes();
+      const commutes = world.commutes(routes);
+      const goal = Math.round(world.occupancyGoal(town, routes, commutes) * cap);
       const lastNight = town.movedIn + town.movedOut > 0 ? ` Last night ${town.movedIn} moved in and ${town.movedOut} moved out.` : "";
       moving.textContent =
         (goal > pop
           ? "Moving in: people are arriving while the town is this well served and linked."
           : goal < pop
-            ? "Moving out: better service and links to more towns would keep people here."
+            ? "Moving out: better service, links to more towns, or work within reach would keep people here."
             : "Settled: as full as its service and links allow.") + lastNight;
+      const out = commutes.reduce((sum, c) => sum + (c.from === town.id ? c.count : 0), 0);
+      const into = commutes.reduce((sum, c) => sum + (c.to === town.id ? c.count : 0), 0);
+      const spare = world.workers(town) - Math.min(world.workers(town), jobs);
+      commuting.hidden = out + into === 0 && spare === 0;
+      commuting.textContent =
+        out + into > 0
+          ? `Every day ${out.toLocaleString("en-US")} ride out to work and ${into.toLocaleString("en-US")} ride in to work here.`
+          : "Not enough work here: link it to a town with jobs and people will commute.";
       const shrinking = town.poorSince !== null && world.time - town.poorSince >= SHRINK_AFTER;
       growth.textContent = shrinking
         ? "Shrinking: service has been poor too long, so the town is losing storeys."
@@ -2492,6 +2504,7 @@ export class Hud {
       facts,
       growth,
       moving,
+      commuting,
       ...world.requests
         .filter((r) => r.townId === id)
         .map((r) => el("p", { className: "status" }, [`✉ ${requestTitle(world, r)} ${requestDue(r)}: ${formatMoney(r.reward)} bonus`])),
@@ -2513,7 +2526,7 @@ export class Hud {
       el("p", { className: "hint" }, [
         stations.length === 0
           ? "No passenger station yet: build one inside the outline round the town and its people start taking trains."
-          : `Riders head for the towns your trains link this one to, more to big, near ones, and more in the rush hours (07:00–09:00, 17:00–19:00). They give up after waiting ${PATIENCE / 60} hours: run more trains, or longer ones, to keep up.`,
+          : `Riders head for the towns your trains link this one to, more to big, near ones, and commuters in the rush hours (07:00–09:00, 17:00–19:00). They give up after waiting ${PATIENCE / 60} hours: run more trains, or longer ones, to keep up.`,
       ]),
     );
   }

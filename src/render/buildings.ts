@@ -1,4 +1,5 @@
 import type { Graphics } from "pixi.js";
+import type { BuildingUse } from "../sim/growth";
 import { multiply } from "./daylight";
 import { toScreen } from "./iso";
 
@@ -24,6 +25,10 @@ const FLAT_ROOF = 0x8a8580;
 const ROOFTOP = 0x9aa0a6;
 const CHIMNEY = 0x8d6e5c;
 const MAST = 0x5b636b;
+/** Shop awnings, and the walls of workshops. */
+const AWNINGS: Rgb[] = [0xd9534f, 0x2f7fd8, 0x3fa96b, 0xf2b134];
+const WORK_WALLS: Rgb[] = [0x9a8f84, 0x7d8590, 0xa0674b, 0x8b7b6b];
+const WORK_ROOF = 0x6d747b;
 /** Lit windows at night, warm and a little varied. */
 const LIT: Rgb[] = [0xffd87a, 0xffe6a3, 0xffc861];
 
@@ -154,14 +159,16 @@ function windowHash(v: number): number {
 }
 
 /**
- * Draws the building on `tile`. With `nightTint`, its colours are darkened by that tint and most of
- * its windows are lit, for the map's night drawing.
+ * Draws the building on `tile`: a home by its height, a shop, or a workplace. With `nightTint`, its
+ * colours are darkened by that tint and most of its windows are lit, for the map's night drawing.
  */
-export function drawBuilding(g: Graphics, x: number, y: number, tile: number, level: number, nightTint?: Rgb): void {
+export function drawBuilding(g: Graphics, x: number, y: number, tile: number, level: number, use: BuildingUse, nightTint?: Rgb): void {
   const pick = hasher(tile);
   night = nightTint !== undefined;
   paint = nightTint === undefined ? (c) => c : (c) => multiply(c, nightTint);
   try {
+    if (use === "shop") return shopfront(g, x, y, level, pick);
+    if (use === "work") return workplace(g, x, y, level, pick);
     switch (level) {
       case 1:
         return house(g, x, y, pick);
@@ -175,6 +182,46 @@ export function drawBuilding(g: Graphics, x: number, y: number, tile: number, le
   } finally {
     night = false;
     paint = (c) => c;
+  }
+}
+
+/** A shop: a flat-roofed block with a glazed front under a coloured awning, and flats above. */
+function shopfront(g: Graphics, x: number, y: number, level: number, pick: (k: number, n: number) => number): void {
+  const b = footprint(x, y, 0.62 + pick(1, 3) * 0.05, 0.62 + pick(2, 3) * 0.05, pick);
+  const h = level * STOREY + 4;
+  block(g, b, 0, h, BLOCK_WALLS[pick(4, BLOCK_WALLS.length)]!, FLAT_ROOF);
+  windows(g, b, 0, 5, 5, 2, 0x9fc3dc);
+  if (level > 1) windows(g, b, STOREY, h, STOREY, 1.2, 0x5f7488);
+  // The awning: a band round the two fronts, standing a little proud of the walls.
+  const awning = AWNINGS[pick(20, AWNINGS.length)]!;
+  const a: Box = { x0: b.x0 - 0.03, y0: b.y0 - 0.03, x1: b.x1 + 0.03, y1: b.y1 + 0.03 };
+  g.poly([...at(a.x0, a.y1, 5), ...at(a.x1, a.y1, 5), ...at(a.x1, a.y1, 7), ...at(a.x0, a.y1, 7)]).fill(paint(awning));
+  g.poly([...at(a.x1, a.y1, 5), ...at(a.x1, a.y0, 5), ...at(a.x1, a.y0, 7), ...at(a.x1, a.y1, 7)]).fill(paint(shade(awning, 0.8)));
+  if (level >= 3) rooftop(g, b, h, pick);
+}
+
+/** A workplace: a workshop with a sawtooth roof up to two storeys, an office block of glass above. */
+function workplace(g: Graphics, x: number, y: number, level: number, pick: (k: number, n: number) => number): void {
+  if (level >= 3) {
+    const b = footprint(x, y, 0.7, 0.7, pick);
+    const h = level * STOREY + 6 + pick(6, 4) * 3;
+    block(g, b, 0, h, GLASS[pick(4, GLASS.length)]!, FLAT_ROOF);
+    windows(g, b, 0, h, STOREY, 2, 0x3f5263);
+    rooftop(g, b, h, pick);
+    return;
+  }
+  const alongX = pick(3, 2) === 0;
+  const b = footprint(x, y, alongX ? 0.74 : 0.6, alongX ? 0.6 : 0.74, pick);
+  const h = level * STOREY + 3;
+  const wall = WORK_WALLS[pick(4, WORK_WALLS.length)]!;
+  block(g, b, 0, h, wall, wall);
+  windows(g, b, 0, h, h, 1.2, 0x5f7488);
+  // Three ridges across the long side, back to front, each with its glazed face toward the viewer.
+  for (let i = 0; i < 3; i++) {
+    const part: Box = alongX
+      ? { x0: b.x0 + ((b.x1 - b.x0) * i) / 3, y0: b.y0, x1: b.x0 + ((b.x1 - b.x0) * (i + 1)) / 3, y1: b.y1 }
+      : { x0: b.x0, y0: b.y0 + ((b.y1 - b.y0) * i) / 3, x1: b.x1, y1: b.y0 + ((b.y1 - b.y0) * (i + 1)) / 3 };
+    gable(g, part, h, 5, !alongX, WORK_ROOF, wall);
   }
 }
 

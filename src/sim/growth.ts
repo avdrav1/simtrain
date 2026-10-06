@@ -21,7 +21,7 @@ export function hash(a: number, b: number, c = 0): number {
   return (h >>> 0) / 4294967296;
 }
 
-interface Place {
+export interface Place {
   id: number;
   x: number;
   y: number;
@@ -70,4 +70,24 @@ export function isPark(town: Place, tile: number): boolean {
 /** A small, fixed nudge for each tile, so a town's edge grows raggedly rather than ring by ring. */
 export function growthJitter(town: Place, tile: number): number {
   return hash(townSeed(town), tile, 7);
+}
+
+/** What a town building is for. Stored per tile in World.buildingUse as an index into USES. */
+export const USES = ["home", "shop", "work"] as const;
+export type BuildingUse = (typeof USES)[number];
+
+/**
+ * What a new building at `tile` is for, fixed by the town and the tile: mostly homes, with shops and
+ * workplaces gathering in the middle. Each town leans a little toward jobs or homes. A town's centre
+ * tile is always a home, so every town has somewhere to live. `nearPlatform`: within 2 tiles of one of
+ * its passenger platforms.
+ */
+export function landUse(town: Place, tile: number, centre: number, reach: number, nearPlatform = false): BuildingUse {
+  if (tile === centre) return "home";
+  const seed = townSeed(town);
+  const bias = (hash(seed, 11) - 0.5) * 0.3;
+  const [lean, shop] = nearPlatform ? [0.15 + bias, 0.35] : reach < 0.3 ? [0.2 + bias, 0.2] : reach < 0.6 ? [0.1 + bias / 2, 0.15] : [0, 0.1];
+  const work = Math.max(0, lean);
+  const h = hash(seed, tile, 10);
+  return h < work ? "work" : h < work + shop ? "shop" : "home";
 }

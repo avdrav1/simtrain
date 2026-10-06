@@ -31,7 +31,11 @@ function threeTowns() {
   const train = unwrap(world.addTrain(sa.id, 2));
   unwrap(world.setTimetable(train.id, [{ stationId: sa.id, dwell: 0, departures: [] }, { stationId: sb.id, dwell: 0, departures: [] }]));
   for (const t of [a, b, c]) {
-    for (const tile of t.buildings) world.buildingLevel[tile] = 4;
+    // All homes, so no town has work to draw commuters and the three are alike but for service.
+    for (const tile of t.buildings) {
+      world.buildingLevel[tile] = 4;
+      world.buildingUse[tile] = 0;
+    }
     t.residents = Math.round(0.8 * world.capacity(t));
   }
   a.rating = 0.1;

@@ -8,7 +8,11 @@ import {
   MAX_WAITING,
   PATIENCE,
   PEOPLE_PER_STOREY,
-  OCCUPANCY_UNSERVED,
+  OCCUPANCY_UNSERVED_BASE,
+  OCCUPANCY_EMPLOYMENT,
+  JOBS_PER_STOREY,
+  WORKER_SHARE,
+  FACTORY_JOBS,
   occupancyTarget,
   residentStep,
   MIGRATION_RATE,
@@ -22,7 +26,10 @@ import {
   TRANSFER_APPEAL,
   TRANSFER_WALK,
   travellers,
-  hourFactor,
+  leisureFactor,
+  COMMUTE_OUT,
+  COMMUTE_BACK,
+  commuteRiders,
   SHRINK_AFTER,
   SHRINK_EVERY,
   UPKEEP_PER_STATION,
@@ -50,7 +57,7 @@ import {
   emptyTrainYear,
   operatingProfit,
 } from "./economy";
-import { BUILD_INTERVAL, GROWTH_RADIUS, STOREY_COST, growthJitter, heightLimit, isPark, townReach } from "./growth";
+import { BUILD_INTERVAL, GROWTH_RADIUS, STOREY_COST, type BuildingUse, USES, growthJitter, heightLimit, isPark, landUse, townReach } from "./growth";
 import {
   FACTORY_CATCHMENT,
   FACTORY_OUTPUT,
@@ -178,6 +185,16 @@ export interface Station {
 
 /** A timetable stop as given to setTimetable; freight defaults to "none". */
 export type StopInput = Omit<Stop, "freight"> & { freight?: FreightAction };
+
+/** People who live in `from` and work in `to`, riding there each morning and back each evening. */
+export interface Commute {
+  from: number;
+  to: number;
+  /** Where the morning ride changes trains (see World.routes), and the evening one. */
+  via: number | null;
+  back: number | null;
+  count: number;
+}
 
 export interface Town {
   id: number;
@@ -322,6 +339,8 @@ export class World implements TrainWorld {
   readonly businessOf: Int32Array;
   /** Storeys of the building on each tile, 0 where there is none. */
   readonly buildingLevel: Uint8Array;
+  /** What each town building is for: an index into USES (0 home, 1 shop, 2 work); 0 where there is none. */
+  readonly buildingUse: Uint8Array;
   readonly stations = new Map<number, Station>();
   readonly towns: Town[] = [];
   readonly factories: Factory[] = [];
@@ -397,6 +416,7 @@ export class World implements TrainWorld {
     this.yardOf = new Int32Array(width * height).fill(-1);
     this.businessOf = new Int32Array(width * height).fill(-1);
     this.buildingLevel = new Uint8Array(width * height);
+    this.buildingUse = new Uint8Array(width * height);
   }
 
   index(x: number, y: number): number {
@@ -502,9 +522,11 @@ export class World implements TrainWorld {
       }
       this.buildingOf[tile] = town.id;
       this.buildingLevel[tile] = 1;
+      this.buildingUse[tile] = USES.indexOf(landUse(town, tile, this.index(x, y), townReach(town, tile % this.width, Math.floor(tile / this.width))));
       if (this.terrain[tile] === "forest") this.terrain[tile] = "grass";
     }
-    town.residents = Math.round(this.capacity(town) * OCCUPANCY_UNSERVED);
+    // Every worker is taken to have a job at the start.
+    town.residents = Math.round(this.capacity(town) * (OCCUPANCY_UNSERVED_BASE + OCCUPANCY_EMPLOYMENT));
     this.towns.push(town);
     this.version++;
     return town;
@@ -1644,9 +1666,11 @@ export class World implements TrainWorld {
     return town.buildings.reduce((sum, t) => sum + this.buildingLevel[t]!, 0);
   }
 
-  /** Room for people in a town: so many to each storey of its buildings. */
+  /** Room for people in a town: so many to each storey of its homes. */
   capacity(town: Town): number {
-    return this.storeys(town) * PEOPLE_PER_STOREY;
+    let storeys = 0;
+    for (const t of town.buildings) if (this.buildingUse[t] === 0) storeys += this.buildingLevel[t]!;
+    return storeys * PEOPLE_PER_STOREY;
   }
 
   /** People living in a town (see Town.residents). */
@@ -1654,9 +1678,91 @@ export class World implements TrainWorld {
     return town.residents;
   }
 
-  /** Share of its homes a town is heading toward filling, by its service and how many towns its riders can reach. */
-  occupancyGoal(town: Town, routes = this.routes()): number {
-    return occupancyTarget(town.rating, routes.get(town.id)?.size ?? 0);
+  /**
+   * Jobs in a town: so many to each storey of its shops and workplaces, plus those at the player's
+   * businesses in it and at each open factory it is the nearest town to.
+   */
+  jobs(town: Town): number {
+    let storeys = 0;
+    for (const t of town.buildings) if (this.buildingUse[t] !== 0) storeys += this.buildingLevel[t]!;
+    let jobs = storeys * JOBS_PER_STOREY;
+    for (const b of this.businesses) if (b.townId === town.id) jobs += BUSINESSES[b.kind].jobs;
+    for (const f of this.factories) if (!f.closed && this.nearestTown(f.x + 1, f.y + 1) === town) jobs += FACTORY_JOBS;
+    return jobs;
+  }
+
+  /** The town whose centre is nearest (x, y), the lowest id on a tie. */
+  private nearestTown(x: number, y: number): Town | undefined {
+    let best: { town: Town; dist: number } | undefined;
+    for (const town of this.towns) {
+      const dist = Math.hypot(x - town.x, y - town.y);
+      if (!best || dist < best.dist) best = { town, dist };
+    }
+    return best?.town;
+  }
+
+  /** People in a town who work, in town or by train. */
+  workers(town: Town): number {
+    return Math.floor(town.residents * WORKER_SHARE);
+  }
+
+  /**
+   * Each day's commuters: workers from towns short of jobs ride to the towns their riders can reach
+   * that have jobs to spare and a way back, shared by open jobs over distance (a change of train
+   * counting for TRANSFER_APPEAL), and capped so no town takes in more than its open jobs.
+   */
+  commutes(routes = this.routes()): Commute[] {
+    const byId = new Map(this.towns.map((t) => [t.id, t]));
+    const open = new Map<number, number>();
+    const spare = new Map<number, number>();
+    for (const town of this.towns) {
+      const workers = this.workers(town);
+      const jobs = this.jobs(town);
+      const local = Math.min(workers, jobs);
+      spare.set(town.id, workers - local);
+      open.set(town.id, jobs - local);
+    }
+    const flows: Array<{ from: number; to: number; via: number | null; back: number | null; demand: number }> = [];
+    const demandAt = new Map<number, number>();
+    for (const a of this.towns) {
+      const left = spare.get(a.id)!;
+      const reach = routes.get(a.id);
+      if (left <= 0 || !reach) continue;
+      const ways: Array<{ to: number; via: number | null; back: number | null; w: number }> = [];
+      for (const [bId, via] of reach) {
+        const b = byId.get(bId);
+        const jobs = open.get(bId) ?? 0;
+        const back = routes.get(bId)?.get(a.id);
+        if (!b || jobs <= 0 || back === undefined) continue;
+        ways.push({ to: bId, via, back, w: ((via === null ? 1 : TRANSFER_APPEAL) * jobs) / Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)) });
+      }
+      const total = ways.reduce((sum, w) => sum + w.w, 0);
+      for (const { to, via, back, w } of ways) {
+        const demand = (left * w) / total;
+        flows.push({ from: a.id, to, via, back, demand });
+        demandAt.set(to, (demandAt.get(to) ?? 0) + demand);
+      }
+    }
+    const out: Commute[] = [];
+    for (const { from, to, via, back, demand } of flows) {
+      const count = Math.floor(demand * Math.min(1, open.get(to)! / demandAt.get(to)!));
+      if (count > 0) out.push({ from, to, via, back, count });
+    }
+    return out;
+  }
+
+  /** Share of a town's workers with a job, in town or by train: 1 for a town with no workers. */
+  employment(town: Town, commutes: readonly Commute[]): number {
+    const workers = this.workers(town);
+    if (workers === 0) return 1;
+    let working = Math.min(workers, this.jobs(town));
+    for (const c of commutes) if (c.from === town.id) working += c.count;
+    return working / workers;
+  }
+
+  /** Share of its homes a town is heading toward filling, by its service, how many towns its riders can reach, and work within reach. */
+  occupancyGoal(town: Town, routes = this.routes(), commutes = this.commutes(routes)): number {
+    return occupancyTarget(town.rating, routes.get(town.id)?.size ?? 0, this.employment(town, commutes));
   }
 
   private passengerStations(town: Town): Station[] {
@@ -1678,30 +1784,43 @@ export class World implements TrainWorld {
   }
 
   /**
-   * New riders at each town's passenger stations for the hour just gone, more in the rush hours and
-   * fewer at night. They are bound for the towns the player's passenger trains link this town to,
-   * shared by size over distance (see `destinations`); with none linked yet they take any train to
-   * another town. They are shared between the town's stations; the overflow goes home at once.
+   * New riders at each town's passenger stations for the hour just gone: commuters setting out to
+   * work in the morning and home in the evening (see `commutes`), and others all day, fewer at night.
+   * Those others are bound for the towns the player's passenger trains link this town to, shared by
+   * size over distance (see `destinations`); with none linked yet they take any train to another
+   * town. Riders are shared between the town's stations; the overflow goes home at once.
    */
-  private newRiders(at: number, routes: Map<number, Map<number, number | null>>): void {
-    const factor = hourFactor(minuteOfDay(at - 1));
+  private newRiders(at: number, routes: Map<number, Map<number, number | null>>, commutes: readonly Commute[]): void {
+    const minute = minuteOfDay(at - 1);
+    const factor = leisureFactor(minute);
+    const hour = Math.floor(minute / 60);
+    const stationsOf = new Map(this.towns.map((t) => [t.id, this.passengerStations(t)]));
     for (const town of this.towns) {
-      const stations = this.passengerStations(town);
+      const stations = stationsOf.get(town.id)!;
       if (stations.length === 0) continue;
       const riders = Math.ceil(travellers(this.population(town)) * RIDERS_PER_PERSON_HOUR * factor * townRiderFactor(this, town.id));
-      const bound = this.destinations(town, routes.get(town.id), riders);
-      for (const [to, via, count] of bound) {
-        let left = count;
-        for (const [i, station] of stations.entries()) {
-          const share = Math.ceil(left / (stations.length - i));
-          left -= share;
-          const room = Math.max(0, MAX_WAITING - this.waitingAt(station));
-          const staying = Math.min(share, room);
-          if (staying > 0) station.waiting.push({ count: staying, since: at, to, via });
-          town.lost += share - staying;
-          town.lostToday += share - staying;
-        }
-      }
+      for (const [to, via, count] of this.destinations(town, routes.get(town.id), riders)) this.queueRiders(town, stations, at, to, via, count);
+    }
+    const byId = new Map(this.towns.map((t) => [t.id, t]));
+    for (const c of commutes) {
+      const out = commuteRiders(c.count, hour, COMMUTE_OUT);
+      if (out > 0 && stationsOf.get(c.from)!.length > 0) this.queueRiders(byId.get(c.from)!, stationsOf.get(c.from)!, at, c.to, c.via, out);
+      const home = commuteRiders(c.count, hour, COMMUTE_BACK);
+      if (home > 0 && stationsOf.get(c.to)!.length > 0) this.queueRiders(byId.get(c.to)!, stationsOf.get(c.to)!, at, c.from, c.back, home);
+    }
+  }
+
+  /** Shares `count` riders from `town` bound for `to` (changing at `via`) between its `stations`; those with no room go home. */
+  private queueRiders(town: Town, stations: Station[], at: number, to: number | null, via: number | null, count: number): void {
+    let left = count;
+    for (const [i, station] of stations.entries()) {
+      const share = Math.ceil(left / (stations.length - i));
+      left -= share;
+      const room = Math.max(0, MAX_WAITING - this.waitingAt(station));
+      const staying = Math.min(share, room);
+      if (staying > 0) station.waiting.push({ count: staying, since: at, to, via });
+      town.lost += share - staying;
+      town.lostToday += share - staying;
     }
   }
 
@@ -2020,10 +2139,11 @@ export class World implements TrainWorld {
       } else {
         town.poorSince = null;
       }
-      town.residents = residentStep(town.residents, this.capacity(town), this.occupancyGoal(town, routes));
     }
+    const commutes = this.commutes(routes);
+    for (const town of this.towns) town.residents = residentStep(town.residents, this.capacity(town), this.occupancyGoal(town, routes, commutes));
     this.payBusinesses();
-    this.newRiders(at, routes);
+    this.newRiders(at, routes, commutes);
     endEvents(this, at);
   }
 
@@ -2118,7 +2238,8 @@ export class World implements TrainWorld {
    */
   private migrate(): void {
     const routes = this.routes();
-    const goal = new Map(this.towns.map((t) => [t.id, this.occupancyGoal(t, routes)]));
+    const commutes = this.commutes(routes);
+    const goal = new Map(this.towns.map((t) => [t.id, this.occupancyGoal(t, routes, commutes)]));
     const start = new Map(this.towns.map((t) => [t.id, t.residents]));
     const byId = new Map(this.towns.map((t) => [t.id, t]));
     for (const town of this.towns) {
@@ -2380,8 +2501,9 @@ export class World implements TrainWorld {
    * house beside its others and a storey on one of its buildings, so it fills in near the centre
    * before building up.
    */
-  private nextBuildingJob(town: Town, budget: Stock): { tile: number; cost: number; cargo: Cargo; raise: boolean } | null {
-    let best: { tile: number; cost: number; cargo: Cargo; score: number; raise: boolean } | null = null;
+  private nextBuildingJob(town: Town, budget: Stock): { tile: number; cost: number; cargo: Cargo; raise: boolean; use: BuildingUse } | null {
+    let best: { tile: number; cost: number; cargo: Cargo; score: number; raise: boolean; use: BuildingUse } | null = null;
+    const centre = this.index(town.x, town.y);
     for (let y = town.y - GROWTH_RADIUS; y <= town.y + GROWTH_RADIUS; y++) {
       for (let x = town.x - GROWTH_RADIUS; x <= town.x + GROWTH_RADIUS; x++) {
         const t = this.index(x, y);
@@ -2390,12 +2512,14 @@ export class World implements TrainWorld {
         if (reach > 1) continue;
         // Inside out, with a nudge per tile so the edge grows raggedly, towards the railway, and onto hills last.
         const place = () => reach * 14 + growthJitter(town, t) * 2.5 - this.railwayPull(x, y) + (this.terrain[t] === "hill" ? 1 : 0);
-        let job: { cost: number; cargo: Cargo; score: number; raise: boolean } | null = null;
+        let job: { cost: number; cargo: Cargo; score: number; raise: boolean; use: BuildingUse } | null = null;
         if (this.buildingOf[t] === town.id) {
           const level = this.buildingLevel[t]!;
-          if (level < heightLimit(town, t, reach)) job = { cost: STOREY_COST * (level + 1), cargo: storeyCargo(level + 1), score: place() + level * 3, raise: true };
+          if (level < heightLimit(town, t, reach)) {
+            job = { cost: STOREY_COST * (level + 1), cargo: storeyCargo(level + 1), score: place() + level * 3, raise: true, use: USES[this.buildingUse[t]!]! };
+          }
         } else if (this.isOpen(t) && this.besideTown(x, y, town.id) && (reach < 0.15 || !isPark(town, t))) {
-          job = { cost: STOREY_COST, cargo: storeyCargo(1), score: place(), raise: false };
+          job = { cost: STOREY_COST, cargo: storeyCargo(1), score: place(), raise: false, use: landUse(town, t, centre, reach) };
         }
         // Each job is built of one cargo, Timber low and Stone high, and needs enough of it. Stone stands
         // in for Timber when there isn't enough timber; nothing stands in for Stone.
@@ -2420,12 +2544,13 @@ export class World implements TrainWorld {
     return pull;
   }
 
-  private buildJob(town: Town, job: { tile: number; raise: boolean }): void {
+  private buildJob(town: Town, job: { tile: number; raise: boolean; use: BuildingUse }): void {
     if (job.raise) {
       this.buildingLevel[job.tile]!++;
     } else {
       this.buildingOf[job.tile] = town.id;
       this.buildingLevel[job.tile] = 1;
+      this.buildingUse[job.tile] = USES.indexOf(job.use);
       town.buildings.push(job.tile);
       if (this.terrain[job.tile] === "forest") this.terrain[job.tile] = "grass";
     }
@@ -2448,6 +2573,7 @@ export class World implements TrainWorld {
       town.buildings.splice(town.buildings.indexOf(outermost), 1);
       this.buildingOf[outermost] = -1;
       this.buildingLevel[outermost] = 0;
+      this.buildingUse[outermost] = 0;
     }
     town.residents = Math.min(town.residents, this.capacity(town));
     this.buildingsVersion++;

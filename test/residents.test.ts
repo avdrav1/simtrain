@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OCCUPANCY_UNSERVED, SHRINK_AFTER, occupancyTarget, residentStep, serviceOf } from "../src/sim/economy";
+import { OCCUPANCY_UNSERVED_BASE, SHRINK_AFTER, occupancyTarget, residentStep, serviceOf } from "../src/sim/economy";
 import { deserializeWorld, serializeWorld } from "../src/sim/save";
 import { MINUTES_PER_DAY } from "../src/sim/time";
 import { World } from "../src/sim/world";
@@ -29,13 +29,14 @@ function twoTowns() {
 }
 
 describe("occupancy target", () => {
-  it("is fixed for a town with no station, and rises with service and links, never past full", () => {
-    expect(occupancyTarget(null, 0)).toBe(OCCUPANCY_UNSERVED);
-    expect(occupancyTarget(null, 5)).toBe(OCCUPANCY_UNSERVED);
-    expect(occupancyTarget(0.8, 0)).toBeGreaterThan(occupancyTarget(0.2, 0));
-    expect(occupancyTarget(0.5, 2)).toBeGreaterThan(occupancyTarget(0.5, 1));
-    expect(occupancyTarget(1, 10)).toBeLessThanOrEqual(1);
-    expect(occupancyTarget(1, 10)).toBe(1);
+  it("is fixed by work for a town with no station, and rises with service, links and work, never past full", () => {
+    expect(occupancyTarget(null, 0, 0)).toBe(OCCUPANCY_UNSERVED_BASE);
+    expect(occupancyTarget(null, 5, 0)).toBe(OCCUPANCY_UNSERVED_BASE);
+    expect(occupancyTarget(null, 0, 1)).toBeGreaterThan(occupancyTarget(null, 0, 0.5));
+    expect(occupancyTarget(0.8, 0, 0)).toBeGreaterThan(occupancyTarget(0.2, 0, 0));
+    expect(occupancyTarget(0.5, 2, 0)).toBeGreaterThan(occupancyTarget(0.5, 1, 0));
+    expect(occupancyTarget(0.5, 1, 1)).toBeGreaterThan(occupancyTarget(0.5, 1, 0.2));
+    expect(occupancyTarget(1, 10, 1)).toBe(1);
   });
 });
 
@@ -61,9 +62,13 @@ describe("residents", () => {
   it("of a town with no passenger station settle at its unserved share of homes", () => {
     const world = new World(20, 20);
     const town = world.addTown("Quietby", 10, 10, [world.index(10, 10), world.index(11, 10), world.index(9, 10)]);
-    for (const t of town.buildings) world.buildingLevel[t] = 2;
+    // All homes and no work: no job in reach.
+    for (const t of town.buildings) {
+      world.buildingLevel[t] = 2;
+      world.buildingUse[t] = 0;
+    }
     town.residents = world.capacity(town);
-    const settled = Math.round(world.capacity(town) * OCCUPANCY_UNSERVED);
+    const settled = Math.round(world.capacity(town) * OCCUPANCY_UNSERVED_BASE);
     run(world, 3 * MINUTES_PER_DAY);
     expect(town.residents).toBe(settled);
     run(world, MINUTES_PER_DAY);
@@ -92,7 +97,7 @@ describe("residents", () => {
   it("are saved, and a save with more people than homes is refused", () => {
     const { world, west } = twoTowns();
     run(world, 5 * 60);
-    west.residents = 17;
+    west.residents = world.capacity(west) - 1;
     const data = JSON.parse(JSON.stringify(serializeWorld(world)));
     const loaded = unwrap(deserializeWorld(data));
     expect(loaded.towns.map((t) => t.residents)).toEqual(world.towns.map((t) => t.residents));

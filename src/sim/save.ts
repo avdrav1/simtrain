@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { DIRS, E, S, bit, edgesOf, opposite } from "./dir";
 import { emptyLedger, emptyTrainDay, emptyTrainYear } from "./economy";
-import { MAX_LEVEL } from "./growth";
+import { MAX_LEVEL, USES } from "./growth";
 import { MODELS, defaultModel, isModelId } from "./models";
 import { STOCKPILE_CAPACITY } from "./industry";
 import type { RouteStep, Seg } from "./route";
@@ -187,6 +187,8 @@ const saveSchema = z.object({
       // Missing from games saved before people moved between towns.
       movedIn: count.default(0),
       movedOut: count.default(0),
+      // Missing from games saved before homes and jobs: worked out from the land on load. In the order of `buildings`.
+      uses: z.array(z.enum(USES)).optional(),
     }),
   ),
   factories: z.array(
@@ -345,6 +347,7 @@ export function serializeWorld(world: World): SaveData {
       residents: t.residents,
       movedIn: t.movedIn,
       movedOut: t.movedOut,
+      uses: t.buildings.map((b) => USES[world.buildingUse[b]!]!),
     })),
     factories: world.factories.map((f) => ({ id: f.id, name: f.name, x: f.x, y: f.y, closed: f.closed })),
     goal: world.goal ? { ...world.goal, connected: [...world.goal.connected] } : null,
@@ -441,6 +444,10 @@ export function deserializeWorld(json: unknown): Result<World> {
       return damaged(`${t.name} has overlapping houses`);
     }
     for (const [b, level] of t.buildings) world.buildingLevel[b] = level;
+    if (t.uses) {
+      if (t.uses.length !== t.buildings.length) return damaged(`${t.name} has damaged buildings`);
+      for (const [j, [b]] of t.buildings.entries()) world.buildingUse[b] = USES.indexOf(t.uses[j]!);
+    }
     const town = world.towns[i]!;
     town.minStoreys = t.minStoreys;
     town.rating = t.rating;
@@ -450,7 +457,8 @@ export function deserializeWorld(json: unknown): Result<World> {
     town.servedToday = t.servedToday;
     town.lostToday = t.lostToday;
     town.poorSince = t.poorSince;
-    town.residents = t.residents;
+    // Games saved before homes and jobs housed people in every building; those left without a home move away.
+    town.residents = t.uses ? t.residents : Math.min(t.residents, world.capacity(town));
     town.movedIn = t.movedIn;
     town.movedOut = t.movedOut;
     if (town.residents > world.capacity(town)) return damaged(`${t.name} has more people than homes`);

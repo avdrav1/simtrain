@@ -45,17 +45,18 @@ function twoTowns(money: number | null = 1_000_000) {
 describe("riders", () => {
   it("come to a town's passenger station every hour in proportion to its people", () => {
     const { world, west, a } = twoTowns();
+    for (const t of west.buildings) world.buildingUse[t] = 0;
     expect(world.capacity(west)).toBe(3 * PEOPLE_PER_STOREY);
     expect(world.population(west)).toBe(west.residents);
     run(world, 60);
     // Their share of the town's people, rounded up.
     const first = world.waitingAt(a);
     expect(first).toBe(Math.ceil(world.population(west) * RIDERS_PER_PERSON_HOUR));
-    // Bigger towns send more, and twice as many in the 07:00–08:00 rush hour: their share, doubled, rounded up.
+    // Bigger towns send more: their share, rounded up.
     world.buildingLevel[world.index(4, 6)] = 4;
     west.residents = world.capacity(west);
     run(world, 60);
-    expect(world.waitingAt(a)).toBe(first + Math.ceil(world.population(west) * RIDERS_PER_PERSON_HOUR * 2));
+    expect(world.waitingAt(a)).toBe(first + Math.ceil(world.population(west) * RIDERS_PER_PERSON_HOUR));
   });
 
   it("give up after waiting too long, and count against the town", () => {

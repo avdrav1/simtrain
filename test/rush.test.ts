@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RIDERS_PER_PERSON_HOUR, fare, hourFactor } from "../src/sim/economy";
+import { COMMUTE_BACK, COMMUTE_OUT, RIDERS_PER_PERSON_HOUR, commuteRiders, fare, isRushHour, leisureFactor } from "../src/sim/economy";
 import { deserializeWorld, serializeWorld } from "../src/sim/save";
 import { type Town, World } from "../src/sim/world";
 import { daylight, skyTint } from "../src/render/daylight";
@@ -34,13 +34,22 @@ function grow(world: World, town: Town, storeys: number): void {
 }
 
 describe("rush hours", () => {
-  it("double riders at 07–09 and 17–19, halve them overnight, and average out over a day", () => {
-    const hours = Array.from({ length: 24 }, (_, h) => hourFactor(h * 60));
-    expect(hours.reduce((a, b) => a + b, 0)).toBe(24);
-    expect([hourFactor(8 * 60 + 30), hourFactor(18 * 60), hourFactor(12 * 60), hourFactor(2 * 60), hourFactor(22 * 60)]).toEqual([2, 2, 1, 0.5, 0.5]);
+  it("are when commuters ride: every one of a day's flow sets out in its window, none outside it", () => {
+    for (let count = 1; count <= 50; count++) {
+      for (const table of [COMMUTE_OUT, COMMUTE_BACK]) {
+        const hours = Array.from({ length: 24 }, (_, h) => commuteRiders(count, h, table));
+        expect(hours.reduce((a, b) => a + b, 0)).toBe(count);
+        hours.forEach((n, h) => {
+          expect(n).toBeGreaterThanOrEqual(0);
+          if (table[h] === undefined) expect(n).toBe(0);
+        });
+      }
+    }
+    expect([isRushHour(7 * 60), isRushHour(8 * 60 + 30), isRushHour(17 * 60), isRushHour(12 * 60), isRushHour(2 * 60)]).toEqual([true, true, true, false, false]);
   });
 
-  it("bring more riders to the platform in the rush hour and fewer at night", () => {
+  it("leave other trips steady through the day and halve them overnight", () => {
+    expect([leisureFactor(8 * 60 + 30), leisureFactor(12 * 60), leisureFactor(2 * 60), leisureFactor(22 * 60)]).toEqual([1, 1, 0.5, 0.5]);
     let people = 0;
     const riders = (hour: number) => {
       const { world, west, w } = threeTowns();
@@ -51,9 +60,9 @@ describe("rush hours", () => {
       return world.waitingAt(w);
     };
     const midday = riders(12);
-    const base = Math.ceil(people * RIDERS_PER_PERSON_HOUR);
-    expect(midday).toBe(base);
-    expect(riders(8)).toBe(Math.ceil(people * RIDERS_PER_PERSON_HOUR * 2));
+    expect(midday).toBe(Math.ceil(people * RIDERS_PER_PERSON_HOUR));
+    // With no line, nobody commutes: the rush hour is like any other.
+    expect(riders(8)).toBe(midday);
     expect(riders(2)).toBe(Math.ceil(people * RIDERS_PER_PERSON_HOUR * 0.5));
   });
 });

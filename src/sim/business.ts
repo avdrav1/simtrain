@@ -23,6 +23,8 @@ export interface BusinessType {
   perRiderTile: number;
   /** Paid each hour for every 10 people in its town. */
   perTenPeople: number;
+  /** Jobs it offers its town: more people with work there (see World.jobs). */
+  jobs: number;
   /** One line on what it is for. */
   blurb: string;
 }
@@ -37,6 +39,7 @@ export const BUSINESSES: Readonly<Record<BusinessKind, BusinessType>> = {
     perRider: 40,
     perRiderTile: 0,
     perTenPeople: 0,
+    jobs: 20,
     blurb: "Earns from every rider getting off",
   },
   hotel: {
@@ -48,6 +51,7 @@ export const BUSINESSES: Readonly<Record<BusinessKind, BusinessType>> = {
     perRider: 0,
     perRiderTile: 2,
     perTenPeople: 0,
+    jobs: 30,
     blurb: "Earns most from riders who came a long way",
   },
   office: {
@@ -59,6 +63,7 @@ export const BUSINESSES: Readonly<Record<BusinessKind, BusinessType>> = {
     perRider: 20,
     perRiderTile: 0,
     perTenPeople: 8,
+    jobs: 80,
     blurb: "Earns from riders and rent from a big town",
   },
 };
