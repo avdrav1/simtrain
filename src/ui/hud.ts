@@ -89,9 +89,8 @@ export function describeTrain(world: World, train: Train): string {
       return `Running to ${name}`;
     case "blocked": {
       const other = world.trains.find((t) => t.id === train.blockedBy);
-      if (other?.status === "blocked" && other.blockedBy === train.id) {
-        return `Deadlocked head-on with ${other.name} — add a passing loop or change a timetable`;
-      }
+      const stuck = world.deadlockedWith(train);
+      if (stuck) return `Stuck: it and ${stuck.name} are each waiting for the other. Back it up, or add a passing loop`;
       return `Waiting for ${other?.name ?? "the line ahead"} (to ${name})`;
     }
     case "dwelling":
@@ -745,7 +744,8 @@ export class Hud {
           "Trains wear out. Each full year of age puts their running costs up, and older trains break down more often: a broken-down train stands where it is for an hour and a half, holding up the line behind it, and the repair costs money. A train's panel shows its age and reliability; an overhaul (Tools tab) makes it as good as new, and changing its model gives you a new train.",
         ]),
         more("Signals and passing loops", [
-          `Two trains meeting head-on on single track stop for good. A signal (${formatMoney(COSTS.signal)}) on a straight piece of your track holds a train while the track beyond it has another train on it. Build a passing loop, a second track beside the line, longer than your trains, with a signal at each end of each side, and trains wait at the loop and pass there.`,
+          "A train waits before a stretch of single track while another train is on it, so trains never meet head-on. Build a passing loop, a second track beside the line, longer than your trains, and trains going opposite ways wait at the loop and pass there. Two trains sharing a line with nowhere to pass get stuck waiting for each other: tap one and Back up, and build a loop.",
+          `A signal (${formatMoney(COSTS.signal)}) on a straight piece of your track holds a train while the track beyond it has another train on it. Put signals along a long stretch and trains going the same way can follow each other along it.`,
         ]),
         more("Train models", [
           "Pick a model next to the kind with the Train tool: the Local, the roomy Commuter (from February), the fast Express (from March); for freight the Hauler and the Heavy hauler (from April). A train's panel can change its model while it stands at a platform.",
@@ -858,7 +858,7 @@ export class Hud {
     const tips: Partial<Record<Tool, { title: string; text: string; target: () => HTMLElement[] }>> = {
       signal: {
         title: "Signals",
-        text: `A signal (${formatMoney(COSTS.signal)}) goes on a straight piece of your track and holds a train while the track beyond has another train on it. Put one at each end of each side of a passing loop, and two trains can share a line.`,
+        text: `A signal (${formatMoney(COSTS.signal)}) goes on a straight piece of your track and holds a train while the track beyond has another train on it. Put signals along a long stretch of single track and trains going the same way can follow each other along it.`,
         target: () => [this.toolButtons.get("signal")!],
       },
       business: {
@@ -1520,9 +1520,20 @@ export class Hud {
     const cargo = el("div", { className: "meta" });
     const condition = el("div", { className: "meta" });
     const performance = this.linePerformance(train);
+    const backUp = el("button", {
+      title: "Turn round where it stands and run back to where it can wait, then on once the line is clear",
+      onclick: () => {
+        const other = this.world.deadlockedWith(train);
+        const result = this.world.backUp(train.id);
+        if (!result.ok) this.controller.refuse(result.reason);
+        else this.controller.say(`${train.name} backs up to let ${other?.name ?? "the other train"} by`);
+      },
+    }, ["⇦ Back up"]);
+    const stuck = el("div", { className: "actions" }, [backUp]);
     this.live = () => {
       performance.refresh();
       status.textContent = describeTrain(this.world, train);
+      stuck.hidden = train.railway || !this.world.deadlockedWith(train);
       condition.textContent = trainCondition(this.world, train);
       cargo.textContent = freight
         ? train.cargo > 0 && train.cargoKind
@@ -1580,6 +1591,7 @@ export class Hud {
       }
       const result = this.world.setTimetable(train.id, stops);
       if (!result.ok) this.controller.refuse(result.reason);
+      else this.warnNoPassing(train);
     };
 
     const rows = el("div", { className: "stops" });
@@ -1696,6 +1708,7 @@ export class Hud {
       ]),
       condition,
       status,
+      stuck,
       cargo,
       tiles.element,
       performance.element,
@@ -1825,7 +1838,7 @@ export class Hud {
     const price = this.world.money === null ? "" : ` (${formatMoney(trainCost(train.cars, train.model))})`;
     return el("button", {
       title: opposite
-        ? "Another train like this one, starting from the far end and running the other way: with a passing loop and signals, the two pass each other"
+        ? "Another train like this one, starting from the far end and running the other way: with a passing loop, the two pass each other"
         : "Another train like this one, on the same timetable",
       disabled: train.stops.length === 0 || train.railway,
       onclick: () => {
@@ -1836,10 +1849,17 @@ export class Hud {
         }
         const at = this.world.stations.get(this.world.stationOf[result.value.path[0]!.tile]!)?.name ?? "its first stop";
         this.controller.say(`${result.value.name} starts from ${at}${opposite ? ", the other way round" : ""}`);
+        this.warnNoPassing(result.value);
         this.controller.sound.play("train");
         this.controller.select({ kind: "train", id: result.value.id });
       },
     }, [`${opposite ? "Copy, other way" : "Copy train"}${price}`]);
+  }
+
+  /** Warns when a train shares its line with another and there is nowhere along it for them to pass. */
+  private warnNoPassing(train: Train): void {
+    const other = this.world.noPassingWith(train);
+    if (other) this.controller.say(`${train.name} and ${other.name} share a line with nowhere to pass: they will get stuck waiting for each other. Add a passing loop`, "error");
   }
 
   /** "Leave every …": fills the first stop's departure times through the day. */

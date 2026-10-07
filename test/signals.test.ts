@@ -53,14 +53,6 @@ describe("signals", () => {
     expect(world.track[world.index(10, 5)]).not.toBe(0);
   });
 
-  it("without them, two trains meeting head-on on single track still stop for good", () => {
-    const { world, a, b } = loopLine(false);
-    // Both take the straight side of the loop and meet on it.
-    expect(passed(world, a, b)).toBeNull();
-    expect(a.status).toBe("blocked");
-    expect(b.status).toBe("blocked");
-  });
-
   it("with them, the trains wait at the loop, pass on its two sides and both get through", () => {
     const { world, a, b } = loopLine(true);
     const { of } = world.blocks();
