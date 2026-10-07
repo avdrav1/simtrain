@@ -45,11 +45,12 @@ const OPENING_REACH = 10;
 const OPENING_TRIES = 200;
 const EDGE_MARGIN = 5;
 
-/** Tonnes a factory makes this hour: none closed or stopped, double while booming. */
+/** Tonnes a factory makes this hour: none closed or stopped, double while booming, scaled by the run's cards. */
 export function factoryOutput(world: World, factory: Factory): number {
   if (factory.closed) return 0;
   const event = world.events.find((e) => e.factoryId === factory.id);
-  return event?.kind === "strike" ? 0 : event?.kind === "boom" ? FACTORY_OUTPUT * BOOM_OUTPUT : FACTORY_OUTPUT;
+  const base = event?.kind === "strike" ? 0 : event?.kind === "boom" ? FACTORY_OUTPUT * BOOM_OUTPUT : FACTORY_OUTPUT;
+  return Math.round(base * world.mods().output);
 }
 
 /** What a town's riders this hour are multiplied by: more while it holds a fair. */

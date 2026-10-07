@@ -10,7 +10,7 @@ import { BUSINESSES, BUSINESS_REACH } from "../sim/business";
 import { NIGHT_TINT, daylight, multiply, skyTint } from "./daylight";
 import { minuteOfDay } from "../sim/time";
 import { USES } from "../sim/growth";
-import { toScreen } from "./iso";
+import { fromView, project, setView, toScreen, toView, viewBox, viewDir, viewTurns } from "./iso";
 
 export interface Overlay {
   hover: number | null;
@@ -228,32 +228,64 @@ export class Renderer {
     );
     this.previewText.anchor.set(0, 1);
     const { width, height } = world;
+    setView(0, width, height);
     for (let cy = 0; cy < height; cy += CHUNK) {
       for (let cx = 0; cx < width; cx += CHUNK) {
-        const x1 = Math.min(width, cx + CHUNK);
-        const y1 = Math.min(height, cy + CHUNK);
-        const corners = [toScreen(cx, cy), toScreen(x1, cy), toScreen(x1, y1), toScreen(cx, y1)];
         this.chunks.push({
           x0: cx,
           y0: cy,
-          x1,
-          y1,
+          x1: Math.min(width, cx + CHUNK),
+          y1: Math.min(height, cy + CHUNK),
           ground: new Graphics(),
           objects: new Graphics(),
           night: new Graphics(),
           groundSig: -1,
           objectSig: -1,
           nightDirty: true,
-          minX: Math.min(...corners.map((c) => c.x)),
-          maxX: Math.max(...corners.map((c) => c.x)),
-          // Trees, buildings and chimneys stand up above their tiles.
-          minY: Math.min(...corners.map((c) => c.y)) - OBJECT_RISE,
-          maxY: Math.max(...corners.map((c) => c.y)),
+          minX: 0,
+          maxX: 0,
+          minY: 0,
+          maxY: 0,
         });
       }
     }
+    this.layoutChunks();
+  }
+
+  /** Quarter turns clockwise the map is turned on screen, 0–3. */
+  get turns(): number {
+    return viewTurns();
+  }
+
+  /** Turns the map to be seen from another side: `turns` quarter turns clockwise from its own way up. */
+  rotate(turns: number): void {
+    setView(turns, this.world.width, this.world.height);
+    this.layoutChunks();
+    this.invalidate();
+  }
+
+  /** Puts the blocks where the view shows them, back to front, to be drawn afresh. */
+  private layoutChunks(): void {
+    for (const c of this.chunks) {
+      const corners = [toScreen(c.x0, c.y0), toScreen(c.x1, c.y0), toScreen(c.x1, c.y1), toScreen(c.x0, c.y1)];
+      c.minX = Math.min(...corners.map((p) => p.x));
+      c.maxX = Math.max(...corners.map((p) => p.x));
+      // Trees, buildings and chimneys stand up above their tiles.
+      c.minY = Math.min(...corners.map((p) => p.y)) - OBJECT_RISE;
+      c.maxY = Math.max(...corners.map((p) => p.y));
+      c.groundSig = -1;
+      c.objectSig = -1;
+      c.nightDirty = true;
+    }
     // Nearer blocks overlap farther ones, as tiles do within a block.
-    this.chunks.sort((a, b) => a.x0 + a.y0 - (b.x0 + b.y0) || a.x0 - b.x0);
+    const near = (c: Chunk) => viewBox(c.x0, c.y0, c.x1, c.y1);
+    this.chunks.sort((a, b) => {
+      const [p, q] = [near(a), near(b)];
+      return p.x0 + p.y0 - (q.x0 + q.y0) || p.x0 - q.x0;
+    });
+    this.terrainLayer.removeChildren();
+    this.objectLayer.removeChildren();
+    this.nightObjectLayer.removeChildren();
     for (const c of this.chunks) {
       this.terrainLayer.addChild(c.ground);
       this.objectLayer.addChild(c.objects);
@@ -417,34 +449,41 @@ export class Renderer {
   }
 
   /**
-   * Draws a block's trees, buildings and factories into `layer`, back-to-front in diagonal order so
-   * nearer ones overlap farther ones; darkened by `nightTint` for the night drawing.
+   * Draws a block's trees, buildings and factories into `layer`, back-to-front in diagonal order as
+   * the view shows them, so nearer ones overlap farther ones; darkened by `nightTint` for the night
+   * drawing. Buildings and businesses are drawn in view space, so their lit faces face the viewer
+   * whichever way the map is turned.
    */
   private drawObjectsInto(layer: Graphics, chunk: Chunk, nightTint?: number): void {
     const { width, terrain } = this.world;
     const paint = nightTint === undefined ? (c: number) => c : (c: number) => multiply(c, nightTint);
     const objects = layer.clear();
     const businesses = new Map(this.world.businesses.map((b) => [b.id, b]));
-    const { x0, y0, x1, y1 } = chunk;
+    const { x0, y0, x1, y1 } = viewBox(chunk.x0, chunk.y0, chunk.x1, chunk.y1);
     for (let diag = x0 + y0; diag <= x1 + y1 - 2; diag++) {
-      for (let x = Math.max(x0, diag - (y1 - 1)); x <= Math.min(x1 - 1, diag - y0); x++) {
-        const y = diag - x;
+      for (let vx = Math.max(x0, diag - (y1 - 1)); vx <= Math.min(x1 - 1, diag - y0); vx++) {
+        const vy = diag - vx;
+        const g = fromView(vx + 0.5, vy + 0.5);
+        const x = Math.floor(g.x);
+        const y = Math.floor(g.y);
         const tile = y * width + x;
         const business = businesses.get(this.world.businessOf[tile]!);
         if (business) {
           // Drawn once, at its nearest tile, so it overlaps everything behind its whole footprint.
           const size = BUSINESSES[business.kind].size;
-          if (x === business.x + size - 1 && y === business.y + size - 1) drawBusiness(objects, business.x, business.y, business.kind, nightTint);
+          const b = viewBox(business.x, business.y, business.x + size, business.y + size);
+          if (vx === b.x1 - 1 && vy === b.y1 - 1) drawBusiness(objects, b.x0, b.y0, business.kind, nightTint);
           continue;
         }
         if (this.world.buildingOf[tile]! >= 0) {
-          drawBuilding(objects, x, y, tile, this.world.buildingLevel[tile]!, USES[this.world.buildingUse[tile]!]!, nightTint);
+          drawBuilding(objects, vx, vy, tile, this.world.buildingLevel[tile]!, USES[this.world.buildingUse[tile]!]!, nightTint);
           continue;
         }
         const factory = this.world.factories[this.world.factoryOf[tile]! - 1];
         if (factory) {
           // Drawn once, at its nearest tile, so it overlaps everything behind its whole footprint.
-          if (x === factory.x + FACTORY_SIZE - 1 && y === factory.y + FACTORY_SIZE - 1) this.drawFactory(objects, factory, paint);
+          const f = viewBox(factory.x, factory.y, factory.x + FACTORY_SIZE, factory.y + FACTORY_SIZE);
+          if (vx === f.x1 - 1 && vy === f.y1 - 1) this.drawFactory(objects, factory, paint);
           continue;
         }
         const ground = terrain[tile];
@@ -484,14 +523,15 @@ export class Renderer {
 
   /**
    * An axis-aligned box from grid corner (x0, y0) to (x1, y1), standing `base` pixels up and `h` tall.
-   * Only the two walls facing the viewer (south-west and south-east) are visible.
+   * Only the two walls facing the viewer are visible: the view's south-west and south-east.
    */
   private drawBox(g: Graphics, x0: number, y0: number, x1: number, y1: number, base: number, h: number, colors: [number, number, number]): void {
     const [light, dark, roof] = colors;
-    const north = toScreen(x0, y0);
-    const east = toScreen(x1, y0);
-    const south = toScreen(x1, y1);
-    const west = toScreen(x0, y1);
+    const v = viewBox(x0, y0, x1, y1);
+    const north = project(v.x0, v.y0);
+    const east = project(v.x1, v.y0);
+    const south = project(v.x1, v.y1);
+    const west = project(v.x0, v.y1);
     const lo = base;
     const hi = base + h;
     g.poly([west.x, west.y - lo, south.x, south.y - lo, south.x, south.y - hi, west.x, west.y - hi]).fill(light);
@@ -499,7 +539,6 @@ export class Renderer {
     g.poly([north.x, north.y - hi, east.x, east.y - hi, south.x, south.y - hi, west.x, west.y - hi]).fill(roof);
   }
 
-  /** A brick shed over the whole footprint with a chimney rising from its back corner. */
   /**
    * A mountain tile: a rocky peak, snow-capped where it is tallest. Where a tunnel comes out of it,
    * the portal is drawn on that side: under the peak at the back, over it at the front.
@@ -507,10 +546,11 @@ export class Renderer {
   private drawPeak(g: Graphics, x: number, y: number, tile: number, paint: (c: number) => number): void {
     const n = tileNoise(tile);
     const h = 26 + (n % 17);
-    const west = toScreen(x, y + 1);
-    const south = toScreen(x + 1, y + 1);
-    const east = toScreen(x + 1, y);
-    const north = toScreen(x, y);
+    const v = viewBox(x, y, x + 1, y + 1);
+    const west = project(v.x0, v.y1);
+    const south = project(v.x1, v.y1);
+    const east = project(v.x1, v.y0);
+    const north = project(v.x0, v.y0);
     const apex = toScreen(x + 0.5 + ((n % 5) - 2) * 0.04, y + 0.5);
     apex.y -= h;
     const portals = this.portals(tile);
@@ -538,8 +578,9 @@ export class Renderer {
       if ((mask & bit(d)) === 0) continue;
       const beyond = this.world.neighbor(tile, d);
       if (beyond >= 0 && this.world.terrain[beyond] === "mountain") continue;
-      // North and west sides face away from the viewer.
-      out.push({ dir: d, back: d === N || d === W });
+      // Sides the view has at its north and west face away from the viewer.
+      const facing = viewDir(d);
+      out.push({ dir: d, back: facing === N || facing === W });
     }
     return out;
   }
@@ -556,18 +597,26 @@ export class Renderer {
     g.poly([a.x, a.y, b.x, b.y, b.x, b.y - rise + 3, (a.x + b.x) / 2, (a.y + b.y) / 2 - rise, a.x, a.y - rise + 3]).fill(paint(PORTAL));
   }
 
+  /** A brick shed over the whole footprint, with a chimney rising from its back corner as the view shows it. */
   private drawFactory(g: Graphics, factory: Factory, paint: (c: number) => number): void {
     const inset = 0.12;
     const height = 16;
-    const x0 = factory.x + inset;
-    const y0 = factory.y + inset;
     const closed = factory.closed;
-    this.drawBox(g, x0, y0, factory.x + FACTORY_SIZE - inset, factory.y + FACTORY_SIZE - inset, 0, height, [
+    this.drawBox(g, factory.x + inset, factory.y + inset, factory.x + FACTORY_SIZE - inset, factory.y + FACTORY_SIZE - inset, 0, height, [
       paint(closed ? CLOSED_WALL_LIGHT : FACTORY_WALL_LIGHT),
       paint(closed ? CLOSED_WALL_DARK : FACTORY_WALL_DARK),
       paint(FACTORY_ROOF),
     ]);
-    if (!closed) this.drawBox(g, x0 + 0.15, y0 + 0.15, x0 + 0.45, y0 + 0.45, height, 22, [paint(CHIMNEY_LIGHT), paint(CHIMNEY_DARK), paint(CHIMNEY_TOP)]);
+    if (closed) return;
+    // The back corner in view space, back in grid space to draw it.
+    const v = viewBox(factory.x, factory.y, factory.x + FACTORY_SIZE, factory.y + FACTORY_SIZE);
+    const a = fromView(v.x0 + inset + 0.15, v.y0 + inset + 0.15);
+    const b = fromView(v.x0 + inset + 0.45, v.y0 + inset + 0.45);
+    this.drawBox(g, Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y), height, 22, [
+      paint(CHIMNEY_LIGHT),
+      paint(CHIMNEY_DARK),
+      paint(CHIMNEY_TOP),
+    ]);
   }
 
   private drawStations(selectedId: number | null): void {
@@ -706,13 +755,13 @@ export class Renderer {
       const y = Math.floor(tile / width);
       const alongX = (track[tile]! & (bit(E) | bit(W))) !== 0;
       const [x0, x1, y0, y1] = alongX ? [x, x + 1, y + 0.18, y + 0.82] : [x + 0.18, x + 0.82, y, y + 1];
-      const corners = [toScreen(x0, y0), toScreen(x1, y0), toScreen(x1, y1), toScreen(x0, y1)];
+      const v = viewBox(x0, y0, x1, y1);
+      const corners = [project(v.x0, v.y0), project(v.x1, v.y0), project(v.x1, v.y1), project(v.x0, v.y1)];
       // A pier under the middle of the span, down into the water.
       const mid = toScreen(x + 0.5, y + 0.5);
       g.poly([mid.x - 4, mid.y, mid.x + 4, mid.y, mid.x + 4, mid.y + 12, mid.x - 4, mid.y + 12]).fill(BRIDGE_PIER);
       // The deck's near edge, then its top.
-      const near = alongX ? [corners[3]!, corners[2]!] : [corners[1]!, corners[2]!];
-      g.poly([near[0]!.x, near[0]!.y, near[1]!.x, near[1]!.y, near[1]!.x, near[1]!.y + 4, near[0]!.x, near[0]!.y + 4]).fill(BRIDGE_EDGE);
+      const near = v.x1 - v.x0 > v.y1 - v.y0 ? [corners[3]!, corners[2]!] : [corners[1]!, corners[2]!];
       g.poly(corners.flatMap((c) => [c.x, c.y])).fill(BRIDGE_DECK);
     }
 
@@ -773,11 +822,14 @@ export class Renderer {
       const color = waited < 0.5 ? CROWD_CALM : waited < 0.8 ? CROWD_RESTLESS : CROWD_LEAVING;
       const first = station.tiles[0]!;
       const [x0, y0] = [first % w, Math.floor(first / w)];
+      const length = station.tiles.length;
+      const v = station.axis === "x" ? viewBox(x0, y0, x0 + length, y0 + 1) : viewBox(x0, y0, x0 + 1, y0 + length);
+      const alongViewX = v.x1 - v.x0 > v.y1 - v.y0;
       for (let i = 0; i < figures; i++) {
-        // Along the platform's front edge, three rows deep.
-        const along = (Math.floor(i / 3) + 0.5) * (station.tiles.length / Math.ceil(figures / 3));
+        // Along the platform's front edge as the view shows it, three rows deep.
+        const along = (Math.floor(i / 3) + 0.5) * (length / Math.ceil(figures / 3));
         const across = 0.72 + (i % 3) * 0.1;
-        const p = station.axis === "x" ? toScreen(x0 + along, y0 + across) : toScreen(x0 + across, y0 + along);
+        const p = alongViewX ? project(v.x0 + along, v.y0 + across) : project(v.x0 + across, v.y0 + along);
         g.roundRect(p.x - 2.5, p.y - 10, 5, 9, 1.5).fill(color).stroke({ width: 1, color: 0x1b1f24 });
         g.circle(p.x, p.y - 12.5, 2.6).fill(color).stroke({ width: 1, color: 0x1b1f24 });
       }
@@ -797,8 +849,9 @@ export class Renderer {
     for (const tile of this.world.signals) {
       const [x, y] = [tile % w, Math.floor(tile / w)];
       // Beside the track, on the side nearer the viewer.
-      const alongX = (this.world.track[tile]! & 0b1010) !== 0;
-      const p = alongX ? toScreen(x + 0.5, y + 0.85) : toScreen(x + 0.85, y + 0.5);
+      const v = viewBox(x, y, x + 1, y + 1);
+      const alongViewX = ((this.world.track[tile]! & 0b1010) !== 0) === (viewTurns() % 2 === 0);
+      const p = alongViewX ? project(v.x0 + 0.5, v.y0 + 0.85) : project(v.x0 + 0.85, v.y0 + 0.5);
       g.rect(p.x - 1, p.y - 16, 2, 16).fill(0x3a3f45);
       g.roundRect(p.x - 3.5, p.y - 24, 7, 10, 2).fill(0x22262b);
       g.circle(p.x, p.y - 19, 2.5).fill(this.world.signalRed(tile) ? 0xff4b3e : 0x4dff6a);
@@ -922,7 +975,8 @@ export class Renderer {
         ];
         const perWagon = MODELS[train.model].perCar;
         const load = Math.min(perWagon, Math.max(0, train.cargo - i * perWagon));
-        cars.push({ depth: front.x + front.y + back.x + back.y, train, corners, load, front, back });
+        const [vf, vb] = [toView(front.x, front.y), toView(back.x, back.y)];
+        cars.push({ depth: vf.x + vf.y + vb.x + vb.y, train, corners, load, front, back });
       }
     }
     cars.sort((a, b) => a.depth - b.depth);
@@ -954,10 +1008,11 @@ export class Renderer {
     this.drawBox(g, x - half, y - half, x + half, y + half, base, CUBE_HEIGHT, colors);
     // Outline the visible edges so stacked and neighbouring cubes read as separate blocks.
     const top = base + CUBE_HEIGHT;
-    const north = toScreen(x - half, y - half);
-    const east = toScreen(x + half, y - half);
-    const south = toScreen(x + half, y + half);
-    const west = toScreen(x - half, y + half);
+    const v = viewBox(x - half, y - half, x + half, y + half);
+    const north = project(v.x0, v.y0);
+    const east = project(v.x1, v.y0);
+    const south = project(v.x1, v.y1);
+    const west = project(v.x0, v.y1);
     g.poly([north.x, north.y - top, east.x, east.y - top, south.x, south.y - top, west.x, west.y - top])
       .moveTo(west.x, west.y - top)
       .lineTo(west.x, west.y - base)
@@ -987,8 +1042,12 @@ export class Renderer {
         cubes.push({ x: (tile % width) + ox, y: Math.floor(tile / width) + oy, layer: Math.floor(i / slots), cargo });
       });
     }
-    // Back to front, then bottom to top, so nearer and higher cubes overlap the rest.
-    cubes.sort((a, b) => a.x + a.y - (b.x + b.y) || a.layer - b.layer);
+    // Back to front as the view shows them, then bottom to top, so nearer and higher cubes overlap the rest.
+    const depth = (c: { x: number; y: number }) => {
+      const v = toView(c.x, c.y);
+      return v.x + v.y;
+    };
+    cubes.sort((a, b) => depth(a) - depth(b) || a.layer - b.layer);
     for (const { x, y, layer, cargo } of cubes) this.drawCube(g, x, y, layer * CUBE_HEIGHT, CARGO_COLORS[cargo]);
   }
 }

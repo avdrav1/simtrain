@@ -2,6 +2,7 @@
  * The overview: a small map of the whole world in a corner, with the part on screen outlined. Tap or
  * drag on it to look there; a list jumps to any town. Shown by default on maps bigger than Normal.
  */
+import { fromView, toView, viewTurns } from "../render/iso";
 import type { World } from "../sim/world";
 import type { Controller } from "./controller";
 
@@ -28,6 +29,8 @@ export class Overview {
   private readonly base: HTMLCanvasElement;
   private readonly towns: HTMLSelectElement;
   private drawnVersion = -1;
+  /** The way the map was turned when the picture was drawn. */
+  private drawnTurns = -1;
   private drawnAt = 0;
   private shown: boolean;
 
@@ -114,10 +117,11 @@ export class Overview {
   update(): void {
     if (!this.shown) return;
     const now = performance.now();
-    if (this.drawnVersion !== this.world.version && now - this.drawnAt > REDRAW_EVERY) {
+    if ((this.drawnVersion !== this.world.version && now - this.drawnAt > REDRAW_EVERY) || this.drawnTurns !== viewTurns()) {
       this.drawBase();
       this.fillTowns();
       this.drawnVersion = this.world.version;
+      this.drawnTurns = viewTurns();
       this.drawnAt = now;
     }
     const ctx = this.canvas.getContext("2d")!;
@@ -138,17 +142,21 @@ export class Overview {
     ctx.stroke();
   }
 
-  /** Grid point to overview pixel: the map's diamond fills the canvas. */
+  /** Grid point to overview pixel: the map's diamond, turned as the main view is, fills the canvas. */
   private toPixel(gx: number, gy: number): { x: number; y: number } {
     const k = WIDTH / (this.world.width + this.world.height);
-    return { x: (gx - gy + this.world.height) * k, y: (gx + gy) * (k / 2) };
+    // On its side, the map's view height is its width.
+    const tall = viewTurns() % 2 === 0 ? this.world.height : this.world.width;
+    const v = toView(gx, gy);
+    return { x: (v.x - v.y + tall) * k, y: (v.x + v.y) * (k / 2) };
   }
 
   private toGrid(px: number, py: number): { x: number; y: number } {
     const k = WIDTH / (this.world.width + this.world.height);
-    const a = px / k - this.world.height;
+    const tall = viewTurns() % 2 === 0 ? this.world.height : this.world.width;
+    const a = px / k - tall;
     const b = (2 * py) / k;
-    return { x: (a + b) / 2, y: (b - a) / 2 };
+    return fromView((a + b) / 2, (b - a) / 2);
   }
 
   private drawBase(): void {

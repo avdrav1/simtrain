@@ -49,6 +49,7 @@ import {
   TARGET_MIN_GAIN,
   TARGET_PACE,
   TARGET_RIDER_GROWTH,
+  type Service,
   type YearReport,
   type DaySnapshot,
   HISTORY_DAYS,
@@ -92,9 +93,21 @@ import { BREAKDOWN_MINUTES, OVERHAUL_SHARE, REPAIR_SHARE, ageYears, breakdownCha
 import { type MapEvent, endEvents, factoryOutput, rollEvent, townRiderFactor } from "./events";
 import { type TownRequest, declineRequest, offerRequest, recordDelivery, settleRequests } from "./requests";
 import { type Arrivals, BUSINESSES, BUSINESS_REACH, type BusinessKind, hourlyIncome, saleValue } from "./business";
-import type { RouteStep } from "./route";
+import { type RouteStep, findClearing, findRoute, flip } from "./route";
 import type { Terrain } from "./terrain";
 import { MINUTES_PER_DAY, YEAR_DAYS, dayName, minuteOfDay, nextDeparture, yearOf } from "./time";
+import {
+  CARDS,
+  NO_MODS,
+  RUN_TARGETS_NEEDED,
+  RUN_YEARS,
+  type CardId,
+  type CardMods,
+  type Run,
+  type RunEnd,
+  cardMods,
+  drawOffer,
+} from "./cards";
 import {
   type FreightAction,
   MAX_CARS,
@@ -105,9 +118,14 @@ import {
   cargoCapacity,
   createTrainAt,
   planRoute,
+  reversed,
+  trainBody,
   type RiderGroup,
   stepTrain,
 } from "./train";
+
+/** Steps along its route a train looks, through junctions and crossings, for single track it must wait to enter. */
+const LINE_LOOK_AHEAD = 3;
 
 /** A freight station with a platform tile within this many tiles of a depot's platform takes its materials. */
 export const INTERCHANGE_REACH = 3;
@@ -371,6 +389,12 @@ export class World implements TrainWorld {
   private readonly claims = new Map<number, number>();
   /** Blocks of track between signals, worked out again whenever the network changes (see blocks()). */
   private blockCache: { version: number; of: Int32Array; guarded: Set<number> } | null = null;
+  /** Single-track sections, worked out again whenever the network changes (see sections()). */
+  private sectionCache: { version: number; of: Int32Array; signalled: ReadonlySet<number> } | null = null;
+  /** Sections trains have been let into and not yet entered, by section: their ids. Not saved; a loaded game hands them out afresh. */
+  private readonly sectionClaims = new Map<number, Set<number>>();
+  /** Where a train standing at a platform will go next, kept while nothing changes (see willEnter). */
+  private readonly nextRoutes = new Map<number, { key: string; route: RouteStep[] | null }>();
   time = 6 * 60;
   /** Cash in hand. null: building is free and nothing earns or costs money (showcases and tests). */
   money: number | null = null;
@@ -397,6 +421,8 @@ export class World implements TrainWorld {
   goal: Goal | null = null;
   /** Which campaign map this is, if it is one (src/sim/campaign.ts). */
   campaign: { level: number } | null = null;
+  /** The run this game is, if it is one (src/sim/cards.ts). */
+  run: Run | null = null;
   /** What towns have asked for and not yet had or missed (see requests.ts). */
   requests: TownRequest[] = [];
   /** Happenings on the map still going on: fairs, booms, stoppages (see events.ts). */
@@ -1329,6 +1355,145 @@ export class World implements TrainWorld {
     return this.blocks().of[tile] === block;
   }
 
+  /**
+   * Single-track working. The player's plain track split into sections: runs between platforms,
+   * junctions and buffer stops, where two trains can't pass. Crossings are see-through, like the
+   * signal blocks', so a line keeps one section across another. `of` gives each tile's section, -1
+   * for platforms, junctions, crossings, the main line and bare ground; `signalled` the sections
+   * with a signal along them.
+   */
+  sections(): { of: Int32Array; signalled: ReadonlySet<number> } {
+    if (this.sectionCache?.version === this.version) return this.sectionCache;
+    const of = new Int32Array(this.track.length).fill(-1);
+    const crossing = (t: number) => this.track[t] === 0b1111;
+    const plain = (t: number) => this.track[t] !== 0 && this.stationOf[t] === -1 && !this.mainLine.has(t) && edgesOf(this.track[t]!).length <= 2;
+    let next = 0;
+    for (let start = 0; start < of.length; start++) {
+      if (of[start]! >= 0 || !plain(start)) continue;
+      const stack = [start];
+      of[start] = next;
+      while (stack.length > 0) {
+        const t = stack.pop()!;
+        for (const d of edgesOf(this.track[t]!)) {
+          let n = this.neighbor(t, d);
+          while (n >= 0 && crossing(n)) n = this.neighbor(n, d);
+          if (n < 0 || (this.track[n]! & bit(opposite(d))) === 0 || of[n]! >= 0 || !plain(n)) continue;
+          of[n] = next;
+          stack.push(n);
+        }
+      }
+      next++;
+    }
+    const signalled = new Set([...this.signals].map((t) => of[t]!).filter((s) => s >= 0));
+    this.sectionCache = { version: this.version, of, signalled };
+    return this.sectionCache;
+  }
+
+  inSection(tile: number, section: number): boolean {
+    return this.sections().of[tile] === section;
+  }
+
+  /** Where a train leaves `section` along its route: the first tile past it, or -1 if it turns back first or never gets out. */
+  private exitOf(train: Train, section: number): number {
+    const { of } = this.sections();
+    let entered = train.path.some((s) => of[s.tile] === section);
+    for (const step of train.route) {
+      if (step === "reverse") return -1;
+      if (this.track[step.tile] === 0b1111) continue;
+      if (of[step.tile] === section) entered = true;
+      else if (entered) return step.tile;
+    }
+    return -1;
+  }
+
+  /**
+   * Single-track working: before a train enters a section of single track, the train it must wait
+   * for, if any. Looking through junctions, crossings and platforms it won't stop at, it finds the
+   * next section along `route` the train isn't in yet, and holds it back while another train is in
+   * that section or has been let into it; or while a train standing just past the section's far end
+   * will have to come through it. So trains never meet on single track. Where the player has put a
+   * signal along a section, trains going the same way may follow each other in, the signals keeping
+   * them apart. A train let in claims the section until it has gone through.
+   */
+  lineHold(train: Train, route: readonly RouteStep[]): { by: Train; section: number } | undefined {
+    if (train.railway) return undefined;
+    const { of, signalled } = this.sections();
+    for (let i = 0; i < LINE_LOOK_AHEAD + STATION_LENGTH; i++) {
+      const step = route[i];
+      if (!step || step === "reverse") return undefined;
+      const section = of[step.tile]!;
+      if (section < 0) continue;
+      if (train.path.some((s) => of[s.tile] === section)) return undefined;
+      // Where it leaves the section, and the tiles past its far end up to the next section: a platform, or a junction.
+      let exit = -1;
+      const beyond = new Set<number>();
+      for (let j = i + 1; j < route.length; j++) {
+        const after = route[j]!;
+        if (after === "reverse") break;
+        if (this.track[after.tile] === 0b1111) continue;
+        if (of[after.tile] === section) {
+          if (exit >= 0) break;
+          continue;
+        }
+        if (exit < 0) exit = after.tile;
+        if (of[after.tile]! >= 0) break;
+        beyond.add(after.tile);
+      }
+      const sameWay = (t: Train) => signalled.has(section) && exit >= 0 && this.exitOf(t, section) === exit;
+      const others = this.trains.filter((t) => t !== train && t.status !== "away");
+      const inside = others.find((t) => t.path.some((s) => of[s.tile] === section) && !sameWay(t));
+      const claims = this.sectionClaims.get(section);
+      let claimant: Train | undefined;
+      for (const id of claims ?? []) {
+        if (id === train.id) continue;
+        const t = others.find((o) => o.id === id);
+        if (!t || !t.route.slice(0, LINE_LOOK_AHEAD + STATION_LENGTH).some((s) => s !== "reverse" && of[s.tile] === section)) {
+          claims!.delete(id);
+        } else if (!sameWay(t)) {
+          claimant = t;
+          break;
+        }
+      }
+      const waiting = others.find((t) => t.path.some((s) => beyond.has(s.tile)) && this.willEnter(t, section));
+      const by = inside ?? claimant ?? waiting;
+      if (by) return { by, section };
+      let mine = claims;
+      if (!mine) this.sectionClaims.set(section, (mine = new Set()));
+      mine.add(train.id);
+      return undefined;
+    }
+    return undefined;
+  }
+
+  /**
+   * Whether a train just past a section will come through it: one whose route runs into it, one at
+   * or about to stop at a platform there whose way on to its next stop does, or one going nowhere.
+   * A train on its way elsewhere will clear the track.
+   */
+  private willEnter(train: Train, section: number): boolean {
+    if (train.status === "idle" || train.status === "noRoute") return true;
+    const { of } = this.sections();
+    // Far enough to see past a platform, and a change of ends on it.
+    const reach = LINE_LOOK_AHEAD + STATION_LENGTH;
+    const into = (route: readonly RouteStep[] | null) => (route ?? []).slice(0, reach).some((s) => s !== "reverse" && of[s.tile] === section);
+    const route = train.status === "dwelling" ? [] : train.route;
+    if (into(route)) return true;
+    if (route.length > reach) return false;
+    // It stops here: where it goes after that.
+    const stop = train.stops[(train.stopIndex + 1) % train.stops.length];
+    if (!stop) return true;
+    const head = train.path[0]!;
+    const key = `${this.version}:${train.stopIndex}:${head.tile}:${head.exit}:${route.length}`;
+    let cached = this.nextRoutes.get(train.id);
+    if (cached?.key !== key) {
+      let body = trainBody(train);
+      for (const step of route) body = step === "reverse" ? body.map(flip).reverse() : [step, ...body].slice(0, body.length);
+      cached = { key, route: findRoute(this, body, stop.stationId, true, train.railway) };
+      this.nextRoutes.set(train.id, cached);
+    }
+    return into(cached.route);
+  }
+
   /** Whether a signal shows red: a train is in a block it guards. For drawing. */
   signalRed(tile: number): boolean {
     const { of, guarded } = this.blocks();
@@ -1505,6 +1670,27 @@ export class World implements TrainWorld {
     return stops.length < 2 ? stops.map((s) => ({ ...s })) : [stops[0]!, ...stops.slice(1).reverse()].map((s) => ({ ...s, departures: [...s.departures] }));
   }
 
+  /** Takes one of the cards on offer in a run: it lasts the rest of the run, and any money it brings is paid in now. */
+  pickCard(id: CardId): Result {
+    const run = this.run;
+    if (!run?.offer) return fail("There is no card to pick");
+    if (!run.offer.includes(id)) return fail("That card isn't on offer");
+    run.cards.push(id);
+    run.offer = null;
+    const card = CARDS[id];
+    if (card.grant > 0 && this.money !== null) {
+      this.money += card.grant;
+      this.announce(`${card.name}: ${formatDollars(card.grant)} paid in`, "good");
+    }
+    // The year's targets were set before the pick: set them again from where the company stands now.
+    if (this.yearTargets) {
+      this.yearTargets = null;
+      this.setYearTargets();
+    }
+    this.version++;
+    return ok(undefined);
+  }
+
   /** Sends a train round its timetable the other way. */
   reverseTimetable(trainId: number): Result {
     const train = this.trains.find((t) => t.id === trainId);
@@ -1513,10 +1699,146 @@ export class World implements TrainWorld {
     return this.setTimetable(trainId, World.reversedStops(train.stops));
   }
 
+  /** The train this one is stuck nose to nose with, each waiting for the other, if any. */
+  deadlockedWith(train: Train): Train | undefined {
+    if (train.status !== "blocked") return undefined;
+    const other = this.trains.find((t) => t.id === train.blockedBy);
+    return other?.status === "blocked" && other.blockedBy === train.id ? other : undefined;
+  }
+
+  /**
+   * Backs a deadlocked train out of the way: it turns round where it stands and runs back to the
+   * nearest place clear of the other train's way, such as a siding or the other side of a loop, then
+   * on towards its stop once the line is clear. Refused when there is no such place behind it.
+   */
+  backUp(trainId: number): Result {
+    const train = this.trains.find((t) => t.id === trainId);
+    if (!train || train.railway) return fail("No such train");
+    const other = this.deadlockedWith(train);
+    if (!other) return fail(`${train.name} isn't stuck`);
+    const needed = new Set([...other.path, ...other.route].flatMap((s) => (s === "reverse" ? [] : [s.tile])));
+    const turned = reversed(train);
+    const body = trainBody({ ...train, path: turned.path });
+    // A train standing at the end of a tile still holds the one just behind its tail, so that must be clear too.
+    const route = findClearing(this, body, (tile) => needed.has(tile), body.length + 1);
+    if (!route) return fail(`${train.name} has nowhere to back up to that would let ${other.name} by: a passing loop or a siding behind it would`);
+    train.path = turned.path;
+    train.progress = turned.progress;
+    train.route = route;
+    train.status = "running";
+    train.blockedBy = null;
+    this.version++;
+    return ok(undefined);
+  }
+
+  /**
+   * Another of the player's trains that runs over the same line as this one, all of one inside the
+   * other's, with nowhere along it for the two to pass: no passing loop or other ring of track.
+   * Such trains end up stuck nose to nose, or each waiting at a platform for the other.
+   */
+  noPassingWith(train: Train): Train | undefined {
+    if (train.railway) return undefined;
+    const mine = this.lineTiles(train);
+    if (mine.size === 0) return undefined;
+    let ring: Set<number> | null = null;
+    for (const other of this.trains) {
+      if (other === train || other.railway) continue;
+      const theirs = this.lineTiles(other);
+      if (theirs.size === 0) continue;
+      const [inner, outer] = mine.size <= theirs.size ? [mine, theirs] : [theirs, mine];
+      if (![...inner].every((t) => outer.has(t))) continue;
+      ring ??= this.ringTiles();
+      if ([...inner].some((t) => ring!.has(t))) continue;
+      return other;
+    }
+    return undefined;
+  }
+
+  /** Tiles a train's timetable takes it over: the shortest way along the track between each stop and the next. */
+  private lineTiles(train: Train): Set<number> {
+    const tiles = new Set<number>();
+    const stations = train.stops.map((s) => this.stations.get(s.stationId)).filter((s): s is Station => s !== undefined);
+    if (new Set(stations).size < 2) return tiles;
+    for (const [i, from] of stations.entries()) {
+      const to = stations[(i + 1) % stations.length]!;
+      if (to !== from) for (const t of this.trackPath(from.tiles, to.tiles)) tiles.add(t);
+    }
+    return tiles;
+  }
+
+  /** Tiles that track joins `tile` to: your own track, and the main line only where it is crossed. */
+  private trackLinks(tile: number): number[] {
+    const usable = (t: number) => this.track[t] !== 0 && (!this.mainLine.has(t) || this.track[t] === 0b1111);
+    const out: number[] = [];
+    for (const d of edgesOf(this.track[tile]!)) {
+      const n = this.neighbor(tile, d);
+      if (n >= 0 && usable(n) && (this.track[n]! & bit(opposite(d))) !== 0) out.push(n);
+    }
+    return out;
+  }
+
+  /** The shortest run of tiles along the track from any of `from` to any of `to`; empty if they don't join up. */
+  private trackPath(from: readonly number[], to: readonly number[]): number[] {
+    const goal = new Set(to);
+    const prev = new Map<number, number>(from.map((t) => [t, -1]));
+    const queue = [...from];
+    for (let i = 0; i < queue.length; i++) {
+      const t = queue[i]!;
+      if (goal.has(t)) {
+        const path: number[] = [];
+        for (let c = t; c >= 0; c = prev.get(c)!) path.push(c);
+        return path;
+      }
+      for (const n of this.trackLinks(t)) {
+        if (prev.has(n)) continue;
+        prev.set(n, t);
+        queue.push(n);
+      }
+    }
+    return [];
+  }
+
+  /** Tiles of track on a ring, such as a passing loop: where two trains can get past each other. */
+  private ringTiles(): Set<number> {
+    const ring = new Set<number>();
+    const found = new Int32Array(this.track.length).fill(-1);
+    const low = new Int32Array(this.track.length);
+    let clock = 0;
+    for (let root = 0; root < this.track.length; root++) {
+      if (this.track[root] === 0 || found[root]! >= 0 || (this.mainLine.has(root) && this.track[root] !== 0b1111)) continue;
+      // Depth-first, without recursion: a link to a tile that is not a bridge lies on a ring.
+      found[root] = low[root] = clock++;
+      const stack = [{ tile: root, parent: -1, next: 0, links: this.trackLinks(root) }];
+      while (stack.length > 0) {
+        const top = stack[stack.length - 1]!;
+        if (top.next < top.links.length) {
+          const n = top.links[top.next++]!;
+          if (n === top.parent) continue;
+          if (found[n]! < 0) {
+            found[n] = low[n] = clock++;
+            stack.push({ tile: n, parent: top.tile, next: 0, links: this.trackLinks(n) });
+          } else {
+            low[top.tile] = Math.min(low[top.tile]!, found[n]!);
+          }
+          continue;
+        }
+        stack.pop();
+        const up = stack[stack.length - 1];
+        if (!up) continue;
+        low[up.tile] = Math.min(low[up.tile]!, low[top.tile]!);
+        if (low[top.tile]! <= found[up.tile]!) {
+          ring.add(up.tile);
+          ring.add(top.tile);
+        }
+      }
+    }
+    return ring;
+  }
+
   /**
    * Buys another train like this one, with the same timetable or, with `opposite`, the same one run
-   * the other way from its far end, so the two meet along the line (at a passing loop, with signals).
-   * It is placed at the first of the timetable's stops, in that order, with a free platform.
+   * the other way from its far end, so the two meet along the line (at a passing loop). It is placed
+   * at the first of the timetable's stops, in that order, with a free platform no train is on its way to.
    */
   copyTrain(trainId: number, opposite = false): Result<Train> {
     const source = this.trains.find((t) => t.id === trainId);
@@ -1536,6 +1858,12 @@ export class World implements TrainWorld {
       const why = this.checkTrain(station.id, source.cars, source.kind, source.model);
       if (why) {
         reason = why;
+        continue;
+      }
+      // Put down in the way of a train on its way there, the two would be stuck nose to nose.
+      const due = this.trains.find((t) => t.stops[t.stopIndex]?.stationId === station.id && (t.status === "running" || t.status === "blocked"));
+      if (due) {
+        reason = `${due.name} is on its way to ${station.name}`;
         continue;
       }
       const train = unwrapResult(this.addTrain(station.id, source.cars, source.kind, source.model));
@@ -1641,6 +1969,8 @@ export class World implements TrainWorld {
 
   /** Advances the simulation by `dt` game minutes. */
   step(dt: number): void {
+    // A run waits for its card to be picked: time stands still.
+    if (this.run?.offer) return;
     const before = this.time;
     this.time += dt;
     for (let hour = Math.floor(before / 60) + 1; hour <= Math.floor(this.time / 60); hour++) {
@@ -1671,6 +2001,7 @@ export class World implements TrainWorld {
     if (goal?.status === "playing" && this.time >= this.deadline!) {
       goal.status = "lost";
       goal.endedAt = this.time;
+      this.endRun("lost", "goal");
       this.version++;
     }
   }
@@ -1814,7 +2145,7 @@ export class World implements TrainWorld {
     for (const town of this.towns) {
       const stations = stationsOf.get(town.id)!;
       if (stations.length === 0) continue;
-      const riders = Math.ceil(travellers(this.population(town)) * RIDERS_PER_PERSON_HOUR * factor * townRiderFactor(this, town.id));
+      const riders = Math.ceil(travellers(this.population(town)) * RIDERS_PER_PERSON_HOUR * factor * townRiderFactor(this, town.id) * this.mods().riders);
       for (const [to, via, count] of this.destinations(town, routes.get(town.id), riders)) this.queueRiders(town, stations, at, to, via, count);
     }
     const byId = new Map(this.towns.map((t) => [t.id, t]));
@@ -2005,6 +2336,7 @@ export class World implements TrainWorld {
    * then take on the longest-waiting riders as far as seats allow, if the train goes on to another town.
    */
   private handlePassengers(): void {
+    const fares = this.mods().fares;
     for (const train of this.trains) {
       if (train.kind !== "passenger" || train.status !== "dwelling") continue;
       const stop = train.stops[train.stopIndex];
@@ -2021,7 +2353,7 @@ export class World implements TrainWorld {
         const from = this.stations.get(group.from);
         const distance = from ? this.stationDistance(from, station) : 0;
         const day = train.stats.today;
-        day.earned += this.earn("fares", group.count * fare(distance));
+        day.earned += this.earn("fares", group.count * Math.round(fare(distance) * fares));
         day.riders += group.count;
         tally(day, station.id).off += group.count;
         if (changes(group) && group.to !== here) {
@@ -2124,7 +2456,7 @@ export class World implements TrainWorld {
         this.version++;
       }
       if (this.money === null) continue;
-      const cost = Math.round(runningCost(train.cars, train.model) * wearFactor(age));
+      const cost = Math.round(runningCost(train.cars, train.model) * wearFactor(age) * this.mods().running);
       this.charge("running", cost);
       train.stats.today.running += cost;
     }
@@ -2206,11 +2538,14 @@ export class World implements TrainWorld {
       const stations = [...this.stations.values()].filter((s) => !this.onMainLine(s)).length;
       this.charge(
         "upkeep",
-        trackTiles * UPKEEP_PER_TRACK_TILE +
-          bridgeTiles * UPKEEP_PER_BRIDGE_TILE +
-          tunnelTiles * UPKEEP_PER_TUNNEL_TILE +
-          marshTiles * UPKEEP_MARSH_EXTRA +
-          stations * UPKEEP_PER_STATION,
+        Math.round(
+          (trackTiles * UPKEEP_PER_TRACK_TILE +
+            bridgeTiles * UPKEEP_PER_BRIDGE_TILE +
+            tunnelTiles * UPKEEP_PER_TUNNEL_TILE +
+            marshTiles * UPKEEP_MARSH_EXTRA +
+            stations * UPKEEP_PER_STATION) *
+            this.mods().upkeep,
+        ),
       );
       this.charge("interest", Math.ceil(this.loan * LOAN_INTEREST_PER_DAY));
     }
@@ -2237,6 +2572,7 @@ export class World implements TrainWorld {
     this.redMidnights = this.money < 0 ? this.redMidnights + 1 : 0;
     if (this.redMidnights >= RED_MIDNIGHTS_TO_BANKRUPTCY && this.bankruptAt === null) {
       this.bankruptAt = this.time;
+      this.endRun("lost", "bankrupt");
       const goal = this.goal;
       if (goal?.status === "playing") {
         goal.status = "lost";
@@ -2296,7 +2632,7 @@ export class World implements TrainWorld {
    */
   private closeYear(at: number): void {
     const profit = operatingProfit(this.yearLedger);
-    const tax = this.money !== null && profit > 0 ? Math.round(profit * CORPORATE_TAX) : 0;
+    const tax = this.money !== null && profit > 0 ? Math.round(profit * this.taxRate()) : 0;
     if (tax > 0) {
       this.money! -= tax;
       this.ledger.today.tax += tax;
@@ -2337,6 +2673,25 @@ export class World implements TrainWorld {
     for (const town of this.towns) this.yearStartPopulation[town.id] = this.population(town);
     this.yearTargets = null;
     this.setYearTargets();
+    const run = this.run;
+    if (run?.status === "playing") {
+      const met = targets.filter((t) => t.met).length;
+      if (targets.length > 0 && met < RUN_TARGETS_NEEDED) this.endRun("lost", "targets");
+      else if (year >= RUN_YEARS) this.endRun("won", null);
+      else run.offer = drawOffer(run.seed, run.cards);
+    }
+  }
+
+  /** A run is over: won at the close of its last year, scored by net worth then; or lost. */
+  private endRun(status: "won" | "lost", reason: RunEnd | null): void {
+    const run = this.run;
+    if (run?.status !== "playing") return;
+    run.status = status;
+    run.reason = reason;
+    run.endedAt = this.time;
+    run.offer = null;
+    run.score = status === "won" ? Math.round(this.netWorth() ?? 0) : null;
+    this.version++;
   }
 
   /** Cash, plus what the businesses and trains would sell for, less the loan; null where there is no money. */
@@ -2345,6 +2700,21 @@ export class World implements TrainWorld {
     const businesses = this.businesses.reduce((sum, b) => sum + this.businessValue(b), 0);
     const trains = this.trains.filter((t) => !t.railway).reduce((sum, t) => sum + trainRefund(t.cars, t.model), 0);
     return this.money + businesses + trains - this.loan;
+  }
+
+  /** What the run's cards change; nothing outside a run. */
+  mods(): CardMods {
+    return this.run ? cardMods(this.run.cards) : NO_MODS;
+  }
+
+  /** Share of a year's operating profit taken as tax. */
+  taxRate(): number {
+    return Math.min(1, CORPORATE_TAX * this.mods().tax);
+  }
+
+  /** Whether a town with this service grows at full pace: good service, or fair with Boomtowns. */
+  fullPace(service: Service): boolean {
+    return service === "good" || (service === "fair" && this.mods().fairFullPace);
   }
 
   /**
@@ -2363,13 +2733,14 @@ export class World implements TrainWorld {
     // Keep up the pace: a tenth better than last year's profit after tax, or than yesterday's running
     // profit over the months left; and never less than a quarter more, or TARGET_MIN_GAIN.
     const pace = last && share === 1 ? last.operatingProfit - last.tax : operatingProfit(this.ledger.yesterday) * daysLeft;
-    const gain = Math.max(Math.max(TARGET_MIN_GAIN, Math.abs(worth) * TARGET_GROWTH) * share, TARGET_PACE * Math.max(0, pace));
+    const targets = this.mods().targets;
+    const gain = Math.max(Math.max(TARGET_MIN_GAIN, Math.abs(worth) * TARGET_GROWTH) * share, TARGET_PACE * Math.max(0, pace)) * targets;
     const people = this.towns.reduce((sum, t) => sum + travellers(this.population(t)), 0);
     // A full year after a full year: a tenth more riders. Otherwise half of what the towns could send.
     const riders =
-      last && share === 1 && last.riders > 0
+      (last && share === 1 && last.riders > 0
         ? last.riders * TARGET_RIDER_GROWTH
-        : people * RIDERS_PER_PERSON_HOUR * 24 * YEAR_DAYS * share * 0.5;
+        : people * RIDERS_PER_PERSON_HOUR * 24 * YEAR_DAYS * share * 0.5) * targets;
     this.yearTargets = { year, netWorth: Math.round((worth + gain) / 10_000) * 10_000, riders: Math.round(riders / 100) * 100 };
   }
 
@@ -2465,7 +2836,7 @@ export class World implements TrainWorld {
         if (moved > 0) tally(train.stats.today, station.id).off += moved;
         // Towns pay for what the player's trains bring them.
         if (!train.railway && station.townId !== null) {
-          train.stats.today.earned += this.earn("freight", moved * FREIGHT_PAY_PER_TONNE);
+          train.stats.today.earned += this.earn("freight", moved * Math.round(FREIGHT_PAY_PER_TONNE * this.mods().freight));
           if (moved > 0) recordDelivery(this, station.townId, kind, moved);
         }
       }
@@ -2480,9 +2851,9 @@ export class World implements TrainWorld {
    */
   private growTowns(quarter: number): void {
     for (const town of this.towns) {
-      // Good service builds every time; fair service, or none at all, every other time; poor not at all.
+      // Good service builds every time (fair too, with Boomtowns); fair service, or none at all, every other time; poor not at all.
       const service = serviceOf(town.rating);
-      if (service === "poor" || (service !== "good" && quarter % 2 !== 0)) continue;
+      if (service === "poor" || (!this.fullPace(service) && quarter % 2 !== 0)) continue;
       const suppliers = [...this.stations.values()].filter((s) => s.kind === "freight" && s.townId === town.id);
       const budget = emptyStock();
       for (const s of suppliers) for (const c of CARGOES) budget[c] += s.stock[c];
@@ -2519,6 +2890,7 @@ export class World implements TrainWorld {
    * round its passenger platforms, tallest beside them.
    */
   private nextBuildingJob(town: Town, budget: Stock): { tile: number; cost: number; cargo: Cargo; raise: boolean; use: BuildingUse } | null {
+    const storey = Math.max(1, Math.round(STOREY_COST * this.mods().storeyCost));
     let best: { tile: number; cost: number; cargo: Cargo; score: number; raise: boolean; use: BuildingUse } | null = null;
     const centre = this.index(town.x, town.y);
     // Its passenger platforms, as x, y pairs: it can also build round them, beyond its outline.
@@ -2541,10 +2913,10 @@ export class World implements TrainWorld {
           const level = this.buildingLevel[t]!;
           const limit = Math.max(reach <= 1 ? heightLimit(town, t, reach) : 0, inDistrict ? districtLevel(d) : 0);
           if (level < limit) {
-            job = { cost: STOREY_COST * (level + 1), cargo: storeyCargo(level + 1), score: place() + level * 3, raise: true, use: USES[this.buildingUse[t]!]! };
+            job = { cost: storey * (level + 1), cargo: storeyCargo(level + 1), score: place() + level * 3, raise: true, use: USES[this.buildingUse[t]!]! };
           }
         } else if (this.isOpen(t) && this.besideTown(x, y, town.id) && (effective < 0.15 || !isPark(town, t))) {
-          job = { cost: STOREY_COST, cargo: storeyCargo(1), score: place(), raise: false, use: landUse(town, t, centre, effective, d <= 2) };
+          job = { cost: storey, cargo: storeyCargo(1), score: place(), raise: false, use: landUse(town, t, centre, effective, d <= 2) };
         }
         // Each job is built of one cargo, Timber low and Stone high, and needs enough of it. Stone stands
         // in for Timber when there isn't enough timber; nothing stands in for Stone.

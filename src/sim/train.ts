@@ -103,6 +103,13 @@ export interface TrainWorld extends TrackView {
   signalHold(train: Train, route: readonly RouteStep[]): { by: Train; block: number } | undefined;
   /** Whether `tile` is in signal block `block`. */
   inBlock(tile: number, block: number): boolean;
+  /**
+   * Single-track working: another train this one must wait for before entering the stretch of
+   * single track a step or few along `route` (see World.lineHold). Undefined when the way is clear.
+   */
+  lineHold(train: Train, route: readonly RouteStep[]): { by: Train; section: number } | undefined;
+  /** Whether `tile` is in single-track section `section`. */
+  inSection(tile: number, section: number): boolean;
 }
 
 /** A held-up train looks for a way round this often, in game minutes. */
@@ -112,6 +119,11 @@ const EPS = 1e-9;
 
 function trainLength(train: Train): number {
   return train.cars * CAR_LENGTH;
+}
+
+/** The segments under the train, head first: its path without the one it has just left behind. */
+export function trainBody(train: Train): Seg[] {
+  return train.path.slice(0, Math.ceil(trainLength(train) - EPS));
 }
 
 /** Tonnes of materials the train can hold. */
@@ -188,8 +200,7 @@ export function planRoute(world: TrainWorld, train: Train): void {
     return;
   }
   const moving = train.progress < 1 - EPS;
-  const body = train.path.slice(0, Math.ceil(trainLength(train) - EPS));
-  const route = findRoute(world, body, stop.stationId, !moving, train.railway);
+  const route = findRoute(world, trainBody(train), stop.stationId, !moving, train.railway);
   if (route === null) {
     if (moving) {
       // Nothing ahead leads there: run to the end of this tile and plan again from rest, where
@@ -251,19 +262,19 @@ function move(world: TrainWorld, train: Train, dt: number): void {
     const next = step;
     const inTheWay = world.occupant(train, next.tile);
     const hold = inTheWay ? undefined : world.signalHold(train, train.route);
-    const occupant = inTheWay ?? hold?.by;
+    const line = inTheWay || hold ? undefined : world.lineHold(train, train.route);
+    const occupant = inTheWay ?? hold?.by ?? line?.by;
     if (occupant) {
       if (train.status !== "blocked") train.retryAt = world.time + REROUTE_EVERY;
       train.status = "blocked";
       train.blockedBy = occupant.id;
-      // Held at a signal: every so often, look for another way to the stop that keeps clear of the
-      // track it is waiting for, such as the free side of a passing loop. A train held up by another
-      // just in front of it waits, as it always has.
-      if (hold && world.time >= train.retryAt) {
+      // Held at a signal or before single track: every so often, look for another way to the stop
+      // that keeps clear of the track it is waiting for, such as the free side of a passing loop. A
+      // train held up by another just in front of it waits, as it always has.
+      if ((hold || line) && world.time >= train.retryAt) {
         train.retryAt = world.time + REROUTE_EVERY;
-        const body = train.path.slice(0, Math.ceil(trainLength(train) - EPS));
-        const avoid = (tile: number) => world.inBlock(tile, hold.block);
-        const around = findRoute(world, body, stop.stationId, false, train.railway, avoid);
+        const avoid = hold ? (tile: number) => world.inBlock(tile, hold.block) : (tile: number) => world.inSection(tile, line!.section);
+        const around = findRoute(world, trainBody(train), stop.stationId, false, train.railway, avoid);
         const first = around?.[0];
         if (around && first && first !== "reverse" && (first.tile !== next.tile || first.exit !== next.exit)) train.route = around;
       }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CARD_IDS } from "./cards";
 import { DIRS, E, S, bit, edgesOf, opposite } from "./dir";
 import { emptyLedger, emptyTrainDay, emptyTrainYear } from "./economy";
 import { MAX_LEVEL, USES } from "./growth";
@@ -136,6 +137,19 @@ const saveSchema = z.object({
   yearStartPopulation: z.record(z.string(), count).default({}),
   // Missing from games saved before the campaign: they aren't campaign maps.
   campaign: z.object({ level: count }).nullable().default(null),
+  // Missing from games saved before runs: they aren't runs.
+  run: z
+    .object({
+      seed: z.number().int().nonnegative(),
+      cards: z.array(z.enum(CARD_IDS)),
+      offer: z.array(z.enum(CARD_IDS)).nullable(),
+      status: z.enum(["playing", "won", "lost"]),
+      reason: z.enum(["bankrupt", "targets", "goal"]).nullable(),
+      endedAt: minutes.nullable(),
+      score: money.nullable(),
+    })
+    .nullable()
+    .default(null),
   // Missing from games saved before town requests and happenings on the map: none open.
   nextRequestId: z.number().int().positive().default(1),
   requests: z
@@ -326,6 +340,7 @@ export function serializeWorld(world: World): SaveData {
     yearTargets: world.yearTargets ? { ...world.yearTargets } : null,
     yearStartPopulation: Object.fromEntries(Object.entries(world.yearStartPopulation).map(([k, v]) => [k, v])),
     campaign: world.campaign ? { ...world.campaign } : null,
+    run: world.run ? { ...world.run, cards: [...world.run.cards], offer: world.run.offer ? [...world.run.offer] : null } : null,
     nextRequestId: world.nextRequestId,
     requests: world.requests.map((r) => ({ ...r })),
     nextEventId: world.nextEventId,
@@ -621,6 +636,7 @@ export function deserializeWorld(json: unknown): Result<World> {
     world.yearStartPopulation[Number(id)] = people;
   }
   world.campaign = data.campaign ? { ...data.campaign } : null;
+  world.run = data.run ? { ...data.run, cards: [...data.run.cards], offer: data.run.offer ? [...data.run.offer] : null } : null;
   if (data.requests.some((r) => !townExists(r.townId) || !townExists(r.toTownId) || r.id >= data.nextRequestId)) return damaged("a town request is mixed up");
   const factoryMissing = data.events.some((e) => e.factoryId !== null && !world.factories.some((f) => f.id === e.factoryId));
   if (factoryMissing || data.events.some((e) => !townExists(e.townId) || e.id >= data.nextEventId)) return damaged("a happening names something missing");

@@ -1,10 +1,12 @@
 /**
- * Campaign progress in this browser: the best stars earned on each map, 0 for a map won only with
- * unlimited money. A map is open once the one before it has been won.
+ * Progress in this browser. The campaign: the best stars earned on each map, 0 for a map won only with
+ * unlimited money; a map is open once the one before it has been won. Runs: the best score, the net
+ * worth at the end of a completed run.
  */
 import { CAMPAIGN } from "../sim/campaign";
 
 const KEY = "simtrain.campaign";
+const RUNS_KEY = "simtrain.runs";
 
 export function campaignProgress(): Record<number, number> {
   try {
@@ -42,4 +44,28 @@ export function nextLevel(progress = campaignProgress()): number {
 
 export function starText(stars: number): string {
   return "★".repeat(stars) + "☆".repeat(3 - stars);
+}
+
+/** The best score of a completed run in this browser, or null before the first. */
+export function bestRunScore(): number | null {
+  try {
+    const raw = JSON.parse(localStorage.getItem(RUNS_KEY) ?? "{}") as unknown;
+    if (typeof raw !== "object" || raw === null) return null;
+    const best = (raw as { best?: unknown }).best;
+    return typeof best === "number" && Number.isFinite(best) ? best : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps the better of this score and the best before it; true when it is a new best. */
+export function recordRunScore(score: number): boolean {
+  const best = bestRunScore();
+  if (best !== null && best >= score) return false;
+  try {
+    localStorage.setItem(RUNS_KEY, JSON.stringify({ best: score }));
+  } catch {
+    // Private browsing or storage full: the best just isn't remembered.
+  }
+  return true;
 }

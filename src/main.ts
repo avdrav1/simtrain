@@ -2,6 +2,8 @@ import { Application } from "pixi.js";
 import { Renderer } from "./render/renderer";
 import { DEFAULT_SCENARIO, MAP_SIZES, SHOWCASE_FUNDS, type ScenarioConfig, createScenario, createShowcase } from "./sim/scenario";
 import { CAMPAIGN, createCampaignLevel } from "./sim/campaign";
+import { RUN_YEARS } from "./sim/cards";
+import { createRun } from "./sim/run";
 import type { World } from "./sim/world";
 import { Controller, type UiState } from "./ui/controller";
 import { formatMoney } from "./ui/format";
@@ -53,7 +55,7 @@ function islandAware<T extends { world: World }>(
 }
 
 /** How this page's game came about, for the play statistics: "menu" is the start menu with no saved game. */
-type StartKind = "new" | "resumed" | "campaign" | "showcase" | "showcase-developed" | "menu";
+type StartKind = "new" | "resumed" | "campaign" | "run" | "showcase" | "showcase-developed" | "menu";
 
 /** The start menu, shown when the page opens without a link to a particular game. */
 interface StartMenu {
@@ -75,6 +77,11 @@ function startingWorld(): { world: World; fresh: boolean; notice: string | null;
     history.replaceState(null, "", location.pathname);
     const level = CAMPAIGN[campaignParam - 1]!;
     return { world: createCampaignLevel(campaignParam - 1), fresh: true, notice: `Map ${campaignParam}: ${level.name}. ${level.blurb}`, kind: "campaign", seed: null, menu: null };
+  }
+  // ?run&seed=N: a five-year run on that map, with a card to pick at the start and after each year.
+  if (params.has("run")) {
+    history.replaceState(null, "", location.pathname);
+    return { world: createRun(seed), fresh: false, notice: `A ${RUN_YEARS}-year run: pick your first card.`, kind: "run", seed, menu: null };
   }
   if (params.has("showcase")) {
     history.replaceState(null, "", location.pathname);
@@ -121,8 +128,8 @@ function startingWorld(): { world: World; fresh: boolean; notice: string | null;
 const cheat = new URLSearchParams(location.search).get("cheat") === "money";
 const started = startingWorld();
 const { world, fresh, kind, seed, menu } = started;
-// Not for a resumed game, nor a showcase on Free, which has no money to cheat with.
-if (cheat && kind !== "resumed" && kind !== "menu" && world.money !== null) world.unlimitedMoney = true;
+// Not for a resumed game, nor a run, nor a showcase on Free, which has no money to cheat with.
+if (cheat && kind !== "resumed" && kind !== "menu" && kind !== "run" && world.money !== null) world.unlimitedMoney = true;
 const notice = world.unlimitedMoney && cheat ? `${started.notice ?? ""} Unlimited money is on.`.trim() : started.notice;
 
 telemetry.start(() => ({
@@ -142,6 +149,7 @@ telemetry.track("session_start", {
   width: world.width,
   towns: world.towns.length,
   campaign: world.campaign ? world.campaign.level + 1 : null,
+  run: world.run !== null,
   cheat: world.unlimitedMoney,
   goal: world.goal?.status ?? null,
   day: Math.floor(world.time / MINUTES_PER_DAY) + 1,

@@ -131,3 +131,28 @@ export function findRoute(
   }
   return null;
 }
+
+/**
+ * The nearest place a train can run on to, without changing ends, where it stands clear of every
+ * tile `keepClear` says another train needs: the route there, or null if there is none. `length`
+ * is how many tiles under it must be clear, the head's first.
+ */
+export function findClearing(view: TrackView, body: readonly Seg[], keepClear: (tile: number) => boolean, length: number, railway = false): RouteStep[] | null {
+  const key = (s: Seg) => s.tile * 4 + s.exit;
+  const nodes: Node[] = [{ body: [...body], step: null, prev: null }];
+  const seen = new Set<number>([key(body[0]!)]);
+  for (let i = 0; i < nodes.length; i++) {
+    const current = nodes[i]!;
+    if (i > 0 && current.body.every((s) => !keepClear(s.tile))) {
+      const route: RouteStep[] = [];
+      for (let cursor: Node = current; cursor.prev !== null; cursor = nodes[cursor.prev]!) route.push(cursor.step!);
+      return route.reverse();
+    }
+    for (const seg of successors(view, current.body[0]!, railway)) {
+      if (seen.has(key(seg))) continue;
+      seen.add(key(seg));
+      nodes.push({ body: [seg, ...current.body].slice(0, length), step: seg, prev: i });
+    }
+  }
+  return null;
+}

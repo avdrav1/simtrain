@@ -22,6 +22,10 @@ export const EVENT_NAMES = [
   "session_end",
   /** An uncaught error or rejected promise. */
   "error",
+  /** A card was picked in a run, from the three on offer. */
+  "card_pick",
+  /** A run was completed or lost. */
+  "run_end",
 ] as const;
 
 export type EventName = (typeof EVENT_NAMES)[number];
