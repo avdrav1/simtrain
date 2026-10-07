@@ -49,6 +49,7 @@ import {
   TARGET_MIN_GAIN,
   TARGET_PACE,
   TARGET_RIDER_GROWTH,
+  type Service,
   type YearReport,
   type DaySnapshot,
   HISTORY_DAYS,
@@ -95,6 +96,18 @@ import { type Arrivals, BUSINESSES, BUSINESS_REACH, type BusinessKind, hourlyInc
 import { type RouteStep, findClearing, findRoute, flip } from "./route";
 import type { Terrain } from "./terrain";
 import { MINUTES_PER_DAY, YEAR_DAYS, dayName, minuteOfDay, nextDeparture, yearOf } from "./time";
+import {
+  CARDS,
+  NO_MODS,
+  RUN_TARGETS_NEEDED,
+  RUN_YEARS,
+  type CardId,
+  type CardMods,
+  type Run,
+  type RunEnd,
+  cardMods,
+  drawOffer,
+} from "./cards";
 import {
   type FreightAction,
   MAX_CARS,
@@ -408,6 +421,8 @@ export class World implements TrainWorld {
   goal: Goal | null = null;
   /** Which campaign map this is, if it is one (src/sim/campaign.ts). */
   campaign: { level: number } | null = null;
+  /** The run this game is, if it is one (src/sim/cards.ts). */
+  run: Run | null = null;
   /** What towns have asked for and not yet had or missed (see requests.ts). */
   requests: TownRequest[] = [];
   /** Happenings on the map still going on: fairs, booms, stoppages (see events.ts). */
@@ -1655,6 +1670,27 @@ export class World implements TrainWorld {
     return stops.length < 2 ? stops.map((s) => ({ ...s })) : [stops[0]!, ...stops.slice(1).reverse()].map((s) => ({ ...s, departures: [...s.departures] }));
   }
 
+  /** Takes one of the cards on offer in a run: it lasts the rest of the run, and any money it brings is paid in now. */
+  pickCard(id: CardId): Result {
+    const run = this.run;
+    if (!run?.offer) return fail("There is no card to pick");
+    if (!run.offer.includes(id)) return fail("That card isn't on offer");
+    run.cards.push(id);
+    run.offer = null;
+    const card = CARDS[id];
+    if (card.grant > 0 && this.money !== null) {
+      this.money += card.grant;
+      this.announce(`${card.name}: ${formatDollars(card.grant)} paid in`, "good");
+    }
+    // The year's targets were set before the pick: set them again from where the company stands now.
+    if (this.yearTargets) {
+      this.yearTargets = null;
+      this.setYearTargets();
+    }
+    this.version++;
+    return ok(undefined);
+  }
+
   /** Sends a train round its timetable the other way. */
   reverseTimetable(trainId: number): Result {
     const train = this.trains.find((t) => t.id === trainId);
@@ -1933,6 +1969,8 @@ export class World implements TrainWorld {
 
   /** Advances the simulation by `dt` game minutes. */
   step(dt: number): void {
+    // A run waits for its card to be picked: time stands still.
+    if (this.run?.offer) return;
     const before = this.time;
     this.time += dt;
     for (let hour = Math.floor(before / 60) + 1; hour <= Math.floor(this.time / 60); hour++) {
@@ -1963,6 +2001,7 @@ export class World implements TrainWorld {
     if (goal?.status === "playing" && this.time >= this.deadline!) {
       goal.status = "lost";
       goal.endedAt = this.time;
+      this.endRun("lost", "goal");
       this.version++;
     }
   }
@@ -2106,7 +2145,7 @@ export class World implements TrainWorld {
     for (const town of this.towns) {
       const stations = stationsOf.get(town.id)!;
       if (stations.length === 0) continue;
-      const riders = Math.ceil(travellers(this.population(town)) * RIDERS_PER_PERSON_HOUR * factor * townRiderFactor(this, town.id));
+      const riders = Math.ceil(travellers(this.population(town)) * RIDERS_PER_PERSON_HOUR * factor * townRiderFactor(this, town.id) * this.mods().riders);
       for (const [to, via, count] of this.destinations(town, routes.get(town.id), riders)) this.queueRiders(town, stations, at, to, via, count);
     }
     const byId = new Map(this.towns.map((t) => [t.id, t]));
@@ -2297,6 +2336,7 @@ export class World implements TrainWorld {
    * then take on the longest-waiting riders as far as seats allow, if the train goes on to another town.
    */
   private handlePassengers(): void {
+    const fares = this.mods().fares;
     for (const train of this.trains) {
       if (train.kind !== "passenger" || train.status !== "dwelling") continue;
       const stop = train.stops[train.stopIndex];
@@ -2313,7 +2353,7 @@ export class World implements TrainWorld {
         const from = this.stations.get(group.from);
         const distance = from ? this.stationDistance(from, station) : 0;
         const day = train.stats.today;
-        day.earned += this.earn("fares", group.count * fare(distance));
+        day.earned += this.earn("fares", group.count * Math.round(fare(distance) * fares));
         day.riders += group.count;
         tally(day, station.id).off += group.count;
         if (changes(group) && group.to !== here) {
@@ -2416,7 +2456,7 @@ export class World implements TrainWorld {
         this.version++;
       }
       if (this.money === null) continue;
-      const cost = Math.round(runningCost(train.cars, train.model) * wearFactor(age));
+      const cost = Math.round(runningCost(train.cars, train.model) * wearFactor(age) * this.mods().running);
       this.charge("running", cost);
       train.stats.today.running += cost;
     }
@@ -2498,11 +2538,14 @@ export class World implements TrainWorld {
       const stations = [...this.stations.values()].filter((s) => !this.onMainLine(s)).length;
       this.charge(
         "upkeep",
-        trackTiles * UPKEEP_PER_TRACK_TILE +
-          bridgeTiles * UPKEEP_PER_BRIDGE_TILE +
-          tunnelTiles * UPKEEP_PER_TUNNEL_TILE +
-          marshTiles * UPKEEP_MARSH_EXTRA +
-          stations * UPKEEP_PER_STATION,
+        Math.round(
+          (trackTiles * UPKEEP_PER_TRACK_TILE +
+            bridgeTiles * UPKEEP_PER_BRIDGE_TILE +
+            tunnelTiles * UPKEEP_PER_TUNNEL_TILE +
+            marshTiles * UPKEEP_MARSH_EXTRA +
+            stations * UPKEEP_PER_STATION) *
+            this.mods().upkeep,
+        ),
       );
       this.charge("interest", Math.ceil(this.loan * LOAN_INTEREST_PER_DAY));
     }
@@ -2529,6 +2572,7 @@ export class World implements TrainWorld {
     this.redMidnights = this.money < 0 ? this.redMidnights + 1 : 0;
     if (this.redMidnights >= RED_MIDNIGHTS_TO_BANKRUPTCY && this.bankruptAt === null) {
       this.bankruptAt = this.time;
+      this.endRun("lost", "bankrupt");
       const goal = this.goal;
       if (goal?.status === "playing") {
         goal.status = "lost";
@@ -2588,7 +2632,7 @@ export class World implements TrainWorld {
    */
   private closeYear(at: number): void {
     const profit = operatingProfit(this.yearLedger);
-    const tax = this.money !== null && profit > 0 ? Math.round(profit * CORPORATE_TAX) : 0;
+    const tax = this.money !== null && profit > 0 ? Math.round(profit * this.taxRate()) : 0;
     if (tax > 0) {
       this.money! -= tax;
       this.ledger.today.tax += tax;
@@ -2629,6 +2673,25 @@ export class World implements TrainWorld {
     for (const town of this.towns) this.yearStartPopulation[town.id] = this.population(town);
     this.yearTargets = null;
     this.setYearTargets();
+    const run = this.run;
+    if (run?.status === "playing") {
+      const met = targets.filter((t) => t.met).length;
+      if (targets.length > 0 && met < RUN_TARGETS_NEEDED) this.endRun("lost", "targets");
+      else if (year >= RUN_YEARS) this.endRun("won", null);
+      else run.offer = drawOffer(run.seed, run.cards);
+    }
+  }
+
+  /** A run is over: won at the close of its last year, scored by net worth then; or lost. */
+  private endRun(status: "won" | "lost", reason: RunEnd | null): void {
+    const run = this.run;
+    if (run?.status !== "playing") return;
+    run.status = status;
+    run.reason = reason;
+    run.endedAt = this.time;
+    run.offer = null;
+    run.score = status === "won" ? Math.round(this.netWorth() ?? 0) : null;
+    this.version++;
   }
 
   /** Cash, plus what the businesses and trains would sell for, less the loan; null where there is no money. */
@@ -2637,6 +2700,21 @@ export class World implements TrainWorld {
     const businesses = this.businesses.reduce((sum, b) => sum + this.businessValue(b), 0);
     const trains = this.trains.filter((t) => !t.railway).reduce((sum, t) => sum + trainRefund(t.cars, t.model), 0);
     return this.money + businesses + trains - this.loan;
+  }
+
+  /** What the run's cards change; nothing outside a run. */
+  mods(): CardMods {
+    return this.run ? cardMods(this.run.cards) : NO_MODS;
+  }
+
+  /** Share of a year's operating profit taken as tax. */
+  taxRate(): number {
+    return Math.min(1, CORPORATE_TAX * this.mods().tax);
+  }
+
+  /** Whether a town with this service grows at full pace: good service, or fair with Boomtowns. */
+  fullPace(service: Service): boolean {
+    return service === "good" || (service === "fair" && this.mods().fairFullPace);
   }
 
   /**
@@ -2655,13 +2733,14 @@ export class World implements TrainWorld {
     // Keep up the pace: a tenth better than last year's profit after tax, or than yesterday's running
     // profit over the months left; and never less than a quarter more, or TARGET_MIN_GAIN.
     const pace = last && share === 1 ? last.operatingProfit - last.tax : operatingProfit(this.ledger.yesterday) * daysLeft;
-    const gain = Math.max(Math.max(TARGET_MIN_GAIN, Math.abs(worth) * TARGET_GROWTH) * share, TARGET_PACE * Math.max(0, pace));
+    const targets = this.mods().targets;
+    const gain = Math.max(Math.max(TARGET_MIN_GAIN, Math.abs(worth) * TARGET_GROWTH) * share, TARGET_PACE * Math.max(0, pace)) * targets;
     const people = this.towns.reduce((sum, t) => sum + travellers(this.population(t)), 0);
     // A full year after a full year: a tenth more riders. Otherwise half of what the towns could send.
     const riders =
-      last && share === 1 && last.riders > 0
+      (last && share === 1 && last.riders > 0
         ? last.riders * TARGET_RIDER_GROWTH
-        : people * RIDERS_PER_PERSON_HOUR * 24 * YEAR_DAYS * share * 0.5;
+        : people * RIDERS_PER_PERSON_HOUR * 24 * YEAR_DAYS * share * 0.5) * targets;
     this.yearTargets = { year, netWorth: Math.round((worth + gain) / 10_000) * 10_000, riders: Math.round(riders / 100) * 100 };
   }
 
@@ -2757,7 +2836,7 @@ export class World implements TrainWorld {
         if (moved > 0) tally(train.stats.today, station.id).off += moved;
         // Towns pay for what the player's trains bring them.
         if (!train.railway && station.townId !== null) {
-          train.stats.today.earned += this.earn("freight", moved * FREIGHT_PAY_PER_TONNE);
+          train.stats.today.earned += this.earn("freight", moved * Math.round(FREIGHT_PAY_PER_TONNE * this.mods().freight));
           if (moved > 0) recordDelivery(this, station.townId, kind, moved);
         }
       }
@@ -2772,9 +2851,9 @@ export class World implements TrainWorld {
    */
   private growTowns(quarter: number): void {
     for (const town of this.towns) {
-      // Good service builds every time; fair service, or none at all, every other time; poor not at all.
+      // Good service builds every time (fair too, with Boomtowns); fair service, or none at all, every other time; poor not at all.
       const service = serviceOf(town.rating);
-      if (service === "poor" || (service !== "good" && quarter % 2 !== 0)) continue;
+      if (service === "poor" || (!this.fullPace(service) && quarter % 2 !== 0)) continue;
       const suppliers = [...this.stations.values()].filter((s) => s.kind === "freight" && s.townId === town.id);
       const budget = emptyStock();
       for (const s of suppliers) for (const c of CARGOES) budget[c] += s.stock[c];
@@ -2811,6 +2890,7 @@ export class World implements TrainWorld {
    * round its passenger platforms, tallest beside them.
    */
   private nextBuildingJob(town: Town, budget: Stock): { tile: number; cost: number; cargo: Cargo; raise: boolean; use: BuildingUse } | null {
+    const storey = Math.max(1, Math.round(STOREY_COST * this.mods().storeyCost));
     let best: { tile: number; cost: number; cargo: Cargo; score: number; raise: boolean; use: BuildingUse } | null = null;
     const centre = this.index(town.x, town.y);
     // Its passenger platforms, as x, y pairs: it can also build round them, beyond its outline.
@@ -2833,10 +2913,10 @@ export class World implements TrainWorld {
           const level = this.buildingLevel[t]!;
           const limit = Math.max(reach <= 1 ? heightLimit(town, t, reach) : 0, inDistrict ? districtLevel(d) : 0);
           if (level < limit) {
-            job = { cost: STOREY_COST * (level + 1), cargo: storeyCargo(level + 1), score: place() + level * 3, raise: true, use: USES[this.buildingUse[t]!]! };
+            job = { cost: storey * (level + 1), cargo: storeyCargo(level + 1), score: place() + level * 3, raise: true, use: USES[this.buildingUse[t]!]! };
           }
         } else if (this.isOpen(t) && this.besideTown(x, y, town.id) && (effective < 0.15 || !isPark(town, t))) {
-          job = { cost: STOREY_COST, cargo: storeyCargo(1), score: place(), raise: false, use: landUse(town, t, centre, effective, d <= 2) };
+          job = { cost: storey, cargo: storeyCargo(1), score: place(), raise: false, use: landUse(town, t, centre, effective, d <= 2) };
         }
         // Each job is built of one cargo, Timber low and Stone high, and needs enough of it. Stone stands
         // in for Timber when there isn't enough timber; nothing stands in for Stone.

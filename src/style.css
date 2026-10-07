@@ -439,6 +439,63 @@ kbd {
   margin-top: 16px;
 }
 
+/* A run's cards: three to pick from, side by side. */
+.modal .cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+  margin: 12px 0 4px;
+}
+
+.modal .card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 12px;
+  text-align: left;
+  white-space: normal;
+  border-top: 3px solid var(--accent);
+}
+
+.modal .card.perk {
+  border-top-color: var(--good);
+}
+
+.modal .card.policy {
+  border-top-color: var(--accent-strong);
+}
+
+.modal .card.problem {
+  border-top-color: var(--gold);
+}
+
+.modal .card .card-kind {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+}
+
+.modal .card strong {
+  font-size: 15px;
+}
+
+.modal .card .card-text {
+  color: var(--text-dim);
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+/* The cards a run holds, under its targets in the checklist. */
+.guide ul.cards-held {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
 button.primary {
   background: var(--accent);
   border-color: var(--accent-strong);

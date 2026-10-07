@@ -274,7 +274,7 @@ export class Controller {
       }
       case "train": {
         const model = this.ui.models[this.ui.trainKind];
-        const running = world.money === null ? "" : `, runs ${formatMoney(runningCost(this.ui.cars, model))} an hour`;
+        const running = world.money === null ? "" : `, runs ${formatMoney(Math.round(runningCost(this.ui.cars, model) * world.mods().running))} an hour`;
         const price = `${this.ui.cars}-car ${MODELS[model].name} (${MODELS[model].blurb.toLowerCase()}): ${modelSummary(MODELS[model], this.ui.cars)}, ${formatMoney(trainCost(this.ui.cars, model))}${running}`;
         const stationId = hover ? world.stationOf[world.index(hover.x, hover.y)]! : -1;
         hint =

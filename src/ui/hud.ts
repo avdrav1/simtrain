@@ -18,7 +18,6 @@ import {
   SHRINK_AFTER,
   type Service,
   isRushHour,
-  CORPORATE_TAX,
   type YearReport,
   addLedger,
   operatingProfit,
@@ -34,8 +33,9 @@ import { type IconName, icon } from "./icons";
 import { type Series, chart } from "./chart";
 import { Overview } from "./overview";
 import { ageYears, reliability, wearFactor } from "../sim/wear";
+import { CARDS, KIND_LABEL, RUN_TARGETS_NEEDED, RUN_YEARS } from "../sim/cards";
 import { CAMPAIGN, STAR_FUNDS_SHARE, campaignStars } from "../sim/campaign";
-import { campaignProgress, levelOpen, nextLevel, recordStars, starText } from "./progress";
+import { bestRunScore, campaignProgress, levelOpen, nextLevel, recordRunScore, recordStars, starText } from "./progress";
 import { telemetry } from "../telemetry/client";
 import type { DaySnapshot } from "../sim/economy";
 import { type Objectives, type Step, type StepAction, objectives, playerStations } from "./objectives";
@@ -199,6 +199,8 @@ export class Hud {
   private seenNews: number;
   /** Goal status last seen, so the end screen shows once, when it changes. */
   private seenGoalStatus: GoalStatus | null;
+  /** Run status last seen, so the run's end shows once, when it changes. */
+  private seenRunStatus: "playing" | "won" | "lost" | null;
 
   constructor(
     private readonly world: World,
@@ -389,6 +391,7 @@ export class Hud {
     this.seenGoalStatus = world.goal?.status ?? null;
     this.seenBankruptAt = world.bankruptAt;
     this.seenYears = world.years.length;
+    this.seenRunStatus = world.run?.status ?? null;
     this.seenNews = world.news.at(-1)?.id ?? 0;
     this.connectedCount = world.goal?.connected.length ?? 0;
   }
@@ -605,7 +608,7 @@ export class Hud {
   private buildGuide(obj: Objectives): void {
     const goal = this.world.goal!;
     const townsDone = () => `${goal.connected.length} of ${this.world.towns.length} towns`;
-    this.guide.replaceChildren(this.guideHeader(this.mapName() ?? "Goal: connect the towns", townsDone));
+    this.guide.replaceChildren(this.guideHeader(this.mapName() ?? (this.world.run ? "Run: connect the towns" : "Goal: connect the towns"), townsDone));
     this.stepButton = null;
     this.guide.classList.toggle("folded", this.guideFolded);
     if (this.guideFolded) return;
@@ -623,8 +626,20 @@ export class Hud {
     const allItem = this.stepItem(all, all === current, liveTrains);
     allItem.append(this.townList(goal.connected));
     list.append(allItem);
-    if (goal.status === "won") list.append(el("li", { className: "done won" }, ["You won! Keep building, or start a new game from the Game menu."]));
-    if (goal.status === "lost") list.append(el("li", { className: "lost" }, ["Time ran out. You can keep playing this map without a goal."]));
+    const run = this.world.run;
+    if (goal.status === "won") {
+      list.append(
+        el("li", { className: "done won" }, [
+          run ? `Every town linked. Now meet ${RUN_TARGETS_NEEDED} of each year's three targets.` : "You won! Keep building, or start a new game from the Game menu.",
+        ]),
+      );
+    }
+    if (goal.status === "lost") {
+      const lost = !run
+        ? "Time ran out. You can keep playing this map without a goal."
+        : `${goal.bankrupt ? "The company went bankrupt" : "Time ran out"}: the run is over. You can keep playing this map.`;
+      list.append(el("li", { className: "lost" }, [lost]));
+    }
     if (walkthrough.every((s) => s.done)) {
       if (obj.profit) list.append(this.stepItem(obj.profit, !obj.profit.done && all.done, liveTrains));
       list.append(this.stepItem(obj.bonus, !obj.bonus.done, liveTrains, true));
@@ -640,6 +655,18 @@ export class Hud {
       this.guide.append(list, el("div", { className: "guide-head sub" }, [el("strong", {}, [`Year ${year.year} targets`])]), targets);
     } else {
       this.guide.append(list);
+    }
+    if (run) {
+      const line =
+        run.status === "playing"
+          ? `Run: Year ${Math.min(yearOf(this.world.time), RUN_YEARS)} of ${RUN_YEARS}`
+          : run.status === "won"
+            ? `Run complete: ${formatMoney(run.score!)}`
+            : "Run over";
+      this.guide.append(el("div", { className: "guide-head sub" }, [el("strong", {}, [line])]));
+      if (run.cards.length > 0) {
+        this.guide.append(el("ul", { className: "cards-held" }, run.cards.map((id) => el("li", { title: CARDS[id].text }, [CARDS[id].name]))));
+      }
     }
     const business = this.businessLists();
     this.guide.append(...business.nodes, el("div", { className: "guide-foot" }, [help]));
@@ -962,7 +989,7 @@ export class Hud {
   /** "Map 3: Across the water · March, Year 1 · 2 of 5 towns linked · $1,250,000": the game on the map, in a line. */
   private gameSummary(): string {
     const world = this.world;
-    const kind = this.mapName() ?? (world.goal ? "Game" : "Showcase");
+    const kind = this.mapName() ?? (world.run ? "Run" : world.goal ? "Game" : "Showcase");
     const towns = world.goal ? ` · ${world.goal.connected.length} of ${world.towns.length} towns linked` : ` · ${world.towns.length} towns`;
     const money = world.money === null ? "" : ` · ${formatMoney(world.money)}`;
     return `${kind} · ${dayName(Math.floor(world.time / MINUTES_PER_DAY) + 1)}${towns}${money}`;
@@ -972,8 +999,9 @@ export class Hud {
   showScenario(opening?: { saved: boolean; problem: string | null }): void {
     const wasPaused = this.ui.paused;
     const progress = campaignProgress();
+    const best = bestRunScore();
     const choice: ScenarioChoice = {
-      mode: opening || this.world.campaign ? "campaign" : this.world.goal ? "game" : "showcase",
+      mode: opening || this.world.campaign ? "campaign" : this.world.run ? "run" : this.world.goal ? "game" : "showcase",
       seed: null,
       money: SHOWCASE_FUNDS,
       islands: false,
@@ -1001,6 +1029,7 @@ export class Hud {
     const mode = segmented<ScenarioMode>(
       [
         ["Campaign", "campaign"],
+        ["Run", "run"],
         ["Game", "game"],
         ["Showcase", "showcase"],
         ["Developed", "developed"],
@@ -1032,12 +1061,14 @@ export class Hud {
       sizeHint.textContent = `${c.towns} towns, ${c.size}×${c.size} tiles${choice.mode === "game" ? `, until the end of ${MONTHS[c.deadlineDay - 1]}` : ""}`;
     });
     const sizeRow = el("div", { className: "field-row" }, [el("label", {}, ["Size"]), sizes, sizeHint]);
-    refresh.push(() => (sizeRow.hidden = choice.mode === "campaign"));
+    refresh.push(() => (sizeRow.hidden = choice.mode === "campaign" || choice.mode === "run"));
     const modeHint = el("p", { className: "hint" });
     refresh.push(() => {
       modeHint.textContent =
         choice.mode === "campaign"
           ? "Six maps, each harder than the last. Win one to open the next, and earn up to three stars on each."
+          : choice.mode === "run"
+          ? `Five years on a new map, with a card to pick at the start and after each year. Meet ${RUN_TARGETS_NEEDED} of each year's three targets and stay solvent; your score is your net worth at the end.${best === null ? "" : ` Your best: ${formatMoney(best)}.`}`
           : choice.mode === "game"
           ? "Connect the towns before the deadline, with just enough money to start."
           : choice.mode === "showcase"
@@ -1076,7 +1107,7 @@ export class Hud {
       update();
     };
     const moneyRow = el("div", { className: "field-row" }, [el("label", {}, ["Money"]), presets, custom]);
-    refresh.push(() => (moneyRow.hidden = choice.mode === "game" || choice.mode === "campaign" || choice.cheat === true));
+    refresh.push(() => (moneyRow.hidden = choice.mode === "game" || choice.mode === "campaign" || choice.mode === "run" || choice.cheat === true));
     const cheat = segmented<boolean>(
       [
         ["Off", false],
@@ -1092,6 +1123,7 @@ export class Hud {
         : "";
     });
     const cheatRow = el("div", { className: "field-row" }, [el("label", {}, ["Cheats"]), cheat, cheatHint]);
+    refresh.push(() => (cheatRow.hidden = choice.mode === "run"));
     const levels = el("ol", { className: "levels" });
     CAMPAIGN.forEach((level, i) => {
       const open = levelOpen(i, progress);
@@ -1118,7 +1150,7 @@ export class Hud {
       const campaign = choice.mode === "campaign";
       levels.hidden = !campaign;
       mapRow.hidden = campaign;
-      landRow.hidden = campaign;
+      landRow.hidden = campaign || choice.mode === "run";
     });
     const query = () => scenarioQuery(choice, random);
     const copy = el("button", {
@@ -1183,6 +1215,7 @@ export class Hud {
     const row = (label: string, n: number, className = "") =>
       el("tr", { className }, [el("td", {}, [label]), el("td", { className: n < 0 ? "neg" : "" }, [formatMoney(n)])]);
     const l = report.ledger;
+    const taxPct = report.operatingProfit > 0 ? Math.round((report.tax / report.operatingProfit) * 100) : Math.round(world.taxRate() * 100);
     const books = el("table", { className: "ledger" }, [
       el("tbody", {}, [
         row("Fares", l.fares),
@@ -1193,7 +1226,7 @@ export class Hud {
         row("Upkeep", -l.upkeep),
         row("Loan interest", -l.interest),
         row("Running profit", report.operatingProfit, "total"),
-        row(`Tax (${Math.round(CORPORATE_TAX * 100)}% of a profit)`, -report.tax),
+        row(`Tax (${taxPct}% of a profit)`, -report.tax),
         row("Profit after tax", report.operatingProfit - report.tax, "total"),
       ]),
     ]);
@@ -1236,10 +1269,16 @@ export class Hud {
         ]),
       );
     }
+    if (world.run && report.targets.length > 0) {
+      const met = report.targets.filter((t) => t.met).length;
+      facts.push(met >= RUN_TARGETS_NEEDED ? "Run: enough targets met." : `Run: fewer than ${RUN_TARGETS_NEEDED} targets met.`);
+    }
     const wasPaused = this.ui.paused;
     this.controller.sound.play("won");
+    const latest = world.years.at(-1) === report;
+    const carryOn = world.run?.offer && latest ? "Pick a card" : world.run && latest && world.run.status !== this.seenRunStatus ? "See how the run went" : "Carry on";
     this.openModal(`Year ${report.year}: the books are closed`, [...(money ? [books] : []), ...facts], [
-      el("button", { className: "primary", onclick: () => this.closeModal(!wasPaused) }, ["Carry on"]),
+      el("button", { className: "primary", onclick: () => this.closeModal(!wasPaused) }, [carryOn]),
     ]);
   }
 
@@ -1323,6 +1362,71 @@ export class Hud {
     ]);
   }
 
+  /** A run's cards on offer: no way out but to pick one. */
+  private showOffer(): void {
+    const run = this.world.run!;
+    const offer = [...run.offer!];
+    const title = run.cards.length === 0 ? "Pick a card to start your run" : `Pick a card for Year ${yearOf(this.world.time)}`;
+    const paragraphs: Array<string | Node> = [
+      `Cards last the whole run. Get through ${RUN_YEARS} years: meet at least ${RUN_TARGETS_NEEDED} of each year's three targets and stay out of bankruptcy. Your score is your net worth at the end.`,
+    ];
+    if (run.cards.length > 0) paragraphs.push(`Your cards so far: ${run.cards.map((id) => CARDS[id].name).join(", ")}.`);
+    const pick = (id: (typeof offer)[number]) => {
+      const card = CARDS[id];
+      const result = this.world.pickCard(id);
+      if (!result.ok) {
+        this.controller.refuse(result.reason);
+        return;
+      }
+      telemetry.track("card_pick", { pick: run.cards.length, card: id, kind: card.kind, offered: offer.join(","), year: yearOf(this.world.time) });
+      this.closeModal(true);
+      this.controller.say(`✓ ${card.name}`);
+    };
+    paragraphs.push(
+      el(
+        "div",
+        { className: "cards" },
+        offer.map((id) => {
+          const card = CARDS[id];
+          return el("button", { className: `card ${card.kind}`, onclick: () => pick(id) }, [
+            el("span", { className: "card-kind" }, [KIND_LABEL[card.kind]]),
+            el("strong", {}, [card.name]),
+            el("span", { className: "card-text" }, [card.text]),
+          ]);
+        }),
+      ),
+    );
+    this.openModal(title, paragraphs, []);
+  }
+
+  /** The end of a run: its score if complete, why it ended if not, and the cards it held. */
+  private showRunEnd(): void {
+    const run = this.world.run!;
+    const won = run.status === "won";
+    this.controller.sound.play(won ? "won" : "lost");
+    const lines: string[] = [];
+    if (won) {
+      lines.push(`${RUN_YEARS} years done: final net worth ${formatMoney(run.score!)}.`);
+      lines.push(recordRunScore(run.score!) ? "A new best!" : `Your best: ${formatMoney(bestRunScore()!)}.`);
+    } else {
+      const y = yearOf(Math.max(0, run.endedAt! - 1));
+      lines.push(
+        run.reason === "bankrupt"
+          ? `The company went bankrupt in Year ${y}.`
+          : run.reason === "targets"
+            ? `Year ${y} closed with fewer than ${RUN_TARGETS_NEEDED} of its three targets met.`
+            : "The towns weren't all linked in time.",
+      );
+    }
+    lines.push(run.cards.length ? `Your cards: ${run.cards.map((id) => CARDS[id].name).join(", ")}.` : "You took no cards.");
+    const newRun = () =>
+      this.actions.start(scenarioQuery({ mode: "run", seed: null, money: "free" }, () => Math.floor(Math.random() * (MAX_SEED + 1))), false);
+    this.openModal(won ? "Run complete" : "Run over", lines, [
+      el("button", { onclick: () => this.closeModal(true) }, ["Keep playing"]),
+      el("button", { className: "primary", onclick: newRun }, ["New run"]),
+    ]);
+  }
+
   /** "Map 3: Across the water" on a campaign map, else null. */
   private mapName(): string | null {
     const c = this.world.campaign;
@@ -1333,6 +1437,9 @@ export class Hud {
   private goalText(): string {
     const goal = this.world.goal;
     if (!goal) return "";
+    const run = this.world.run;
+    if (run && run.status !== "playing") return run.status === "won" ? "✓ Run complete" : "✗ Run over";
+    if (run && goal.status === "won") return `Run · Year ${Math.min(yearOf(this.world.time), RUN_YEARS)}/${RUN_YEARS}`;
     // Short, to keep the toolbar to one row; the chip's title says it in full.
     const progress = `${goal.connected.length}/${this.world.towns.length}`;
     if (goal.status === "won") return `✓ Won · ${progress} towns`;
@@ -1431,7 +1538,11 @@ export class Hud {
           campaign: this.world.campaign ? this.world.campaign.level + 1 : null,
           stars: status === "won" && this.world.campaign ? campaignStars(this.world) : null,
         });
-        this.showEnd(status);
+        if (this.world.run) {
+          if (status === "won") this.controller.say(`✓ Every town connected. Now meet ${RUN_TARGETS_NEEDED} of each year's three targets.`, "good");
+        } else {
+          this.showEnd(status);
+        }
       }
     }
     // Bankrupt with no goal in play (a showcase, or after winning): say so, and carry on.
@@ -1451,9 +1562,26 @@ export class Hud {
       });
       this.showYear(report);
     }
+    const runStatus = this.world.run?.status ?? null;
+    if (runStatus !== this.seenRunStatus && this.modal.hidden) {
+      this.seenRunStatus = runStatus;
+      if (runStatus === "won" || runStatus === "lost") {
+        const run = this.world.run!;
+        telemetry.track("run_end", {
+          status: runStatus,
+          reason: run.reason,
+          year: yearOf(Math.max(0, run.endedAt! - 1)),
+          score: run.score,
+          cards: run.cards.join(","),
+          seed: run.seed,
+        });
+        this.showRunEnd();
+      }
+    }
+    if (this.world.run?.offer && this.modal.hidden) this.showOffer();
     if (this.world.bankruptAt !== this.seenBankruptAt) {
       this.seenBankruptAt = this.world.bankruptAt;
-      if (this.world.bankruptAt !== null && !this.world.goal?.bankrupt) {
+      if (this.world.bankruptAt !== null && !this.world.goal?.bankrupt && this.world.run?.reason !== "bankrupt") {
         telemetry.track("bankrupt", { minutes: Math.round(this.world.bankruptAt), money: this.world.money, loan: this.world.loan });
         this.showBankrupt();
       }
@@ -1712,7 +1840,9 @@ export class Hud {
       el("div", { className: "meta" }, [
         `${MODELS[train.model].name} ${freight ? "freight" : "passenger"} train, ${train.cars} car${train.cars > 1 ? "s" : ""}: `,
         modelSummary(MODELS[train.model], train.cars),
-        this.world.money === null ? "" : `, ${formatMoney(Math.round(runningCost(train.cars, train.model) * wearFactor(ageYears(train.builtAt, this.world.time))))} an hour to run`,
+        this.world.money === null
+          ? ""
+          : `, ${formatMoney(Math.round(runningCost(train.cars, train.model) * wearFactor(ageYears(train.builtAt, this.world.time)) * this.world.mods().running))} an hour to run`,
       ]),
       condition,
       status,
@@ -2091,7 +2221,7 @@ export class Hud {
       ...businessSection,
 
       el("p", { className: "hint" }, [
-        `Trains cost money every hour they run; track and stations cost upkeep at midnight. ${world.unlimitedMoney ? "Unlimited money is on: nothing is refused and the company can't go bankrupt, however far into the red." : "Two midnights in a row in the red and the company is bankrupt."} Each game day is a month: at the end of December the year's books close and ${Math.round(CORPORATE_TAX * 100)}% of a year's running profit is paid in tax.`,
+        `Trains cost money every hour they run; track and stations cost upkeep at midnight. ${world.unlimitedMoney ? "Unlimited money is on: nothing is refused and the company can't go bankrupt, however far into the red." : "Two midnights in a row in the red and the company is bankrupt."} Each game day is a month: at the end of December the year's books close and ${Math.round(world.taxRate() * 100)}% of a year's running profit is paid in tax.`,
       ]),
       loanLine,
       el("div", { className: "actions" }, [
@@ -2626,7 +2756,7 @@ export class Hud {
         ? "Shrinking: service has been poor too long, so the town is losing storeys."
         : service === "poor"
           ? "Stalled: poor service, so it builds nothing even with materials."
-          : service === "good"
+          : world.fullPace(service)
             ? `Growing at full pace with materials: one building job every ${BUILD_INTERVAL} minutes.`
             : `Growing at half pace with materials: better service would double it.`;
     };
