@@ -3,7 +3,18 @@ import { BUILD_INTERVAL } from "../sim/growth";
 import { FACTORY_OUTPUT, OFF_MAP_MINUTES, STOCKPILE_CAPACITY } from "../sim/industry";
 import { MINUTES_PER_DAY, MONTHS, YEAR_DAYS, dayName, departuresEvery, formatClock, formatDateTime, minuteOfDay, parseDepartures, yearOf } from "../sim/time";
 import { type FreightAction, MAX_CARS, type Train, type TrainKind, cargoCapacity } from "../sim/train";
-import { COSTS, type GoalStatus, ROUGH_GROUND, type Station, type StopInput, type World, trainCost, trainRefund } from "../sim/world";
+import {
+  COSTS,
+  type GoalStatus,
+  NAME_MAX,
+  ROUGH_GROUND,
+  type Station,
+  type StopInput,
+  TRAIN_COLORS,
+  type World,
+  trainCost,
+  trainRefund,
+} from "../sim/world";
 import { COACH_RIDERS, eventTitle, eventUntil, factoryOutput } from "../sim/events";
 import { CONTRACT_FORFEIT, inBusiness, requestProgress, requestTerms, requestTitle } from "../sim/requests";
 import { type Controller, STATION_TURNS, type Tool, type UiState } from "./controller";
@@ -143,6 +154,8 @@ export function trainCondition(world: World, train: Train): string {
 export interface GameActions {
   save(): void;
   exportFile(): void;
+  /** Downloads a picture of the whole map, captioned `caption`. */
+  exportPicture(caption: string): void;
   importFile(file: File): void;
   newGame(): void;
   /** Leaves this game for the scenario at `query` (an address's ?… part), first asking if that replaces a game. */
@@ -389,6 +402,7 @@ export class Hud {
       el("div", { className: "menu-row" }, [
         menuItem("Save", "Save now (the game also saves itself every 30 seconds)", () => actions.save()),
         small("Export", "Download this game as a file", () => actions.exportFile()),
+        small("Picture", "Download a picture of the whole map", () => actions.exportPicture(this.gameSummary())),
         small("Import", "Load a game from a file", () => fileInput.click()),
       ]),
       heading("Settings"),
@@ -1942,7 +1956,14 @@ export class Hud {
     if (sel?.kind === "finances" && this.world.money === null) this.controller.select(null);
     const current = this.ui.selection;
     const key = current ? `${current.kind}:${current.id}:${this.world.version}` : "";
-    if (key !== this.panelKey) {
+    // Half-typed text in the panel (a name) survives a midnight or a breakdown: the panel is rebuilt
+    // once typing is done. Another selection, or none, rebuilds it at once.
+    const typing =
+      current !== null &&
+      this.panelKey.startsWith(`${current.kind}:${current.id}:`) &&
+      document.activeElement instanceof HTMLInputElement &&
+      this.panel.contains(document.activeElement);
+    if (key !== this.panelKey && !typing) {
       this.panelKey = key;
       this.panel.replaceChildren();
       this.live = null;
@@ -2233,8 +2254,38 @@ export class Hud {
     ];
     // A train without a working timetable opens on it, where the next thing to do is.
     const fresh = new Set(train.stops.map((s) => this.world.stations.get(s.stationId)?.townId)).size < 2;
+    const name = el("input", {
+      type: "text",
+      value: train.name,
+      maxLength: NAME_MAX,
+      onchange: () => {
+        const result = this.world.renameTrain(train.id, name.value);
+        if (!result.ok) {
+          this.controller.say(result.reason);
+          name.value = train.name;
+        }
+      },
+    });
+    const colours = el(
+      "div",
+      { className: "colours" },
+      TRAIN_COLORS.map((color) => {
+        const swatchButton = el("button", {
+          className: color === train.color ? "colour active" : "colour",
+          title: "Line colour",
+          onclick: () => {
+            const result = this.world.recolourTrain(train.id, color);
+            if (!result.ok) this.controller.refuse(result.reason);
+          },
+        });
+        swatchButton.style.background = `#${color.toString(16).padStart(6, "0")}`;
+        return swatchButton;
+      }),
+    );
     this.panel.append(
       el("h2", {}, [swatch, train.name, chip]),
+      el("label", { className: "field" }, ["Name ", name]),
+      colours,
       ...this.tabs("train", [
         { id: "overview", label: "Overview", content: overview },
         { id: "timetable", label: `Timetable (${train.stops.length})`, content: timetable },
@@ -2342,6 +2393,7 @@ export class Hud {
     const name = el("input", {
       type: "text",
       value: station.name,
+      maxLength: NAME_MAX,
       onchange: () => {
         const result = this.world.renameStation(station.id, name.value);
         if (!result.ok) {

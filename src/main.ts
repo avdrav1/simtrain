@@ -9,7 +9,7 @@ import { Controller, type UiState } from "./ui/controller";
 import { formatMoney } from "./ui/format";
 import { Hud } from "./ui/hud";
 import { Sound } from "./ui/sound";
-import { downloadSave, importSaveFile, loadFromBrowser, saveToBrowser } from "./ui/persistence";
+import { downloadBlob, downloadSave, importSaveFile, loadFromBrowser, saveToBrowser } from "./ui/persistence";
 import { playerStations } from "./ui/objectives";
 import { parseSize } from "./ui/scenario";
 import { mapSalt } from "./sim/requests";
@@ -229,6 +229,22 @@ const hud = new Hud(world, ui, controller, {
     else controller.say(result.reason, "error");
   },
   exportFile: () => downloadSave(world),
+  exportPicture: (caption) => {
+    const picture = renderer.picture(app.renderer);
+    // The picture, with a strip under it for its caption.
+    const canvas = Object.assign(document.createElement("canvas"), { width: picture.width, height: picture.height + 40 });
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "#1a2229";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(picture, 0, 0);
+    ctx.font = "600 16px Inter, system-ui, sans-serif";
+    ctx.fillStyle = "#e9eef2";
+    ctx.fillText(`SimTrain · ${caption}`, 16, canvas.height - 14);
+    canvas.toBlob((blob) => {
+      if (blob) downloadBlob(blob, `simtrain-day${Math.floor(world.time / MINUTES_PER_DAY) + 1}.png`);
+      else controller.say("Couldn't make the picture", "error");
+    }, "image/png");
+  },
   importFile: (file) => {
     void importSaveFile(file).then((result) => {
       if (!result.ok) {

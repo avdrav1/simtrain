@@ -34,9 +34,14 @@ export function loadFromBrowser(): Result<World> | null {
 
 export function downloadSave(world: World): void {
   const blob = new Blob([JSON.stringify(serializeWorld(world))], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
   const day = Math.floor(world.time / 1440) + 1;
-  const link = Object.assign(document.createElement("a"), { href: url, download: `simtrain-day${day}.json` });
+  downloadBlob(blob, `simtrain-day${day}.json`);
+}
+
+/** Hands `blob` to the browser as a download called `name`. */
+export function downloadBlob(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = Object.assign(document.createElement("a"), { href: url, download: name });
   link.click();
   URL.revokeObjectURL(url);
 }

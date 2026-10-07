@@ -1,4 +1,4 @@
-import { AlphaFilter, Container, Graphics, Text } from "pixi.js";
+import { AlphaFilter, Container, Graphics, Rectangle, type Renderer as PixiRenderer, Text } from "pixi.js";
 import { type Dir, E, N, S, W, bit, edgesOf, opposite } from "../sim/dir";
 import { CARGOES, type Cargo, FACTORY_CATCHMENT, FACTORY_SIZE, type Factory } from "../sim/industry";
 import { MODELS } from "../sim/models";
@@ -39,6 +39,8 @@ const STATION_LABEL_ZOOM = 0.3;
 const CHUNK = 16;
 /** Pixels the tallest thing on a tile (a city block, a chimney) may stand above it. */
 const OBJECT_RISE = 160;
+/** Longest side of a picture of the whole map, in pixels. */
+const MAX_PICTURE = 4096;
 const TERRAIN_CODE: Record<string, number> = { grass: 1, water: 2, forest: 3, hill: 4, mountain: 5, rock: 6, marsh: 7 };
 
 interface Chunk {
@@ -372,7 +374,11 @@ export class Renderer {
    * stay as they are, so they can be read at night.
    */
   private drawSky(): void {
-    const light = this.nightShading ? daylight(minuteOfDay(this.world.time)) : 1;
+    this.shadeFor(this.nightShading ? daylight(minuteOfDay(this.world.time)) : 1);
+  }
+
+  /** Shades the map for `light`, from 0 at night to 1 by day (see drawSky). */
+  private shadeFor(light: number): void {
     const tint = skyTint(light);
     for (const layer of [this.terrainLayer, this.stationLayer, this.trackLayer, this.objectLayer, this.materialLayer, this.crowdLayer, this.trainLayer]) {
       if (layer.tint !== tint) layer.tint = tint;
@@ -384,6 +390,44 @@ export class Renderer {
     this.nightFade.alpha = dark;
     if (fading !== (this.nightObjectLayer.filters?.length === 1)) this.nightObjectLayer.filters = fading ? [this.nightFade] : [];
     this.objectLayer.visible = dark < 1;
+  }
+
+  /**
+   * The whole map as a picture, in daylight, without tool previews or the moment's effects: drawn at
+   * full size, or smaller to keep it within MAX_PICTURE pixels a side. The view is put back as it was;
+   * the next render() shows only the blocks on screen again and shades them for the hour.
+   */
+  picture(pixi: PixiRenderer): HTMLCanvasElement {
+    const { x, y } = this.camera.position;
+    const scale = this.camera.scale.x;
+    const hidden = [this.overlayLayer, this.landLayer, this.previewText, this.effects.floats, this.effects.sites].filter((d) => d.visible);
+    this.camera.position.set(0, 0);
+    this.camera.scale.set(1);
+    for (const d of hidden) d.visible = false;
+    // Daylight first: shading culls the blocks to the screen, and every block is wanted.
+    this.shadeFor(1);
+    for (const c of this.chunks) {
+      c.ground.visible = true;
+      c.objects.visible = true;
+      c.night.visible = false;
+    }
+    this.objectLayer.visible = true;
+    this.nightObjectLayer.visible = false;
+    for (const label of this.townLabels) label.scale.set(1);
+    for (const label of this.stationLabels) label.visible = true;
+    const { width, height } = this.world;
+    const corners = [toScreen(0, 0), toScreen(width, 0), toScreen(width, height), toScreen(0, height)];
+    const left = Math.min(...corners.map((p) => p.x)) - 40;
+    const right = Math.max(...corners.map((p) => p.x)) + 40;
+    const top = Math.min(...corners.map((p) => p.y)) - OBJECT_RISE - 60;
+    const bottom = Math.max(...corners.map((p) => p.y)) + 40;
+    const frame = new Rectangle(left, top, right - left, bottom - top);
+    const resolution = Math.min(1, MAX_PICTURE / Math.max(frame.width, frame.height));
+    const canvas = pixi.extract.canvas({ target: this.camera, frame, resolution, clearColor: "#1a2229" }) as HTMLCanvasElement;
+    this.camera.position.set(x, y);
+    this.camera.scale.set(scale);
+    for (const d of hidden) d.visible = true;
+    return canvas;
   }
 
   /** Forces every static layer to redraw next frame. */

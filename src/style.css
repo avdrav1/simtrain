@@ -761,6 +761,26 @@ button.primary:hover {
   width: 220px;
 }
 
+/* A train's line colours: one round swatch each, the train's own ringed in white. */
+.panel .colours {
+  display: flex;
+  gap: 6px;
+  margin: 6px 0 10px;
+}
+
+.panel button.colour {
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid transparent;
+}
+
+.panel button.colour.active {
+  border-color: #fff;
+}
+
 .panel[hidden],
 .guide[hidden] {
   display: none;

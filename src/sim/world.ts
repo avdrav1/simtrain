@@ -346,7 +346,12 @@ export type MapMoment = MomentInput & { id: number };
 /** How many moments are kept for the map to pick up; it reads them every frame. */
 const MOMENTS_KEPT = 200;
 
-const TRAIN_COLORS = [0xd8433b, 0x2f7fd8, 0xe8a33a, 0x3aa865, 0x9b59b6, 0x1abc9c, 0xe67e22, 0xecf0f1];
+/** The colours a player's line can be: new trains take them in turn, and a train's panel picks one. */
+export const TRAIN_COLORS = [0xd8433b, 0x2f7fd8, 0xe8a33a, 0x3aa865, 0x9b59b6, 0x1abc9c, 0xe67e22, 0xecf0f1];
+
+/** Longest name a station or train can be given. */
+export const NAME_MAX = 40;
+const NAME_TOO_LONG = `Names can be at most ${NAME_MAX} characters`;
 
 /** The day's tally for a station, made on first use. */
 function tally(day: TrainDay, stationId: number) {
@@ -1220,7 +1225,32 @@ export class World implements TrainWorld {
     const trimmed = name.trim();
     if (!station) return fail("No such station");
     if (trimmed.length === 0) return fail("Station name cannot be empty");
+    if (trimmed.length > NAME_MAX) return fail(NAME_TOO_LONG);
     station.name = trimmed;
+    this.version++;
+    return ok(undefined);
+  }
+
+  /** Gives one of the player's trains, and so its line, a name of their own. */
+  renameTrain(id: number, name: string): Result {
+    const train = this.trains.find((t) => t.id === id);
+    const trimmed = name.trim();
+    if (!train) return fail("No such train");
+    if (train.railway) return fail("The railway's trains keep their names");
+    if (trimmed.length === 0) return fail("A name can't be empty");
+    if (trimmed.length > NAME_MAX) return fail(NAME_TOO_LONG);
+    train.name = trimmed;
+    this.version++;
+    return ok(undefined);
+  }
+
+  /** Paints one of the player's trains, and so its line, in another of the line colours. */
+  recolourTrain(id: number, color: number): Result {
+    const train = this.trains.find((t) => t.id === id);
+    if (!train) return fail("No such train");
+    if (train.railway) return fail("The railway's trains keep their colours");
+    if (!TRAIN_COLORS.includes(color)) return fail("Pick one of the line colours");
+    train.color = color;
     this.version++;
     return ok(undefined);
   }
