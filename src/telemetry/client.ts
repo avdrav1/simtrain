@@ -10,6 +10,10 @@ const ENABLED_KEY = "simtrain.telemetry";
 const FLUSH_MS = 60_000;
 /** Distinct errors reported per visit; a fault in the frame loop would otherwise repeat sixty times a second. */
 const MAX_ERRORS = 5;
+/** Browsers report this layout warning as an error; it is not a crash. */
+const IGNORED_ERRORS = [/^ResizeObserver loop/];
+/** A heartbeat goes out this often while the page is visible. */
+const HEARTBEAT_MS = 5 * 60_000;
 
 /** On unless the player turned it off, or the browser asks sites not to track. */
 function initiallyEnabled(): boolean {
@@ -72,6 +76,9 @@ class Telemetry {
     addEventListener("error", (e) => this.error(e.message, e.error));
     addEventListener("unhandledrejection", (e) => this.error("Unhandled rejection", e.reason));
     setInterval(() => this.flush(), FLUSH_MS);
+    setInterval(() => {
+      if (document.visibilityState === "visible") this.track("heartbeat", { seconds: Math.round(performance.now() / 1000), ...summary() });
+    }, HEARTBEAT_MS);
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") this.flush();
     });
@@ -82,6 +89,7 @@ class Telemetry {
   }
 
   private error(message: string, cause: unknown): void {
+    if (IGNORED_ERRORS.some((r) => r.test(message))) return;
     if (this.errors.has(message) || this.errors.size >= MAX_ERRORS) return;
     this.errors.add(message);
     const stack = cause instanceof Error ? (cause.stack ?? "") : String(cause);

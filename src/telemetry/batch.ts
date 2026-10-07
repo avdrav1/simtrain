@@ -26,6 +26,12 @@ export const EVENT_NAMES = [
   "card_pick",
   /** A run was completed or lost. */
   "run_end",
+  /** Every 5 minutes while the page is visible: the state of play, so visits that end without a session_end still count. */
+  "heartbeat",
+  /** The player changed the clock's speed. */
+  "speed_change",
+  /** The first fare or freight pay of a game came in. */
+  "first_fare",
 ] as const;
 
 export type EventName = (typeof EVENT_NAMES)[number];

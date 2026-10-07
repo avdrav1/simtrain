@@ -2702,6 +2702,12 @@ export class World implements TrainWorld {
     return this.money + businesses + trains - this.loan;
   }
 
+  /** Fares and freight pay taken since the game began. */
+  takings(): number {
+    const of = (l: Ledger) => l.fares + l.freight;
+    return this.years.reduce((sum, y) => sum + of(y.ledger), 0) + of(this.yearLedger) + of(this.ledger.today);
+  }
+
   /** What the run's cards change; nothing outside a run. */
   mods(): CardMods {
     return this.run ? cardMods(this.run.cards) : NO_MODS;

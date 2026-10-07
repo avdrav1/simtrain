@@ -201,6 +201,10 @@ export class Hud {
   private seenGoalStatus: GoalStatus | null;
   /** Run status last seen, so the run's end shows once, when it changes. */
   private seenRunStatus: "playing" | "won" | "lost" | null;
+  /** Clock speed last seen, so each change by the player is counted once. */
+  private seenSpeed: number;
+  /** Whether the company had taken any fares or freight pay when last looked, so the first is counted once. */
+  private earnedBefore: boolean;
 
   constructor(
     private readonly world: World,
@@ -394,6 +398,8 @@ export class Hud {
     this.seenRunStatus = world.run?.status ?? null;
     this.seenNews = world.news.at(-1)?.id ?? 0;
     this.connectedCount = world.goal?.connected.length ?? 0;
+    this.seenSpeed = ui.speed;
+    this.earnedBefore = world.takings() > 0;
   }
 
   /**
@@ -1514,6 +1520,23 @@ export class Hud {
       : "Cash in hand: tap for your finances";
     this.funds.classList.toggle("red", money !== null && money < 0 && !unlimited);
     this.moneySounds();
+    if (this.ui.speed !== this.seenSpeed) {
+      this.seenSpeed = this.ui.speed;
+      telemetry.track("speed_change", { speed: this.ui.speed, day: Math.floor(this.world.time / MINUTES_PER_DAY) + 1, minutes: Math.round(this.world.time) });
+    }
+    if (!this.earnedBefore && this.world.takings() > 0) {
+      this.earnedBefore = true;
+      const world = this.world;
+      telemetry.track("first_fare", {
+        kind: world.ledger.today.fares > 0 ? "fares" : "freight",
+        minutes: Math.round(world.time),
+        day: Math.floor(world.time / MINUTES_PER_DAY) + 1,
+        trains: world.trains.filter((t) => !t.railway).length,
+        goal: world.goal?.status ?? null,
+        campaign: world.campaign ? world.campaign.level + 1 : null,
+        run: world.run !== null,
+      });
+    }
     this.goalChip.textContent = this.goalText();
     this.goalChip.hidden = this.goalChip.textContent === "";
     this.goalChip.hidden = this.world.goal === null;

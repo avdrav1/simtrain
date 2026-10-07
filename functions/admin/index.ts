@@ -22,9 +22,10 @@ const KINDS = [
   ["campaign", "Campaign"],
   ["resumed", "Resumed"],
   ["showcase", "Showcase"],
+  ["run", "Run"],
   ["menu", "Start menu only"],
 ] as const;
-/** Time-on-page bands for session_end, upper bounds in seconds. */
+/** Time-on-page bands for visits, upper bounds in seconds. */
 const LENGTHS = [
   [30, "Under 30 s"],
   [120, "30 s – 2 min"],
@@ -35,6 +36,12 @@ const LENGTHS = [
 
 // Every query but hosts takes ?1 = earliest received_at and ?2 = host ('' for every host).
 const WHERE = "received_at >= ?1 AND (?2 = '' OR host = ?2)";
+/**
+ * One row per visit: its longest time on the page, from session_end or the latest heartbeat, so a
+ * visit whose tab was killed still counts. A bare column beside max() comes from the row holding the
+ * maximum, so `props` is the state of play at that moment.
+ */
+const VISITS = `SELECT session, max(json_extract(props, '$.seconds')) AS seconds, props FROM events WHERE ${WHERE} AND name IN ('session_end', 'heartbeat') GROUP BY session`;
 const QUERIES = {
   hosts: `SELECT host, count(DISTINCT session) AS visits FROM events WHERE received_at >= ?1 GROUP BY host ORDER BY visits DESC`,
   overview: `SELECT count(DISTINCT session) AS visits, sum(name = 'error') AS errors,
@@ -43,22 +50,25 @@ const QUERIES = {
     FROM events WHERE ${WHERE}`,
   daily: `SELECT date(received_at / 1000, 'unixepoch') AS day, json_extract(props, '$.kind') AS kind, count(*) AS n
     FROM events WHERE ${WHERE} AND name = 'session_start' GROUP BY day, kind ORDER BY day DESC LIMIT 1000`,
-  medianSeconds: `SELECT json_extract(props, '$.seconds') AS seconds FROM events WHERE ${WHERE} AND name = 'session_end'
-    ORDER BY seconds LIMIT 1 OFFSET (SELECT count(*) / 2 FROM events WHERE ${WHERE} AND name = 'session_end')`,
+  medianSeconds: `SELECT seconds FROM (${VISITS}) ORDER BY seconds LIMIT 1 OFFSET (SELECT count(*) / 2 FROM (${VISITS}))`,
   lengths: `SELECT CASE ${LENGTHS.slice(0, -1)
     .map(([max], i) => `WHEN seconds < ${max} THEN ${i}`)
     .join(" ")} ELSE ${LENGTHS.length - 1} END AS band, count(*) AS n
-    FROM (SELECT json_extract(props, '$.seconds') AS seconds FROM events WHERE ${WHERE} AND name = 'session_end') GROUP BY band`,
-  endings: `SELECT s.kind AS kind, count(*) AS ended, sum(json_extract(e.props, '$.stations') > 0) AS stations,
-      sum(json_extract(e.props, '$.trains') > 0) AS trains, avg(json_extract(e.props, '$.day')) AS day
-    FROM events e JOIN (SELECT session, json_extract(props, '$.kind') AS kind FROM events WHERE ${WHERE} AND name = 'session_start') s
-      ON s.session = e.session
-    WHERE e.received_at >= ?1 AND (?2 = '' OR e.host = ?2) AND e.name = 'session_end' GROUP BY s.kind`,
+    FROM (${VISITS}) GROUP BY band`,
+  endings: `SELECT s.kind AS kind, count(*) AS ended, sum(json_extract(v.props, '$.stations') > 0) AS stations,
+      sum(json_extract(v.props, '$.trains') > 0) AS trains, avg(json_extract(v.props, '$.day')) AS day
+    FROM (${VISITS}) v JOIN (SELECT session, json_extract(props, '$.kind') AS kind FROM events WHERE ${WHERE} AND name = 'session_start') s
+      ON s.session = v.session
+    GROUP BY s.kind`,
   tour: `SELECT json_extract(props, '$.full') AS full, json_extract(props, '$.completed') AS completed,
       json_extract(props, '$.stop') AS stop, json_extract(props, '$.stops') AS stops, count(*) AS n
     FROM events WHERE ${WHERE} AND name = 'tour_end' GROUP BY 1, 2, 3, 4 ORDER BY full DESC, stop`,
   steps: `SELECT json_extract(props, '$.step') AS step, count(DISTINCT session) AS visits, avg(json_extract(props, '$.minutes')) AS minutes
     FROM events WHERE ${WHERE} AND name = 'step_done' GROUP BY step ORDER BY visits DESC`,
+  firstFare: `SELECT json_extract(props, '$.kind') AS kind, count(*) AS n, avg(json_extract(props, '$.minutes')) AS minutes
+    FROM events WHERE ${WHERE} AND name = 'first_fare' GROUP BY kind`,
+  speeds: `SELECT json_extract(props, '$.speed') AS speed, count(DISTINCT session) AS visits
+    FROM events WHERE ${WHERE} AND name = 'speed_change' GROUP BY speed ORDER BY speed`,
   campaignStarts: `SELECT json_extract(props, '$.campaign') AS level, count(*) AS n
     FROM events WHERE ${WHERE} AND name = 'session_start' AND json_extract(props, '$.kind') IN ('new', 'campaign') GROUP BY level`,
   goals: `SELECT json_extract(props, '$.campaign') AS level, json_extract(props, '$.status') AS status,
@@ -190,6 +200,8 @@ function render(r: Results, params: URLSearchParams): string {
   const newMaps = (starts.get("new") ?? 0) + (starts.get("campaign") ?? 0);
   const topStep = Math.max(0, ...r.steps.map((row) => num(row.visits)));
   const stepRows = r.steps.map((row) => [`<code>${esc(row.step)}</code>`, int(row.visits), pct(row.visits, newMaps), gameDay(row.minutes), bar(num(row.visits), topStep)]);
+  const firstFareRows = r.firstFare.map((row) => [row.kind === "freight" ? "Freight pay" : "Fares", int(row.n), gameDay(row.minutes)]);
+  const speedRows = r.speeds.map((row) => [`${esc(row.speed)}×`, int(row.visits)]);
 
   // One row per campaign level, and one for goals on a plain new map.
   const levels = new Set<string>([...r.campaignStarts, ...r.goals].map((row) => JSON.stringify(row.level)));
@@ -270,7 +282,7 @@ td:has(.bar), td:has(.stack) { width: 40%; }
 .key { margin-right: 14px; font-size: 13px; }
 .swatch { display: inline-block; width: 10px; height: 10px; margin-right: 5px; border-radius: 2px; }
 .k-new { background: #5b8fd0; } .k-campaign { background: #e0a43a; } .k-resumed { background: #5fb36b; }
-.k-showcase { background: #b07fd6; } .k-menu { background: #7d8a95; } .k-other { background: #c95f5f; }
+.k-showcase { background: #b07fd6; } .k-run { background: #d6705b; } .k-menu { background: #7d8a95; } .k-other { background: #c95f5f; }
 details summary { cursor: pointer; }
 pre { white-space: pre-wrap; font-size: 12px; background: #11181d; padding: 8px; border-radius: 6px; max-height: 240px; overflow: auto; }
 </style>
@@ -293,8 +305,8 @@ ${table(["Visit length", "Visits", "Share", ""], ended ? lengthRows : [])}
 </section>
 <section>
 <h2>Where visits got to</h2>
-<p class="muted">By the time the page was left.</p>
-${table(["Started as", "Ended", "Built a station", "Ran a train", "Average game day"], endingRows)}
+<p class="muted">By the last word from the page: leaving it, or its latest heartbeat.</p>
+${table(["Started as", "Visits", "Built a station", "Ran a train", "Average game day"], endingRows)}
 </section>
 </div>
 
@@ -307,6 +319,18 @@ ${table(["Tour", "Outcome", "Visits"], tourRows)}
 <h2>Checklist</h2>
 <p class="muted">Share of new and campaign maps started (${int(newMaps)}).</p>
 ${table(["Step", "Visits", "Share", "Average when", ""], stepRows)}
+</section>
+</div>
+
+<div class="grid">
+<section>
+<h2>First money earned</h2>
+${table(["Kind", "Visits", "Average when"], firstFareRows)}
+</section>
+<section>
+<h2>Speed</h2>
+<p class="muted">Visits that picked each speed at least once.</p>
+${table(["Speed", "Visits"], speedRows)}
 </section>
 </div>
 
