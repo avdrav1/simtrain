@@ -52,7 +52,7 @@ describe("placing businesses", () => {
     expect(world.checkBusiness(2, 7, "office")).toBeNull();
     const before = world.money!;
     const shop = unwrap(world.placeBusiness(4, 8, "shop"));
-    expect(before - world.money!).toBe(BUSINESSES.shop.price);
+    expect(before - world.money!).toBe(world.price(BUSINESSES.shop.price));
     expect(world.checkBusiness(4, 8, "hotel")).toMatch(/shop/);
     expect(world.checkTrack([[4, 8], [5, 8]])).toMatch(/shop/);
     expect(shop.townId).toBe(1);
@@ -80,8 +80,8 @@ describe("business income", () => {
     const hotel = unwrap(world.placeBusiness(5, 8, "hotel"));
     a.arrived = { riders: 40, riderTiles: 1_200 };
     toNextHour(world);
-    expect(shop.lastHour).toBe(40 * SHOP.perRider - SHOP.upkeep);
-    expect(hotel.lastHour).toBe(1_200 * HOTEL.perRiderTile - HOTEL.upkeep);
+    expect(shop.lastHour).toBe(40 * SHOP.perRider - world.price(SHOP.upkeep));
+    expect(hotel.lastHour).toBe(1_200 * HOTEL.perRiderTile - world.price(HOTEL.upkeep));
     expect(world.ledger.today.business).toBe(shop.lastHour + hotel.lastHour);
     expect(a.arrived).toEqual({ riders: 0, riderTiles: 0 });
   });
@@ -92,9 +92,10 @@ describe("business income", () => {
     const two = unwrap(world.placeBusiness(5, 8, "shop"));
     a.arrived = { riders: 40, riderTiles: 0 };
     toNextHour(world);
-    expect([one.lastHour, two.lastHour]).toEqual([20 * SHOP.perRider - SHOP.upkeep, 20 * SHOP.perRider - SHOP.upkeep]);
+    const upkeep = world.price(SHOP.upkeep);
+    expect([one.lastHour, two.lastHour]).toEqual([20 * SHOP.perRider - upkeep, 20 * SHOP.perRider - upkeep]);
     toNextHour(world);
-    expect(one.lastHour).toBe(-SHOP.upkeep);
+    expect(one.lastHour).toBe(-upkeep);
   });
 
   it("is better where the town is well served, and offices take rent from big towns", () => {
@@ -105,8 +106,8 @@ describe("business income", () => {
     west.rating = 0.9;
     a.arrived = { riders: 40, riderTiles: 0 };
     toNextHour(world);
-    expect(shop.lastHour).toBe(Math.round(40 * SHOP.perRider * 1.25) - SHOP.upkeep);
-    expect(office.lastHour).toBe(Math.round((40 * OFFICE.perRider + OFFICE.perTenPeople * Math.floor(world.population(west) / 10)) * 1.25) - OFFICE.upkeep);
+    expect(shop.lastHour).toBe(Math.round(40 * SHOP.perRider * 1.25) - world.price(SHOP.upkeep));
+    expect(office.lastHour).toBe(Math.round((40 * OFFICE.perRider + OFFICE.perTenPeople * Math.floor(world.population(west) / 10)) * 1.25) - world.price(OFFICE.upkeep));
   });
 
   it("comes from riders your trains bring", () => {
@@ -119,7 +120,7 @@ describe("business income", () => {
     expect(b.arrived.riders).toBe(40);
     expect(b.arrived.riderTiles).toBe(40 * 30);
     toNextHour(world);
-    expect(shop.lastHour).toBe(40 * SHOP.perRider - SHOP.upkeep);
+    expect(shop.lastHour).toBe(40 * SHOP.perRider - world.price(SHOP.upkeep));
   });
 
   it("counts in the day's operating profit, and is nothing where building is free", () => {
@@ -128,7 +129,7 @@ describe("business income", () => {
     a.arrived = { riders: 100, riderTiles: 0 };
     toNextHour(world);
     expect(operatingProfit(world.ledger.today)).toBe(world.ledger.today.business - world.ledger.today.running - world.ledger.today.upkeep);
-    expect(world.ledger.today.business).toBe(100 * SHOP.perRider - SHOP.upkeep);
+    expect(world.ledger.today.business).toBe(100 * SHOP.perRider - world.price(SHOP.upkeep));
 
     const free = twoTowns(null);
     const shop = unwrap(free.world.placeBusiness(4, 8, "shop"));
@@ -153,13 +154,14 @@ describe("land value", () => {
     toNextHour(world);
     // As many people as when it was bought.
     west.residents = shop.boughtPopulation;
-    expect(world.businessValue(shop)).toBe(150_000);
+    expect(world.businessValue(shop)).toBe(world.price(150_000));
     for (const t of west.buildings) world.buildingLevel[t] = 2;
     west.residents = 2 * shop.boughtPopulation;
-    expect(world.businessValue(shop)).toBe(210_000);
+    const value = world.price(210_000);
+    expect(world.businessValue(shop)).toBe(value);
     const before = world.money!;
-    expect(unwrap(world.sellBusiness(shop.id))).toBe(210_000);
-    expect(world.money! - before).toBe(210_000);
+    expect(unwrap(world.sellBusiness(shop.id))).toBe(value);
+    expect(world.money! - before).toBe(value);
     expect(world.businessOf[world.index(4, 8)]).toBe(-1);
     unwrap(world.placeBusiness(4, 8, "hotel"));
     expect(unwrap(world.bulldoze(4, 8))).toBe("business");

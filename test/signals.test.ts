@@ -45,7 +45,7 @@ describe("signals", () => {
     expect(world.checkSignal(3, 5)).toMatch(/platform end/);
     expect(world.checkSignal(10, 8)).toBe("Signals go on a straight piece of track");
     unwrap(world.placeSignal(10, 5));
-    expect(world.money).toBe(100_000 - COSTS.signal);
+    expect(world.money).toBe(100_000 - world.price(COSTS.signal));
     expect(world.checkSignal(10, 5)).toBe("There is a signal here already");
     expect(world.checkTrack(World.trackPath(10, 3, 10, 5))).toMatch(/signal/);
     expect(unwrap(world.bulldoze(10, 5))).toBe("signal");

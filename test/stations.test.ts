@@ -26,9 +26,10 @@ describe("station upgrades", () => {
   it("are bought in order, each at its price, and there are only so many", () => {
     const { world, platform, goods } = town();
     expect(unwrap(world.upgradeStation(platform.id))).toBe(1);
-    expect(world.money).toBe(1_000_000 - 150_000);
+    const [first, second] = STATION_UPGRADES.map((u) => world.price(u.cost));
+    expect(world.money).toBe(1_000_000 - first!);
     expect(unwrap(world.upgradeStation(platform.id))).toBe(2);
-    expect(world.money).toBe(1_000_000 - 150_000 - 300_000);
+    expect(world.money).toBe(1_000_000 - first! - second!);
     expect(world.upgradeStation(platform.id).ok).toBe(false);
     expect(world.upgradeStation(goods.id).ok).toBe(false);
     expect(platform.level).toBe(STATION_UPGRADES.length);
@@ -36,10 +37,10 @@ describe("station upgrades", () => {
 
   it("aren't built without the money for them", () => {
     const { world, platform } = town();
-    world.money = 100_000;
+    world.money = world.price(STATION_UPGRADES[0].cost) - 1;
     expect(world.upgradeStation(platform.id).ok).toBe(false);
     expect(platform.level).toBe(0);
-    expect(world.money).toBe(100_000);
+    expect(world.money).toBe(world.price(STATION_UPGRADES[0].cost) - 1);
   });
 
   it("let riders wait longer before giving up", () => {
@@ -64,7 +65,7 @@ describe("station upgrades", () => {
     const upgraded = town();
     upgraded.platform.level = 1;
     for (const { world } of [plain, upgraded]) while (world.time < MINUTES_PER_DAY + 1) world.step(0.25);
-    expect(upgraded.world.ledger.yesterday.upkeep - plain.world.ledger.yesterday.upkeep).toBe(1_000);
+    expect(upgraded.world.ledger.yesterday.upkeep - plain.world.ledger.yesterday.upkeep).toBe(Math.round(STATION_UPGRADES[0].upkeep * plain.world.priceLevel()));
   });
 
   it("are saved, and stations saved before them have none", () => {

@@ -24,10 +24,11 @@ describe("bridges", () => {
     const world = river();
     const path = World.trackPath(10, 5, 20, 5);
     // 10 connections: 4 over the water's edge or across it, 6 on land.
-    expect(world.trackCost(path)).toBe(4 * COSTS.bridge + 6 * COSTS.track);
+    const price = 4 * world.price(COSTS.bridge) + 6 * world.price(COSTS.track);
+    expect(world.trackCost(path)).toBe(price);
     const before = world.money!;
     unwrap(world.layTrack(path));
-    expect(before - world.money!).toBe(4 * COSTS.bridge + 6 * COSTS.track);
+    expect(before - world.money!).toBe(price);
     expect(world.track[world.index(15, 5)]).not.toBe(0);
   });
 
@@ -68,7 +69,9 @@ describe("bridges", () => {
     unwrap(world.layTrack(World.trackPath(10, 5, 20, 5)));
     world.time = MINUTES_PER_DAY - 0.25;
     world.step(0.25);
-    expect(world.ledger.yesterday.upkeep).toBe(8 * UPKEEP_PER_TRACK_TILE + 3 * UPKEEP_PER_BRIDGE_TILE + 0 * UPKEEP_PER_STATION);
+    expect(world.ledger.yesterday.upkeep).toBe(
+      Math.round((8 * UPKEEP_PER_TRACK_TILE + 3 * UPKEEP_PER_BRIDGE_TILE + 0 * UPKEEP_PER_STATION) * world.priceLevel()),
+    );
   });
 
   it("are saved like any track", () => {

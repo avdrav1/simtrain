@@ -3,7 +3,7 @@ import { BUSINESSES } from "../src/sim/business";
 import { deserializeWorld, serializeWorld } from "../src/sim/save";
 import { createShowcase } from "../src/sim/scenario";
 import type { Terrain } from "../src/sim/terrain";
-import { COSTS, UNDO_MINUTES, World, trainCost } from "../src/sim/world";
+import { COSTS, UNDO_MINUTES, World } from "../src/sim/world";
 
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
   if (!result.ok) throw new Error(result.reason);
@@ -26,7 +26,7 @@ describe("undo", () => {
     const world = map();
     const before = snapshot(world);
     const cost = unwrap(world.layTrack(World.trackPath(2, 10, 30, 10)));
-    expect(cost).toBeGreaterThan(28 * COSTS.track);
+    expect(cost).toBeGreaterThan(28 * world.price(COSTS.track));
     const result = unwrap(world.undo());
     expect(result.refund).toBe(cost);
     expect(snapshot(world)).toEqual(before);
@@ -41,12 +41,12 @@ describe("undo", () => {
     unwrap(world.placeSignal(10, 10));
     const station = unwrap(world.placeStation(4, 10, "x"));
     const train = unwrap(world.addTrain(station.id, 2));
-    expect(unwrap(world.undo()).refund).toBe(trainCost(2));
+    expect(unwrap(world.undo()).refund).toBe(world.trainPrice(2));
     expect(world.trains).toEqual([]);
-    expect(unwrap(world.undo()).refund).toBe(COSTS.station);
+    expect(unwrap(world.undo()).refund).toBe(world.price(COSTS.station));
     expect(world.stations.size).toBe(0);
     expect(world.stationOf.every((s) => s === -1)).toBe(true);
-    expect(unwrap(world.undo()).refund).toBe(COSTS.signal);
+    expect(unwrap(world.undo()).refund).toBe(world.price(COSTS.signal));
     expect(world.signals.size).toBe(0);
     unwrap(world.undo());
     expect(snapshot(world)).toEqual(before);
@@ -68,7 +68,7 @@ describe("undo", () => {
     unwrap(world.placeStation(4, 10, "x"));
     const money = world.money!;
     unwrap(world.placeBusiness(4, 8, "shop"));
-    expect(unwrap(world.undo()).refund).toBe(BUSINESSES.shop.price);
+    expect(unwrap(world.undo()).refund).toBe(world.price(BUSINESSES.shop.price));
     expect(world.money).toBe(money);
     expect(world.businesses).toEqual([]);
     expect(world.businessOf.every((b) => b === -1)).toBe(true);

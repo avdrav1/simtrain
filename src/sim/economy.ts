@@ -137,6 +137,21 @@ export const LOAN_INTEREST_PER_DAY = 0.01;
 export const RED_MIDNIGHTS_TO_BANKRUPTCY = 2;
 
 /**
+ * Everything the company pays (building, trains, upgrades, businesses, running costs, repairs and
+ * upkeep) costs this share of its list price in Year 1, a tenth of the list price more each year
+ * after, up to PRICE_LEVEL_MAX: cheap while the towns are small, dearer as they grow. Fares, freight
+ * pay and contract bonuses don't change; neither do loans.
+ */
+export const PRICE_LEVEL_START = 0.5;
+export const PRICE_LEVEL_PER_YEAR = 0.1;
+export const PRICE_LEVEL_MAX = 1.5;
+
+/** The share of list prices everything costs in `year` (from 1): 50% in Year 1, list prices in Year 6, at most 150%. */
+export function priceLevel(year: number): number {
+  return Math.min(PRICE_LEVEL_MAX, Math.round((PRICE_LEVEL_START + PRICE_LEVEL_PER_YEAR * (year - 1)) * 100) / 100);
+}
+
+/**
  * A town's service rating runs from 0 to 1. Each hour with any riders served or lost, it moves this
  * share of the way towards that hour's score: the share served, less up to half for long waits.
  */

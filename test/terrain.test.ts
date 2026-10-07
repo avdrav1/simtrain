@@ -24,7 +24,7 @@ describe("tunnels", () => {
     const world = ridge();
     const path = World.trackPath(10, 5, 20, 5);
     // 10 connections: 4 into or through the mountain, 6 on open ground.
-    expect(world.trackCost(path)).toBe(4 * COSTS.tunnel + 6 * COSTS.track);
+    expect(world.trackCost(path)).toBe(4 * world.price(COSTS.tunnel) + 6 * world.price(COSTS.track));
     unwrap(world.layTrack(path));
     expect(world.track[world.index(15, 5)]).not.toBe(0);
   });
@@ -53,7 +53,9 @@ describe("tunnels", () => {
     expect(through).toBe(true);
     expect(train.stats.yesterday.trips).toBeGreaterThan(0);
     // 21 tiles of track, 3 of them in the tunnel, and two stations.
-    expect(world.ledger.yesterday.upkeep).toBe(18 * UPKEEP_PER_TRACK_TILE + 3 * UPKEEP_PER_TUNNEL_TILE + 2 * UPKEEP_PER_STATION);
+    expect(world.ledger.yesterday.upkeep).toBe(
+      Math.round((18 * UPKEEP_PER_TRACK_TILE + 3 * UPKEEP_PER_TUNNEL_TILE + 2 * UPKEEP_PER_STATION) * world.priceLevel()),
+    );
   });
 });
 
@@ -62,11 +64,13 @@ describe("rough ground", () => {
     const row = (x: number) => 2 * 30 + x;
     const world = ridge({ [row(2)]: "hill", [row(3)]: "rock", [row(4)]: "marsh" });
     const path = World.trackPath(1, 2, 6, 2);
-    expect(world.trackCost(path)).toBe(5 * COSTS.track + ROUGH_GROUND.hill! + ROUGH_GROUND.rock! + ROUGH_GROUND.marsh!);
+    expect(world.trackCost(path)).toBe(
+      5 * world.price(COSTS.track) + world.price(ROUGH_GROUND.hill!) + world.price(ROUGH_GROUND.rock!) + world.price(ROUGH_GROUND.marsh!),
+    );
     unwrap(world.layTrack(path));
     world.time = MINUTES_PER_DAY - 0.5;
     world.step(0.5);
-    expect(world.ledger.yesterday.upkeep).toBe(6 * UPKEEP_PER_TRACK_TILE + UPKEEP_MARSH_EXTRA);
+    expect(world.ledger.yesterday.upkeep).toBe(Math.round((6 * UPKEEP_PER_TRACK_TILE + UPKEEP_MARSH_EXTRA) * world.priceLevel()));
   });
 
   it("takes no houses or businesses on mountain or marsh", () => {

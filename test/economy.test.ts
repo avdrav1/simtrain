@@ -116,7 +116,8 @@ describe("money", () => {
     unwrap(world.setTimetable(busy.id, [{ stationId: a.id, dwell: 0, departures: [] }]));
     expect(idle.status).toBe("idle");
     run(world, 60);
-    expect(world.ledger.today.running).toBe(runningCost(2));
+    expect(world.ledger.today.running).toBe(world.runningPrice(2));
+    expect(world.runningPrice(2)).toBe(Math.round(runningCost(2) * world.priceLevel()));
   });
 
   it("closes the day at midnight: upkeep, interest, and yesterday's books", () => {
@@ -125,7 +126,8 @@ describe("money", () => {
     const tiles = [...world.track].filter((m) => m !== 0).length;
     world.time = MINUTES_PER_DAY - 0.25;
     run(world, 0.25);
-    expect(world.ledger.yesterday.upkeep).toBe(tiles * UPKEEP_PER_TRACK_TILE + 2 * UPKEEP_PER_STATION);
+    // Upkeep is charged at the year's price level; interest is not.
+    expect(world.ledger.yesterday.upkeep).toBe(Math.round((tiles * UPKEEP_PER_TRACK_TILE + 2 * UPKEEP_PER_STATION) * world.priceLevel()));
     expect(world.ledger.yesterday.interest).toBe(LOAN_STEP / 100);
     expect(world.ledger.today.upkeep).toBe(0);
   });

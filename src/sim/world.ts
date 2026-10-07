@@ -58,6 +58,7 @@ import {
   addLedger,
   emptyTrainYear,
   operatingProfit,
+  priceLevel,
 } from "./economy";
 import {
   BUILD_INTERVAL,
@@ -155,7 +156,7 @@ export const CATCHMENT = 4;
 /** Factories keep this far (Chebyshev) from town centres, so no station both serves a town and collects from a factory. */
 export const FACTORY_TOWN_GAP = CATCHMENT + FACTORY_CATCHMENT + 3;
 
-/** Construction prices, in whole dollars. */
+/** Construction list prices, in whole dollars: what they cost is these at the year's price level (World.price). */
 export const COSTS = {
   /** Per new tile-to-tile connection; re-laying existing track is free. */
   track: 5_000,
@@ -178,14 +179,10 @@ export const ROUGH_GROUND: Partial<Record<Terrain, number>> = { hill: 4_000, roc
 /** What each of the spans that need a straight run of their own is called. */
 const SPAN: Partial<Record<Terrain, "bridge" | "tunnel">> = { water: "bridge", mountain: "tunnel" };
 
-/** Price of a train of `cars` cars of `model` (a Local unless said). */
+/** List price of a train of `cars` cars of `model` (a Local unless said); what it costs is this at the year's price level (World.trainPrice). */
 export function trainCost(cars: number, model: ModelId = "local"): number {
   const m = MODELS[model];
   return m.price + m.pricePerCar * cars;
-}
-
-export function trainRefund(cars: number, model: ModelId = "local"): number {
-  return Math.floor(trainCost(cars, model) * COSTS.trainRefund);
 }
 
 export interface Station {
@@ -500,6 +497,36 @@ export class World implements TrainWorld {
   }
 
   // ---- money ----
+
+  /** The share of list prices everything the company pays costs now (see priceLevel): it rises each January. */
+  priceLevel(): number {
+    return priceLevel(yearOf(this.time));
+  }
+
+  /** A list price at this year's price level, in whole dollars. */
+  price(list: number): number {
+    return Math.round(list * this.priceLevel());
+  }
+
+  /** What a new train of `cars` cars of `model` costs this year. */
+  trainPrice(cars: number, model: ModelId = "local"): number {
+    return this.price(trainCost(cars, model));
+  }
+
+  /** What a train of `cars` cars of `model` sells back for this year: COSTS.trainRefund of a new one's price. */
+  trainResale(cars: number, model: ModelId = "local"): number {
+    return Math.floor(this.trainPrice(cars, model) * COSTS.trainRefund);
+  }
+
+  /** What a new train of `cars` cars of `model` costs an hour to run this year, with the run's cards. */
+  runningPrice(cars: number, model: ModelId = "local"): number {
+    return Math.round(runningCost(cars, model) * this.mods().running * this.priceLevel());
+  }
+
+  /** What `train` costs an hour to run now (or at price `level`): its runningPrice, more as it wears (see wear.ts). */
+  trainRunning(train: Train, level = this.priceLevel()): number {
+    return Math.round(runningCost(train.cars, train.model) * wearFactor(ageYears(train.builtAt, this.time)) * this.mods().running * level);
+  }
 
   /** Why `cost` cannot be paid, or null if it can. */
   private unaffordable(cost: number): string | null {
@@ -848,7 +875,7 @@ export class World implements TrainWorld {
     }
     const station = this.businessStation(tiles);
     if (!station || station.townId === null) return `Businesses go within ${BUSINESS_REACH} tiles of one of your passenger stations in a town`;
-    return this.unaffordable(BUSINESSES[kind].price);
+    return this.unaffordable(this.price(BUSINESSES[kind].price));
   }
 
   placeBusiness(x: number, y: number, kind: BusinessKind): Result<Business> {
@@ -874,12 +901,13 @@ export class World implements TrainWorld {
       if (this.terrain[tile] === "forest") this.terrain[tile] = "grass";
     }
     this.businesses.push(business);
-    this.spend(BUSINESSES[kind].price);
+    const price = this.price(BUSINESSES[kind].price);
+    this.spend(price);
     this.version++;
     this.buildingsVersion++;
     this.remember({
       label: `the ${BUSINESSES[kind].name.toLowerCase()}`,
-      cost: BUSINESSES[kind].price,
+      cost: price,
       gone: () => !this.businesses.includes(business),
       check: () => null,
       revert: () => {
@@ -890,11 +918,11 @@ export class World implements TrainWorld {
     return ok(business);
   }
 
-  /** What a business would sell for now: its price, by how its town has grown and is served since. */
+  /** What a business would sell for now: its price at this year's prices, by how its town has grown and is served since. */
   businessValue(business: Business): number {
     const town = this.towns.find((t) => t.id === business.townId);
-    if (!town) return Math.round(BUSINESSES[business.kind].price * 0.6);
-    return saleValue(business.kind, this.population(town), business.boughtPopulation, serviceOf(town.rating));
+    if (!town) return this.price(BUSINESSES[business.kind].price * 0.6);
+    return this.price(saleValue(business.kind, this.population(town), business.boughtPopulation, serviceOf(town.rating)));
   }
 
   /** Sells a business for its value and clears its land. Returns what it fetched (nothing where there is no money). */
@@ -935,7 +963,7 @@ export class World implements TrainWorld {
         serviceOf(town?.rating ?? null),
         station ? sharing.get(`${station.id}:${business.kind}`) : 1,
       );
-      const net = this.money === null ? 0 : income - BUSINESSES[business.kind].upkeep;
+      const net = this.money === null ? 0 : income - this.price(BUSINESSES[business.kind].upkeep);
       if (this.money !== null) {
         this.money += net;
         this.ledger.today.business += net;
@@ -965,7 +993,7 @@ export class World implements TrainWorld {
     return path;
   }
 
-  /** Price of laying `path`: only connections that do not exist yet, plus any woods cleared for them. */
+  /** Price of laying `path` at this year's prices: only connections that do not exist yet, plus any woods cleared for them. */
   trackCost(path: ReadonlyArray<readonly [number, number]>): number {
     let cost = 0;
     const cleared = new Set<number>();
@@ -977,12 +1005,12 @@ export class World implements TrainWorld {
       const d = dirBetween(ax, ay, bx, by);
       if (a < 0 || b < 0 || d === null || (this.track[a]! & bit(d)) !== 0) continue;
       const span = SPAN[this.terrain[a]!] ?? SPAN[this.terrain[b]!];
-      cost += span === "bridge" ? COSTS.bridge : span === "tunnel" ? COSTS.tunnel : COSTS.track;
+      cost += this.price(span === "bridge" ? COSTS.bridge : span === "tunnel" ? COSTS.tunnel : COSTS.track);
       for (const t of [a, b]) if (this.terrain[t] !== "grass") cleared.add(t);
     }
     // Each tile of forest cleared or rough ground worked once, however many connections it gets.
     let extra = 0;
-    for (const t of cleared) extra += this.terrain[t] === "forest" ? COSTS.clearing : (ROUGH_GROUND[this.terrain[t]!] ?? 0);
+    for (const t of cleared) extra += this.price(this.terrain[t] === "forest" ? COSTS.clearing : (ROUGH_GROUND[this.terrain[t]!] ?? 0));
     return cost + extra;
   }
 
@@ -1095,7 +1123,7 @@ export class World implements TrainWorld {
 
   /** Why a station centred on (x,y) cannot be built; `yard` null for a passenger station, else the side of its freight yard. */
   checkStation(x: number, y: number, axis: Axis, yard: Dir | null = null, railway = false): string | null {
-    return this.stationSiteReason(x, y, axis, yard, railway) ?? this.unaffordable(yard === null ? COSTS.station : COSTS.freightStation);
+    return this.stationSiteReason(x, y, axis, yard, railway) ?? this.unaffordable(this.price(yard === null ? COSTS.station : COSTS.freightStation));
   }
 
   /** Why a station centred on (x,y) cannot go there, whatever it costs. */
@@ -1170,7 +1198,7 @@ export class World implements TrainWorld {
     if (!railway) {
       this.remember({
         label: station.name,
-        cost: kind === "freight" ? COSTS.freightStation : COSTS.station,
+        cost: this.price(kind === "freight" ? COSTS.freightStation : COSTS.station),
         gone: () => !this.stations.has(station.id),
         check: () => {
           if (station.tiles.some((t) => this.trainOnTile(t))) return `A train is standing in ${station.name}`;
@@ -1215,7 +1243,7 @@ export class World implements TrainWorld {
       if (this.terrain[tile] === "forest") this.terrain[tile] = "grass";
     }
     this.stations.set(station.id, station);
-    this.spend(station.kind === "freight" ? COSTS.freightStation : COSTS.station);
+    this.spend(this.price(station.kind === "freight" ? COSTS.freightStation : COSTS.station));
     this.version++;
     return station;
   }
@@ -1271,9 +1299,10 @@ export class World implements TrainWorld {
     if (!station || station.kind !== "passenger" || station.exit !== null || this.onMainLine(station)) return fail("Only a passenger station of yours can be upgraded");
     const next = STATION_UPGRADES[station.level];
     if (!next) return fail("This station has every upgrade");
-    const why = this.unaffordable(next.cost);
+    const cost = this.price(next.cost);
+    const why = this.unaffordable(cost);
     if (why) return fail(why);
-    this.spend(next.cost);
+    this.spend(cost);
     station.level++;
     this.version++;
     return ok(station.level);
@@ -1345,7 +1374,7 @@ export class World implements TrainWorld {
     if (this.stationOf[tile] !== -1) return "A platform end works as a signal already; put this on the line beside it";
     if (this.terrain[tile] === "water") return "Signals go on land, not on a bridge";
     if (this.terrain[tile] === "mountain") return "Signals go on open land, not in a tunnel";
-    return this.unaffordable(COSTS.signal);
+    return this.unaffordable(this.price(COSTS.signal));
   }
 
   placeSignal(x: number, y: number): Result {
@@ -1353,11 +1382,12 @@ export class World implements TrainWorld {
     if (reason) return fail(reason);
     const tile = this.index(x, y);
     this.signals.add(tile);
-    this.spend(COSTS.signal);
+    const cost = this.price(COSTS.signal);
+    this.spend(cost);
     this.version++;
     this.remember({
       label: "a signal",
-      cost: COSTS.signal,
+      cost,
       gone: () => !this.signals.has(tile),
       check: () => null,
       revert: () => this.signals.delete(tile),
@@ -1617,7 +1647,7 @@ export class World implements TrainWorld {
     const why = this.modelReason(model, kind);
     if (why) return why;
     if (station.tiles.some((t) => this.trainOnTile(t))) return `${station.name} already has a train in it`;
-    return this.unaffordable(trainCost(cars, model));
+    return this.unaffordable(this.trainPrice(cars, model));
   }
 
   /** Why a train of `kind` can't be a `model`, or null if it can. */
@@ -1640,10 +1670,11 @@ export class World implements TrainWorld {
     const id = this.nextTrainId;
     const station = this.stations.get(stationId)!;
     const train = this.placeTrain(station, cars, kind, TRAIN_COLORS[(id - 1) % TRAIN_COLORS.length]!, model);
-    this.spend(trainCost(cars, model));
+    const cost = this.trainPrice(cars, model);
+    this.spend(cost);
     this.remember({
       label: train.name,
-      cost: trainCost(cars, model),
+      cost,
       gone: () => !this.trains.includes(train),
       check: () => {
         // Only while it is still where it was put, before it has carried anything.
@@ -1674,15 +1705,15 @@ export class World implements TrainWorld {
     const holds = MODELS[model].perCar * train.cars;
     const aboard = train.kind === "passenger" ? this.ridersAboard(train) : train.cargo;
     if (aboard > holds) return fail(`${aboard} ${train.kind === "passenger" ? "riders are" : "t is"} aboard; a ${MODELS[model].name} holds ${holds}`);
-    return ok(trainCost(train.cars, model) - trainRefund(train.cars, train.model));
+    return ok(this.trainPrice(train.cars, model) - this.trainResale(train.cars, train.model));
   }
 
-  /** What overhauling a train costs: OVERHAUL_SHARE of its price (nothing where building is free). */
+  /** What overhauling a train costs: OVERHAUL_SHARE of its price this year (nothing where building is free). */
   overhaulCost(trainId: number): Result<number> {
     const train = this.trains.find((t) => t.id === trainId);
     if (!train) return fail("No such train");
     if (train.railway) return fail(`${train.name} belongs to the railway`);
-    return ok(this.money === null ? 0 : Math.round(trainCost(train.cars, train.model) * OVERHAUL_SHARE));
+    return ok(this.money === null ? 0 : Math.round(this.trainPrice(train.cars, train.model) * OVERHAUL_SHARE));
   }
 
   /** Makes a train good as new: no wear, and repaired at once if it has broken down. */
@@ -1742,13 +1773,13 @@ export class World implements TrainWorld {
     return train;
   }
 
-  /** Removes a train, refunding part of its price. */
+  /** Removes a train, refunding part of what one like it costs this year. */
   removeTrain(id: number): Result<number> {
     const i = this.trains.findIndex((t) => t.id === id);
     if (i < 0) return fail("No such train");
     if (this.trains[i]!.railway) return fail(`${this.trains[i]!.name} belongs to the railway`);
     const [train] = this.trains.splice(i, 1);
-    const refund = this.money === null ? 0 : trainRefund(train!.cars, train!.model);
+    const refund = this.money === null ? 0 : this.trainResale(train!.cars, train!.model);
     this.spend(-refund);
     this.version++;
     return ok(refund);
@@ -2549,14 +2580,15 @@ export class World implements TrainWorld {
         train.brokenUntil = at + BREAKDOWN_MINUTES;
         train.stats.today.breakdowns++;
         if (this.money !== null) {
-          const repair = Math.round(trainCost(train.cars, train.model) * REPAIR_SHARE);
+          const repair = Math.round(this.trainPrice(train.cars, train.model) * REPAIR_SHARE);
           this.charge("running", repair);
           train.stats.today.running += repair;
         }
         this.version++;
       }
       if (this.money === null) continue;
-      const cost = Math.round(runningCost(train.cars, train.model) * wearFactor(age) * this.mods().running);
+      // For the hour just gone, at its prices.
+      const cost = this.trainRunning(train, priceLevel(yearOf(at - 1)));
       this.charge("running", cost);
       train.stats.today.running += cost;
     }
@@ -2640,6 +2672,8 @@ export class World implements TrainWorld {
       const stationUpkeep = [...this.stations.values()]
         .filter((s) => !this.onMainLine(s))
         .reduce((sum, s) => sum + UPKEEP_PER_STATION + (s.level > 0 ? STATION_UPGRADES[s.level - 1]!.upkeep : 0), 0);
+      // At the prices of the day being closed: December's are last year's.
+      const level = priceLevel(yearOf(at - 1));
       this.charge(
         "upkeep",
         Math.round(
@@ -2648,7 +2682,8 @@ export class World implements TrainWorld {
             tunnelTiles * UPKEEP_PER_TUNNEL_TILE +
             marshTiles * UPKEEP_MARSH_EXTRA +
             stationUpkeep) *
-            this.mods().upkeep,
+            this.mods().upkeep *
+            level,
         ),
       );
       this.charge("interest", Math.ceil(this.loan * LOAN_INTEREST_PER_DAY));
@@ -2784,6 +2819,12 @@ export class World implements TrainWorld {
     for (const town of this.towns) this.yearStartPopulation[town.id] = this.population(town);
     this.yearTargets = null;
     this.setYearTargets();
+    if (this.money !== null && priceLevel(year + 1) > priceLevel(year)) {
+      this.announce(
+        `Prices go up for Year ${year + 1}: building, trains, running costs and upkeep now cost ${Math.round(priceLevel(year + 1) * 100)}% of full price`,
+        "info",
+      );
+    }
     const run = this.run;
     if (run?.status === "playing") {
       const met = targets.filter((t) => t.met).length;
@@ -2809,7 +2850,7 @@ export class World implements TrainWorld {
   netWorth(): number | null {
     if (this.money === null) return null;
     const businesses = this.businesses.reduce((sum, b) => sum + this.businessValue(b), 0);
-    const trains = this.trains.filter((t) => !t.railway).reduce((sum, t) => sum + trainRefund(t.cars, t.model), 0);
+    const trains = this.trains.filter((t) => !t.railway).reduce((sum, t) => sum + this.trainResale(t.cars, t.model), 0);
     return this.money + businesses + trains - this.loan;
   }
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CORPORATE_TAX, addLedger, emptyLedger, operatingProfit } from "../src/sim/economy";
 import { deserializeWorld, serializeWorld } from "../src/sim/save";
 import { MINUTES_PER_DAY, YEAR_DAYS, dayName, formatDateTime } from "../src/sim/time";
-import { World, trainRefund } from "../src/sim/world";
+import { World } from "../src/sim/world";
 
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
   if (!result.ok) throw new Error(result.reason);
@@ -81,7 +81,7 @@ describe("closing the year", () => {
     const report = world.years[0]!;
     const businesses = world.businesses.reduce((s, b) => s + world.businessValue(b), 0);
     expect(report.businessValue).toBe(businesses);
-    expect(report.netWorth).toBe(world.money! + businesses + trainRefund(train.cars, train.model) - world.loan);
+    expect(report.netWorth).toBe(world.money! + businesses + world.trainResale(train.cars, train.model) - world.loan);
   });
 
   it("names the best and weakest lines and the town that grew most", () => {

@@ -12,8 +12,6 @@ import {
   type StopInput,
   TRAIN_COLORS,
   type World,
-  trainCost,
-  trainRefund,
 } from "../sim/world";
 import { COACH_RIDERS, eventTitle, eventUntil, factoryOutput } from "../sim/events";
 import { CONTRACT_FORFEIT, inBusiness, requestProgress, requestTerms, requestTitle } from "../sim/requests";
@@ -25,6 +23,9 @@ import {
   LOAN_STEP,
   type Ledger,
   PATIENCE,
+  PRICE_LEVEL_MAX,
+  PRICE_LEVEL_PER_YEAR,
+  PRICE_LEVEL_START,
   STATION_UPGRADES,
   SEATS_PER_CAR,
   SHRINK_AFTER,
@@ -33,7 +34,7 @@ import {
   type YearReport,
   addLedger,
   operatingProfit,
-  runningCost,
+  priceLevel,
   serviceOf,
 } from "../sim/economy";
 import { MAP_SIZES, type MapSize, SHOWCASE_FUNDS, buildFirstLine } from "../sim/scenario";
@@ -255,6 +256,8 @@ export class Hud {
   /** The last day's numbers the pill was shown for, by DaySnapshot.day. */
   private seenDay: number;
   private daySummaryTimer = 0;
+  /** The price level the business list was priced at, so it is priced again when prices rise. */
+  private pricedAt = -1;
   /** The replay playing, with the bar over the map and the cover that keeps input off it; null when none is. */
   private replay: { replay: Replay; label: string; block: HTMLElement; bar: HTMLElement; caption: HTMLElement } | null = null;
 
@@ -298,7 +301,7 @@ export class Hud {
     this.businessSelect = el(
       "select",
       { title: "Kind of business", onchange: () => (ui.businessKind = this.businessSelect.value as BusinessKind) },
-      BUSINESS_KINDS.map((k) => el("option", { value: k }, [`${BUSINESSES[k].name} ${formatMoney(BUSINESSES[k].price)}`])),
+      BUSINESS_KINDS.map((k) => el("option", { value: k })),
     );
     this.businessSelect.value = ui.businessKind;
     this.carsSelect = el(
@@ -845,6 +848,8 @@ export class Hud {
     const depot = depotStop ? this.world.stations.get(depotStop.stationId) : undefined;
     const more = (summary: string, paragraphs: string[]) =>
       el("details", {}, [el("summary", {}, [summary]), ...paragraphs.map((p) => el("p", {}, [p]))]);
+    const price = (list: number) => formatMoney(this.world.price(list));
+    const level = Math.round(this.world.priceLevel() * 100);
     this.openModal(
       "How to play",
       [
@@ -872,15 +877,16 @@ export class Hud {
           "Each town has a service rating. Good service lets it grow at full pace with materials, fair at half pace, and poor not at all; poor service for long and it starts to shrink. Tap a town's houses to see how it is doing. Not every home is lived in: good service and trains to more towns fill a town up, poor service empties it.",
         ]),
         more("Money", [
-          `${goal ? `You have ${formatMoney(goal.startingFunds)}: about enough for a first line and a train, so the fares have to pay for the rest. ` : ""} Track costs ${formatMoney(COSTS.track)} a tile (+${formatMoney(COSTS.clearing)} to clear woods; bridges ${formatMoney(COSTS.bridge)} a span), passenger stations ${formatMoney(COSTS.station)}, freight stations ${formatMoney(COSTS.freightStation)}, a 1-car train ${formatMoney(trainCost(1))}. Removing a train refunds half its price; demolition refunds nothing.`,
-          `Running a train costs ${formatMoney(runningCost(1))} an hour for one car, more for longer ones; track and stations cost upkeep every midnight. Towns pay for the materials you deliver. Borrow from Finances (tap your money) if you need to. Two midnights in a row in the red and the company is bankrupt.`,
+          `${goal ? `You have ${formatMoney(goal.startingFunds)}: about enough for a first line and a train, so the fares have to pay for the rest. ` : ""} This year track costs ${price(COSTS.track)} a tile (+${price(COSTS.clearing)} to clear woods; bridges ${price(COSTS.bridge)} a span), passenger stations ${price(COSTS.station)}, freight stations ${price(COSTS.freightStation)}, a 1-car train ${formatMoney(this.world.trainPrice(1))}. Removing a train refunds half what a new one costs; demolition refunds nothing.`,
+          `Running a 1-car train costs ${formatMoney(this.world.runningPrice(1, "local"))} an hour this year, more for longer ones; track and stations cost upkeep every midnight. Towns pay for the materials you deliver. Borrow from Finances (tap your money) if you need to. Two midnights in a row in the red and the company is bankrupt.`,
+          `Prices rise every January. In Year 1 everything you pay (building, trains, upgrades, businesses, running costs and upkeep) costs ${Math.round(PRICE_LEVEL_START * 100)}% of full price, then ${Math.round(PRICE_LEVEL_PER_YEAR * 100)}% of full price more each year: full price in Year 6, and at most ${Math.round(PRICE_LEVEL_MAX * 100)}%. Fares, freight pay and contract bonuses stay the same, so lines that pay early on need bigger towns to keep paying. Prices this year: ${level}% of full price.`,
         ]),
         more("Wear and overhauls", [
           "Trains wear out. Each full year of age puts their running costs up, and older trains break down more often: a broken-down train stands where it is for an hour and a half, holding up the line behind it, and the repair costs money. A train's panel shows its age and reliability; an overhaul (Tools tab) makes it as good as new, and changing its model gives you a new train.",
         ]),
         more("Signals and passing loops", [
           "A train waits before a stretch of single track while another train is on it, so trains never meet head-on. Build a passing loop, a second track beside the line, longer than your trains, and trains going opposite ways wait at the loop and pass there. Two trains sharing a line with nowhere to pass get stuck waiting for each other: tap one and Back up, and build a loop.",
-          `A signal (${formatMoney(COSTS.signal)}) on a straight piece of your track holds a train while the track beyond it has another train on it. Put signals along a long stretch and trains going the same way can follow each other along it.`,
+          `A signal (${price(COSTS.signal)} this year) on a straight piece of your track holds a train while the track beyond it has another train on it. Put signals along a long stretch and trains going the same way can follow each other along it.`,
         ]),
         more("Train models", [
           "Pick a model next to the kind with the Train tool: the Local, the roomy Commuter (from February), the fast Express (from March); for freight the Hauler and the Heavy hauler (from April). A train's panel can change its model while it stands at a platform.",
@@ -889,9 +895,9 @@ export class Hud {
           "The Business tool buys a shop, hotel or office on open land near one of your passenger stations (shaded gold). They earn from the riders getting off there, cost upkeep every hour, and are worth more as the town grows. Sell one from its panel or by bulldozing it.",
         ]),
         more("Bridges, tunnels and rough ground", [
-          `Drag track straight across water, from bank to bank, for a bridge at ${formatMoney(COSTS.bridge)} a span. It can't turn or branch on the water. Some maps have a town on an island; Island town in New game… asks for one.`,
-          `Mountains take a tunnel: drag track straight through, from open ground to open ground, at ${formatMoney(COSTS.tunnel)} a tile. Nothing else can be built on a mountain.`,
-          `Hills (light green mounds), rocky ground (grey stones) and marsh (dark, with reeds) cost extra to lay track over: ${formatMoney(ROUGH_GROUND.hill!)}, ${formatMoney(ROUGH_GROUND.rock!)} and ${formatMoney(ROUGH_GROUND.marsh!)} a tile. Marsh also costs more to keep, and towns won't build on it.`,
+          `Drag track straight across water, from bank to bank, for a bridge at ${price(COSTS.bridge)} a span this year. It can't turn or branch on the water. Some maps have a town on an island; Island town in New game… asks for one.`,
+          `Mountains take a tunnel: drag track straight through, from open ground to open ground, at ${price(COSTS.tunnel)} a tile this year. Nothing else can be built on a mountain.`,
+          `Hills (light green mounds), rocky ground (grey stones) and marsh (dark, with reeds) cost extra to lay track over: ${price(ROUGH_GROUND.hill!)}, ${price(ROUGH_GROUND.rock!)} and ${price(ROUGH_GROUND.marsh!)} a tile this year. Marsh also costs more to keep, and towns won't build on it.`,
         ]),
         more("Years and tax", [
           "Each game day counts as a month. At the end of December the year's books close: a report shows how you did, and 30% of a profitable year's running profit goes in tax. Finances shows the year so far and past years.",
@@ -1018,7 +1024,7 @@ export class Hud {
     const tips: Partial<Record<Tool, { title: string; text: string; target: () => HTMLElement[] }>> = {
       signal: {
         title: "Signals",
-        text: `A signal (${formatMoney(COSTS.signal)}) goes on a straight piece of your track and holds a train while the track beyond has another train on it. Put signals along a long stretch of single track and trains going the same way can follow each other along it.`,
+        text: `A signal (${formatMoney(this.world.price(COSTS.signal))}) goes on a straight piece of your track and holds a train while the track beyond has another train on it. Put signals along a long stretch of single track and trains going the same way can follow each other along it.`,
         target: () => [this.toolButtons.get("signal")!],
       },
       business: {
@@ -1711,6 +1717,15 @@ export class Hud {
     this.turnButton.hidden = this.ui.tool !== "station";
     this.stationKindSelect.hidden = this.ui.tool !== "station";
     this.businessSelect.hidden = this.ui.tool !== "business";
+    // The business list shows this year's prices.
+    const level = this.world.priceLevel();
+    if (level !== this.pricedAt) {
+      this.pricedAt = level;
+      for (const option of this.businessSelect.options) {
+        const type = BUSINESSES[option.value as BusinessKind];
+        option.textContent = `${type.name} ${formatMoney(this.world.price(type.price))}`;
+      }
+    }
     if (this.stationKindSelect.value !== this.ui.stationKind) this.stationKindSelect.value = this.ui.stationKind;
     if (this.kindSelect.value !== this.ui.trainKind) this.kindSelect.value = this.ui.trainKind;
     this.carsSelect.hidden = this.ui.tool !== "train";
@@ -2185,7 +2200,7 @@ export class Hud {
         modelSummary(MODELS[train.model], train.cars),
         this.world.money === null
           ? ""
-          : `, ${formatMoney(Math.round(runningCost(train.cars, train.model) * wearFactor(ageYears(train.builtAt, this.world.time)) * this.world.mods().running))} an hour to run`,
+          : `, ${formatMoney(this.world.trainRunning(train))} an hour to run`,
       ]),
       condition,
       status,
@@ -2249,7 +2264,7 @@ export class Hud {
             if (result.ok && this.world.money !== null) this.controller.say(`${train.name} sold for ${formatMoney(result.value)}`);
             this.controller.select(null);
           },
-        }, [this.world.money === null ? "Remove train" : `Sell train (${formatMoney(trainRefund(train.cars, train.model))})`]),
+        }, [this.world.money === null ? "Remove train" : `Sell train (${formatMoney(this.world.trainResale(train.cars, train.model))})`]),
       ]),
     ];
     // A train without a working timetable opens on it, where the next thing to do is.
@@ -2346,7 +2361,7 @@ export class Hud {
 
   /** Buys another train like `train` on its line, the same way round or the other way from the far end. */
   private copyButton(train: Train, opposite: boolean): HTMLButtonElement {
-    const price = this.world.money === null ? "" : ` (${formatMoney(trainCost(train.cars, train.model))})`;
+    const price = this.world.money === null ? "" : ` (${formatMoney(this.world.trainPrice(train.cars, train.model))})`;
     return el("button", {
       title: opposite
         ? "Another train like this one, starting from the far end and running the other way: with a passing loop, the two pass each other"
@@ -2500,7 +2515,7 @@ export class Hud {
     ];
     const next = STATION_UPGRADES[level];
     if (next) {
-      const price = this.world.money === null ? "" : `: ${formatMoney(next.cost)}, ${formatMoney(next.upkeep)} a day`;
+      const price = this.world.money === null ? "" : `: ${formatMoney(this.world.price(next.cost))}, ${formatMoney(this.world.price(next.upkeep))} a day`;
       out.push(
         el("button", {
           className: "upgrade",
@@ -2629,6 +2644,7 @@ export class Hud {
       el("p", { className: "hint" }, [
         `Trains cost money every hour they run; track and stations cost upkeep at midnight. ${world.unlimitedMoney ? "Unlimited money is on: nothing is refused and the company can't go bankrupt, however far into the red." : "Two midnights in a row in the red and the company is bankrupt."} Each game day is a month: at the end of December the year's books close and ${Math.round(world.taxRate() * 100)}% of a year's running profit is paid in tax.`,
       ]),
+      el("p", { className: "hint price-level" }, [priceLevelText(world)]),
       loanLine,
       el("div", { className: "actions" }, [
         el("button", { onclick: act(() => world.takeLoan()) }, [`Borrow ${formatMoney(LOAN_STEP)}`]),
@@ -3267,8 +3283,8 @@ export class Hud {
       facts.textContent =
         world.money === null
           ? "Building is free here, so it earns nothing"
-          : `Last hour ${formatMoney(business.lastHour)} · today ${formatMoney(business.earnedToday)} · yesterday ${formatMoney(business.earnedYesterday)}, after ${formatMoney(type.upkeep)} an hour upkeep`;
-      value.textContent = world.money === null ? "" : `Worth ${formatMoney(world.businessValue(business))} (bought for ${formatMoney(type.price)})`;
+          : `Last hour ${formatMoney(business.lastHour)} · today ${formatMoney(business.earnedToday)} · yesterday ${formatMoney(business.earnedYesterday)}, after ${formatMoney(world.price(type.upkeep))} an hour upkeep`;
+      value.textContent = world.money === null ? "" : `Worth ${formatMoney(world.businessValue(business))}; a new one costs ${formatMoney(world.price(type.price))} this year`;
     };
     this.panel.append(
       el("h2", {}, [`${type.name}${town ? ` in ${town.name}` : ""}`]),
@@ -3323,6 +3339,15 @@ export class Hud {
 /** " Your best: $4,200,000." after a run's description, or nothing before the first. */
 function bestText(best: number | null): string {
   return best === null ? "" : ` Your best: ${formatMoney(best)}.`;
+}
+
+/** "Prices this year: 50% of full price, 60% from Year 2…": the price level, for Finances. */
+function priceLevelText(world: World): string {
+  const year = yearOf(world.time);
+  const now = Math.round(priceLevel(year) * 100);
+  const next = Math.round(priceLevel(year + 1) * 100);
+  const rise = next > now ? `, ${next}% from Year ${year + 1}` : ", as high as they go";
+  return `Prices this year: ${now}% of full price${rise}. Building, trains, running costs and upkeep get dearer each January until ${Math.round(PRICE_LEVEL_MAX * 100)}%; fares, freight pay and contract bonuses stay the same.`;
 }
 
 /** "You placed 3rd of 41 completed today (97 played).", or how many played for a run that was lost. */

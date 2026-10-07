@@ -2,8 +2,7 @@ import { toGrid, toScreen } from "../render/iso";
 import type { Overlay, Renderer } from "../render/renderer";
 import { type Dir, E, N, S, W } from "../sim/dir";
 import { CAR_LENGTH, type TrainKind, pointBehindHead } from "../sim/train";
-import { type Axis, COSTS, ROUGH_GROUND, World, trainCost } from "../sim/world";
-import { runningCost } from "../sim/economy";
+import { type Axis, COSTS, ROUGH_GROUND, World } from "../sim/world";
 import { DISTRICT_RADIUS } from "../sim/growth";
 import { MODELS, type ModelId, modelSummary } from "../sim/models";
 import { BUSINESSES, type BusinessKind } from "../sim/business";
@@ -230,7 +229,7 @@ export class Controller {
     const world = this.world;
     switch (this.ui.tool) {
       case "track": {
-        hint = `Track ${formatMoney(COSTS.track)} a tile, +${formatMoney(COSTS.clearing)} to clear woods, more over hills, rock and marsh; bridges ${formatMoney(COSTS.bridge)} a span across water, tunnels ${formatMoney(COSTS.tunnel)} a tile through mountains`;
+        hint = `Track ${formatMoney(world.price(COSTS.track))} a tile, +${formatMoney(world.price(COSTS.clearing))} to clear woods, more over hills, rock and marsh; bridges ${formatMoney(world.price(COSTS.bridge))} a span across water, tunnels ${formatMoney(world.price(COSTS.tunnel))} a tile through mountains`;
         if (!hover) break;
         const start = this.trackStart ?? hover;
         const path = World.trackPath(start.x, start.y, hover.x, hover.y);
@@ -249,14 +248,14 @@ export class Controller {
           reason ??
           (cost === 0
             ? "Already built"
-            : `${path.length} tiles: ${formatMoney(cost)}${bridge ? `, bridging the water at ${formatMoney(COSTS.bridge)} a span` : ""}${
-                tunnel ? `, tunnelling through the mountain at ${formatMoney(COSTS.tunnel)} a tile` : ""
+            : `${path.length} tiles: ${formatMoney(cost)}${bridge ? `, bridging the water at ${formatMoney(world.price(COSTS.bridge))} a span` : ""}${
+                tunnel ? `, tunnelling through the mountain at ${formatMoney(world.price(COSTS.tunnel))} a tile` : ""
               }${rough > 0 ? `, with ${rough} tile${rough > 1 ? "s" : ""} of hill, rock or marsh costing extra` : ""}`);
         break;
       }
       case "station": {
         const freight = this.ui.stationKind === "freight";
-        hint = freight ? `Freight station ${formatMoney(COSTS.freightStation)}` : `Passenger station ${formatMoney(COSTS.station)}`;
+        hint = freight ? `Freight station ${formatMoney(world.price(COSTS.freightStation))}` : `Passenger station ${formatMoney(world.price(COSTS.station))}`;
         if (!hover) break;
         const { axis, yard } = STATION_TURNS[this.ui.stationTurn]!;
         const tiles = world.stationTiles(hover.x, hover.y, axis) ?? [];
@@ -275,8 +274,8 @@ export class Controller {
       }
       case "train": {
         const model = this.ui.models[this.ui.trainKind];
-        const running = world.money === null ? "" : `, runs ${formatMoney(Math.round(runningCost(this.ui.cars, model) * world.mods().running))} an hour`;
-        const price = `${this.ui.cars}-car ${MODELS[model].name} (${MODELS[model].blurb.toLowerCase()}): ${modelSummary(MODELS[model], this.ui.cars)}, ${formatMoney(trainCost(this.ui.cars, model))}${running}`;
+        const running = world.money === null ? "" : `, runs ${formatMoney(world.runningPrice(this.ui.cars, model))} an hour`;
+        const price = `${this.ui.cars}-car ${MODELS[model].name} (${MODELS[model].blurb.toLowerCase()}): ${modelSummary(MODELS[model], this.ui.cars)}, ${formatMoney(world.trainPrice(this.ui.cars, model))}${running}`;
         const stationId = hover ? world.stationOf[world.index(hover.x, hover.y)]! : -1;
         hint =
           stationId < 0
@@ -285,7 +284,7 @@ export class Controller {
         break;
       }
       case "signal": {
-        hint = `Signal ${formatMoney(COSTS.signal)}: trains wait here until the track beyond is clear`;
+        hint = `Signal ${formatMoney(world.price(COSTS.signal))}: trains wait here until the track beyond is clear`;
         if (!hover) break;
         const reason = world.checkSignal(hover.x, hover.y);
         previewValid = reason === null;
@@ -295,14 +294,15 @@ export class Controller {
       }
       case "business": {
         const type = BUSINESSES[this.ui.businessKind];
-        hint = `${type.name} ${formatMoney(type.price)}, ${formatMoney(type.upkeep)} an hour to keep: ${type.blurb.toLowerCase()}. Shaded land is near enough a station`;
+        const price = formatMoney(world.price(type.price));
+        hint = `${type.name} ${price}, ${formatMoney(world.price(type.upkeep))} an hour to keep: ${type.blurb.toLowerCase()}. Shaded land is near enough a station`;
         if (!hover) break;
         preview = world.businessTiles(hover.x, hover.y, this.ui.businessKind) ?? [];
         const reason = world.checkBusiness(hover.x, hover.y, this.ui.businessKind);
         previewValid = reason === null;
         const station = world.businessStation(preview);
         if (reason) hint = reason;
-        else if (station) hint = `${type.name} ${formatMoney(type.price)} by ${station.name}`;
+        else if (station) hint = `${type.name} ${price} by ${station.name}`;
         break;
       }
       case "bulldoze":

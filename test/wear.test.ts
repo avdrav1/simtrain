@@ -56,12 +56,13 @@ describe("wear", () => {
     };
     world.step(0.25);
     const fresh = hour();
-    expect(fresh).toBe(runningCost(train.cars, train.model));
+    expect(fresh).toBe(world.runningPrice(train.cars, train.model));
     train.builtAt = world.time - 3 * YEAR;
     train.brokenUntil = null;
     const old = hour();
-    // Older, so dearer (any repair bill only adds to it).
-    expect(old).toBeGreaterThanOrEqual(Math.round(runningCost(train.cars, train.model) * wearFactor(3)));
+    // Older, so dearer at the same price level (any repair bill only adds to it).
+    expect(old).toBeGreaterThanOrEqual(Math.round(runningCost(train.cars, train.model) * wearFactor(3) * world.priceLevel()));
+    expect(old).toBeGreaterThan(fresh);
   });
 
   it("breaks an old train down now and then: it stands still until repaired", () => {
@@ -95,7 +96,7 @@ describe("wear", () => {
     train.brokenUntil = world.time + 30;
     const money = world.money!;
     const cost = unwrap(world.overhaulTrain(train.id));
-    expect(cost).toBe(Math.round(trainCost(train.cars, train.model) * OVERHAUL_SHARE));
+    expect(cost).toBe(Math.round(world.trainPrice(train.cars, train.model) * OVERHAUL_SHARE));
     expect(world.money).toBe(money - cost);
     expect(train.builtAt).toBe(world.time);
     expect(train.brokenUntil).toBeNull();

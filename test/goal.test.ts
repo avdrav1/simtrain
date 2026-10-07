@@ -3,7 +3,7 @@ import { N, opposite } from "../src/sim/dir";
 import { buildReferenceNetwork, createScenario, DEFAULT_SCENARIO } from "../src/sim/scenario";
 import type { Terrain } from "../src/sim/terrain";
 import { MINUTES_PER_DAY } from "../src/sim/time";
-import { COSTS, World, trainCost, yardSides } from "../src/sim/world";
+import { COSTS, World, yardSides } from "../src/sim/world";
 
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
   if (!result.ok) throw new Error(result.reason);
@@ -35,18 +35,18 @@ describe("spending", () => {
     const world = new World(20, 10, terrain);
     world.money = 1_000_000;
     unwrap(world.layTrack(World.trackPath(0, 0, 9, 0)));
-    expect(world.money).toBe(1_000_000 - 9 * COSTS.track - COSTS.clearing);
+    expect(world.money).toBe(1_000_000 - 9 * world.price(COSTS.track) - world.price(COSTS.clearing));
     // Re-laying over existing track and extending by two tiles pays only for the extension.
     unwrap(world.layTrack(World.trackPath(0, 0, 11, 0)));
-    expect(world.money).toBe(1_000_000 - 11 * COSTS.track - COSTS.clearing);
+    expect(world.money).toBe(1_000_000 - 11 * world.price(COSTS.track) - world.price(COSTS.clearing));
   });
 
   it("refuses anything you cannot afford and changes nothing", () => {
     const world = new World(20, 10);
-    world.money = COSTS.track * 3;
+    world.money = world.price(COSTS.track) * 3;
     const result = world.layTrack(World.trackPath(0, 0, 4, 0));
     expect(result.ok).toBe(false);
-    expect(world.money).toBe(COSTS.track * 3);
+    expect(world.money).toBe(world.price(COSTS.track) * 3);
     expect([...world.track].every((m) => m === 0)).toBe(true);
     expect(world.placeStation(5, 5, "x").ok).toBe(false);
   });
@@ -56,12 +56,12 @@ describe("spending", () => {
     world.money = 1_000_000;
     const station = unwrap(world.placeStation(5, 5, "x"));
     const train = unwrap(world.addTrain(station.id, 2));
-    expect(world.money).toBe(1_000_000 - COSTS.station - trainCost(2));
+    expect(world.money).toBe(1_000_000 - world.price(COSTS.station) - world.trainPrice(2));
     unwrap(world.removeTrain(train.id));
-    expect(world.money).toBe(1_000_000 - COSTS.station - trainCost(2) + trainCost(2) / 2);
+    expect(world.money).toBe(1_000_000 - world.price(COSTS.station) - world.trainPrice(2) + world.trainResale(2));
     const before = world.money!;
     unwrap(world.placeStation(5, 8, "x", N));
-    expect(world.money).toBe(before - COSTS.freightStation);
+    expect(world.money).toBe(before - world.price(COSTS.freightStation));
   });
 });
 

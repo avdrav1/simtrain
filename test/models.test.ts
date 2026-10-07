@@ -4,7 +4,7 @@ import { MODELS, type ModelId } from "../src/sim/models";
 import { deserializeWorld, serializeWorld } from "../src/sim/save";
 import { MINUTES_PER_DAY } from "../src/sim/time";
 import { cargoCapacity } from "../src/sim/train";
-import { World, trainCost, trainRefund } from "../src/sim/world";
+import { World, trainCost } from "../src/sim/world";
 
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
   if (!result.ok) throw new Error(result.reason);
@@ -55,7 +55,8 @@ describe("train models", () => {
     const { world, a } = line();
     const before = world.money!;
     unwrap(world.addTrain(a.id, 2, "passenger", "express"));
-    expect(before - world.money!).toBe(trainCost(2, "express"));
+    expect(before - world.money!).toBe(world.trainPrice(2, "express"));
+    expect(world.trainPrice(2, "express")).toBe(Math.round(trainCost(2, "express") * world.priceLevel()));
     expect(trainCost(2, "express")).toBe(140_000 + 2 * 70_000);
     expect(runningCost(2, "express")).toBeGreaterThan(runningCost(2, "local"));
   });
@@ -78,7 +79,7 @@ describe("train models", () => {
     const train = unwrap(world.addTrain(a.id, 2));
     const before = world.money!;
     const cost = unwrap(world.changeModel(train.id, "express"));
-    expect(cost).toBe(trainCost(2, "express") - trainRefund(2, "local"));
+    expect(cost).toBe(world.trainPrice(2, "express") - world.trainResale(2, "local"));
     expect(before - world.money!).toBe(cost);
     expect(train.model).toBe("express");
     expect(world.changeModel(train.id, "express").ok).toBe(false);

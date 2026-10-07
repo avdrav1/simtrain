@@ -21,7 +21,7 @@ describe("unlimited money", () => {
     world.unlimitedMoney = true;
     unwrap(world.layTrack(World.trackPath(2, 6, 20, 6)));
     expect(world.money).toBeLessThan(0);
-    expect(world.ledger.today.building).toBeGreaterThanOrEqual(18 * COSTS.track);
+    expect(world.ledger.today.building).toBeGreaterThanOrEqual(18 * world.price(COSTS.track));
   });
 
   it("never goes bankrupt, however long in the red", () => {

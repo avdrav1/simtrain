@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { departuresEvery } from "../src/sim/time";
-import { World, trainCost } from "../src/sim/world";
+import { World } from "../src/sim/world";
 
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
   if (!result.ok) throw new Error(result.reason);
@@ -48,7 +48,7 @@ describe("line tools", () => {
     const { world, w, m, train } = line();
     const before = world.money!;
     const copy = unwrap(world.copyTrain(train.id));
-    expect(before - world.money!).toBe(trainCost(2, "local"));
+    expect(before - world.money!).toBe(world.trainPrice(2, "local"));
     expect([copy.cars, copy.model]).toEqual([2, "local"]);
     // The first stop's platform has the original in it, so the copy starts from the next.
     expect(world.stationOf[copy.path[0]!.tile]).toBe(m.id);
