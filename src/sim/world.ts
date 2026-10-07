@@ -378,6 +378,8 @@ export class World implements TrainWorld {
   redMidnights = 0;
   /** When the company went bankrupt, if it has; with no goal in play (a showcase) it carries on regardless. */
   bankruptAt: number | null = null;
+  /** The Unlimited money cheat: nothing is refused for want of money, and the company can't go bankrupt. Money is still counted. */
+  unlimitedMoney = false;
   goal: Goal | null = null;
   /** Which campaign map this is, if it is one (src/sim/campaign.ts). */
   campaign: { level: number } | null = null;
@@ -431,7 +433,7 @@ export class World implements TrainWorld {
 
   /** Why `cost` cannot be paid, or null if it can. */
   private unaffordable(cost: number): string | null {
-    if (this.money === null || cost <= this.money) return null;
+    if (this.money === null || this.unlimitedMoney || cost <= this.money) return null;
     return `Not enough money: that costs ${formatDollars(cost)}, you have ${formatDollars(this.money)}`;
   }
 
@@ -2214,7 +2216,7 @@ export class World implements TrainWorld {
     if (Math.round(at / MINUTES_PER_DAY) % YEAR_DAYS === 0) this.closeYear(at);
     offerRequest(this, at);
     rollEvent(this, at);
-    if (this.money === null) {
+    if (this.money === null || this.unlimitedMoney) {
       this.version++;
       return;
     }

@@ -6,7 +6,7 @@ import { z } from "zod";
  */
 
 export const EVENT_NAMES = [
-  /** The page loaded a game: new, resumed, campaign or showcase. */
+  /** The page loaded a game: new, resumed (under the start menu), campaign or showcase, or "menu" for the start menu with no saved game. */
   "session_start",
   /** The opening tour closed, at the end or skipped part way. */
   "tour_end",
