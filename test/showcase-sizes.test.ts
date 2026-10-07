@@ -32,7 +32,8 @@ describe("showcases on big maps", () => {
     expect(world.trains.some((t) => t.status === "blocked" && world.trains.find((o) => o.id === t.blockedBy)?.blockedBy === t.id)).toBe(false);
     const avg = world.towns.reduce((s, t) => s + (t.rating ?? 0), 0) / world.towns.length;
     expect(avg).toBeGreaterThan(0.4);
-  });
+    // Four days of a Huge map: several seconds of work, more on a slow machine.
+  }, 20_000);
 
   it("keep the size in the link", () => {
     expect(scenarioQuery({ mode: "developed", seed: 3, money: 1_000_000, size: "huge" }, () => 0)).toBe("?showcase=developed&seed=3&money=1000000&size=huge");

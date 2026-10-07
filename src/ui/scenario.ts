@@ -3,7 +3,8 @@
  * reads the same parameters back: `?seed=N` for a game, `?showcase` or `?showcase=developed` with an
  * optional `&seed=N` and `&money=N` or `&money=free` for a showcase; `&islands` on either asks for a
  * map with a town on an island, and `&size=small|large|huge` on either a smaller or bigger map with
- * fewer or more towns. `?campaign=N` starts the campaign's Nth map.
+ * fewer or more towns. `?campaign=N` starts the campaign's Nth map. `&cheat=money` on any of them turns
+ * on the Unlimited money cheat.
  */
 
 import type { MapSize } from "../sim/scenario";
@@ -22,6 +23,8 @@ export interface ScenarioChoice {
   level?: number;
   /** Games and showcases: how big a map, with how many towns. */
   size?: MapSize;
+  /** The Unlimited money cheat, on any kind of game. */
+  cheat?: boolean;
 }
 
 export const MONEY_PRESETS: ReadonlyArray<number | "free"> = ["free", 250_000, 1_000_000, 5_000_000];
@@ -30,13 +33,14 @@ export const MONEY_PRESETS: ReadonlyArray<number | "free"> = ["free", 250_000, 1
 export const MAX_SEED = 999_999;
 
 export function scenarioQuery(choice: ScenarioChoice, randomSeed: () => number): string {
-  if (choice.mode === "campaign") return `?campaign=${(choice.level ?? 0) + 1}`;
+  const cheat = choice.cheat ? "&cheat=money" : "";
+  if (choice.mode === "campaign") return `?campaign=${(choice.level ?? 0) + 1}${cheat}`;
   const seed = choice.seed ?? randomSeed();
   const islands = choice.islands ? "&islands" : "";
   const size = choice.size && choice.size !== "normal" ? `&size=${choice.size}` : "";
-  if (choice.mode === "game") return `?seed=${seed}${size}${islands}`;
+  if (choice.mode === "game") return `?seed=${seed}${size}${islands}${cheat}`;
   const kind = choice.mode === "developed" ? "showcase=developed" : "showcase";
-  return `?${kind}&seed=${seed}&money=${choice.money}${size}${islands}`;
+  return `?${kind}&seed=${seed}&money=${choice.money}${size}${islands}${cheat}`;
 }
 
 /** A map number typed into the dialog, or null when the box is empty or not a whole number. */

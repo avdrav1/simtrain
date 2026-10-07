@@ -1,6 +1,6 @@
 /**
- * Campaign progress in this browser: the best stars earned on each map. A map is open once the one
- * before it has been won.
+ * Campaign progress in this browser: the best stars earned on each map, 0 for a map won only with
+ * unlimited money. A map is open once the one before it has been won.
  */
 import { CAMPAIGN } from "../sim/campaign";
 
@@ -18,10 +18,10 @@ export function campaignProgress(): Record<number, number> {
   }
 }
 
-/** Keeps the better of these stars and any earned before on this map. */
+/** Marks the map won, keeping the better of these stars and any earned before on it. */
 export function recordStars(level: number, stars: number): void {
   const progress = campaignProgress();
-  if ((progress[level] ?? 0) >= stars) return;
+  if (progress[level] !== undefined && progress[level]! >= stars) return;
   progress[level] = stars;
   try {
     localStorage.setItem(KEY, JSON.stringify(progress));
@@ -31,12 +31,12 @@ export function recordStars(level: number, stars: number): void {
 }
 
 export function levelOpen(level: number, progress = campaignProgress()): boolean {
-  return level === 0 || (progress[level - 1] ?? 0) > 0;
+  return level === 0 || progress[level - 1] !== undefined;
 }
 
 /** The map to offer first: the first one not yet won, or the last. */
 export function nextLevel(progress = campaignProgress()): number {
-  const i = CAMPAIGN.findIndex((_, n) => !(progress[n] ?? 0));
+  const i = CAMPAIGN.findIndex((_, n) => progress[n] === undefined);
   return i === -1 ? CAMPAIGN.length - 1 : i;
 }
 
