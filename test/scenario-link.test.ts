@@ -16,6 +16,14 @@ describe("the New scenario dialog's links", () => {
     expect(scenarioQuery({ mode: "developed", seed: 3, money: "free", islands: true }, dice)).toBe("?showcase=developed&seed=3&money=free&islands");
   });
 
+  it("turn on unlimited money on any kind of game", () => {
+    const dice = () => 42;
+    expect(scenarioQuery({ mode: "campaign", seed: null, money: "free", level: 2, cheat: true }, dice)).toBe("?campaign=3&cheat=money");
+    expect(scenarioQuery({ mode: "game", seed: 7, money: 1_000_000, cheat: true }, dice)).toBe("?seed=7&cheat=money");
+    expect(scenarioQuery({ mode: "showcase", seed: 3, money: 250_000, cheat: true }, dice)).toBe("?showcase&seed=3&money=250000&cheat=money");
+    expect(scenarioQuery({ mode: "game", seed: 7, money: 1_000_000, cheat: false }, dice)).toBe("?seed=7");
+  });
+
   it("read map numbers and sums the way people type them", () => {
     expect(parseSeed(" 12 ")).toBe(12);
     expect(parseSeed("")).toBeNull();

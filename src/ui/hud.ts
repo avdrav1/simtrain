@@ -120,8 +120,8 @@ export interface GameActions {
   exportFile(): void;
   importFile(file: File): void;
   newGame(): void;
-  /** Leaves this game for the scenario at `query` (an address's ?… part), after asking. */
-  start(query: string): void;
+  /** Leaves this game for the scenario at `query` (an address's ?… part), first asking if that replaces a game. */
+  start(query: string, replacing?: boolean): void;
   /** Turns the map's night shading on or off; returns whether it is now on. */
   toggleNight(): boolean;
   nightShading(): boolean;
@@ -158,6 +158,8 @@ export class Hud {
   private readonly root: HTMLElement;
   /** The goal checklist under the toolbar. */
   private readonly guide: HTMLDivElement;
+  /** Picks a save file to open (Game → Import, and the start menu). */
+  private readonly fileInput: HTMLInputElement;
   private guideFolded: boolean;
   /** World.version the checklist was last built for, or -1 to rebuild. */
   private guideKey = "";
@@ -212,6 +214,7 @@ export class Hud {
     const time = el("div", { className: "group time" });
     const company = el("div", { className: "group company" });
     toolbar.append(build, time, company);
+    this.fitBar(toolbar, [build, time, company]);
     const tools = el("div", { className: "tools" });
     for (const { tool, label, key, icon: name } of TOOLS) {
       const button = el("button", { className: "tool", title: `${label} (${key})`, onclick: () => controller.setTool(tool) }, [
@@ -295,7 +298,7 @@ export class Hud {
     time.append(this.clock);
     company.append(this.funds, this.goalChip);
 
-    const fileInput = el("input", {
+    const fileInput = (this.fileInput = el("input", {
       type: "file",
       accept: "application/json,.json",
       hidden: true,
@@ -304,7 +307,7 @@ export class Hud {
         fileInput.value = "";
         if (file) actions.importFile(file);
       },
-    });
+    }));
     const menu = el("div", { className: "menu", hidden: true });
     const menuItem = (label: string, title: string, run: () => void) =>
       el("button", {
@@ -383,6 +386,21 @@ export class Hud {
     this.connectedCount = world.goal?.connected.length ?? 0;
   }
 
+  /**
+   * Puts the top bar on two rows (see `.toolbar.bar.stacked`) whenever its three groups don't fit
+   * side by side: on a narrow screen, a laptop whose wider mouse-sized buttons need more room, at a
+   * browser zoom, or once the money grows longer. The groups keep their widths either way, so it settles.
+   */
+  private fitBar(bar: HTMLElement, groups: HTMLElement[]): void {
+    const fit = () => {
+      const gap = parseFloat(getComputedStyle(bar).columnGap) || 0;
+      const needed = groups.reduce((sum, g) => sum + (g.hidden ? 0 : g.getBoundingClientRect().width), 0) + gap * (groups.length - 1);
+      bar.classList.toggle("stacked", needed > bar.clientWidth + 0.5);
+    };
+    const watch = new ResizeObserver(fit);
+    for (const node of [bar, ...groups]) watch.observe(node);
+  }
+
   private foldGuide(folded: boolean): void {
     this.guideFolded = folded;
     this.guideKey = "";
@@ -401,6 +419,29 @@ export class Hud {
     this.controller.setTool(action.tool);
     if (action.tool === "station") this.ui.stationKind = action.stationKind;
     if (action.tool === "train") this.ui.trainKind = action.trainKind;
+  }
+
+  /**
+   * The checklist's heading, which is also its minimise button: tap anywhere on it to tuck the
+   * checklist away to a small pill, which keeps showing `progress`, and tap again to open it.
+   */
+  private guideHeader(title: string, progress: () => string): HTMLElement {
+    const folded = this.guideFolded;
+    const summary = el("span", { className: "guide-progress" });
+    const button = el(
+      "button",
+      { className: "guide-head toggle", title: folded ? "Show the checklist" : "Minimise the checklist", ariaExpanded: String(!folded), onclick: () => this.foldGuide(!this.guideFolded) },
+      [el("strong", {}, [title]), ...(folded ? [summary] : []), el("span", { className: "chevron", ariaHidden: "true" }, [folded ? "⌄" : "⌃"])],
+    );
+    // Folded, the pill keeps its progress up to date; open, the list below does that.
+    this.guideLive = folded
+      ? () => {
+          const text = progress();
+          if (summary.textContent !== text) summary.textContent = text;
+        }
+      : null;
+    this.guideLive?.();
+    return button;
   }
 
   /** The goal checklist: ticks off the steps to a first line, then counts the towns. */
@@ -427,13 +468,11 @@ export class Hud {
 
   /** A showcase with money has no goal: the checklist shows just the year's targets. */
   private buildTargetsGuide(): void {
-    const fold = el("button", {
-      className: "fold",
-      title: this.guideFolded ? "Show the targets" : "Hide the targets",
-      onclick: () => this.foldGuide(!this.guideFolded),
-    }, [this.guideFolded ? "▸" : "▾"]);
-    this.guideLive = null;
-    this.guide.replaceChildren(el("div", { className: "guide-head" }, [fold, el("strong", {}, [`Year ${this.world.yearTargets!.year} targets`])]));
+    const targetsDone = () => {
+      const all = this.world.targetProgress();
+      return `${all.filter((t) => t.met).length} of ${all.length} done`;
+    };
+    this.guide.replaceChildren(this.guideHeader(`Year ${this.world.yearTargets!.year} targets`, targetsDone));
     this.guide.classList.toggle("folded", this.guideFolded);
     if (this.guideFolded) return;
     const { list, live } = this.targetsList();
@@ -558,14 +597,8 @@ export class Hud {
 
   private buildGuide(obj: Objectives): void {
     const goal = this.world.goal!;
-    const fold = el("button", {
-      className: "fold",
-      title: this.guideFolded ? "Show the checklist" : "Hide the checklist",
-      onclick: () => this.foldGuide(!this.guideFolded),
-    }, [this.guideFolded ? "▸" : "▾"]);
-    const header = el("div", { className: "guide-head" }, [fold, el("strong", {}, [this.mapName() ?? "Goal: connect the towns"])]);
-    this.guideLive = null;
-    this.guide.replaceChildren(header);
+    const townsDone = () => `${goal.connected.length} of ${this.world.towns.length} towns`;
+    this.guide.replaceChildren(this.guideHeader(this.mapName() ?? "Goal: connect the towns", townsDone));
     this.stepButton = null;
     this.guide.classList.toggle("folded", this.guideFolded);
     if (this.guideFolded) return;
@@ -909,12 +942,30 @@ export class Hud {
     return open.sort((a, b) => distance(a) - distance(b))[0];
   }
 
+  /**
+   * What the game opens with: the New game dialog, on Campaign, with the saved game to continue at the
+   * top when there is one (the saved game is what's on the map behind it). `problem` says why a save
+   * couldn't be read. With no saved game there is nothing to go back to, so a choice has to be made.
+   */
+  showStartMenu(saved: boolean, problem: string | null): void {
+    this.showScenario({ saved, problem });
+  }
+
+  /** "Map 3: Across the water · March, Year 1 · 2 of 5 towns linked · $1,250,000": the game on the map, in a line. */
+  private gameSummary(): string {
+    const world = this.world;
+    const kind = this.mapName() ?? (world.goal ? "Game" : "Showcase");
+    const towns = world.goal ? ` · ${world.goal.connected.length} of ${world.towns.length} towns linked` : ` · ${world.towns.length} towns`;
+    const money = world.money === null ? "" : ` · ${formatMoney(world.money)}`;
+    return `${kind} · ${dayName(Math.floor(world.time / MINUTES_PER_DAY) + 1)}${towns}${money}`;
+  }
+
   /** The New scenario dialog: what to start, on which map, with how much money, as a link or straight away. */
-  showScenario(): void {
+  showScenario(opening?: { saved: boolean; problem: string | null }): void {
     const wasPaused = this.ui.paused;
     const progress = campaignProgress();
     const choice: ScenarioChoice = {
-      mode: this.world.campaign ? "campaign" : this.world.goal ? "game" : "showcase",
+      mode: opening || this.world.campaign ? "campaign" : this.world.goal ? "game" : "showcase",
       seed: null,
       money: SHOWCASE_FUNDS,
       islands: false,
@@ -1017,7 +1068,22 @@ export class Hud {
       update();
     };
     const moneyRow = el("div", { className: "field-row" }, [el("label", {}, ["Money"]), presets, custom]);
-    refresh.push(() => (moneyRow.hidden = choice.mode === "game" || choice.mode === "campaign"));
+    refresh.push(() => (moneyRow.hidden = choice.mode === "game" || choice.mode === "campaign" || choice.cheat === true));
+    const cheat = segmented<boolean>(
+      [
+        ["Off", false],
+        ["Unlimited money", true],
+      ],
+      () => choice.cheat === true,
+      (v) => (choice.cheat = v),
+    );
+    const cheatHint = el("span", { className: "hint" });
+    refresh.push(() => {
+      cheatHint.textContent = choice.cheat
+        ? `Buy anything and never go bankrupt.${choice.mode === "campaign" ? " A win opens the next map but earns no stars." : ""}`
+        : "";
+    });
+    const cheatRow = el("div", { className: "field-row" }, [el("label", {}, ["Cheats"]), cheat, cheatHint]);
     const levels = el("ol", { className: "levels" });
     CAMPAIGN.forEach((level, i) => {
       const open = levelOpen(i, progress);
@@ -1033,7 +1099,7 @@ export class Hud {
       }, [
         el("span", { className: "level-num" }, [open ? String(i + 1) : "🔒"]),
         el("span", { className: "level-text" }, [el("strong", {}, [level.name]), el("span", {}, [level.blurb])]),
-        el("span", { className: "level-stars" }, [stars ? starText(stars) : ""]),
+        el("span", { className: "level-stars", title: progress[i] === 0 ? "Won with unlimited money: no stars" : "" }, [stars ? starText(stars) : progress[i] === 0 ? "✓" : ""]),
       ]);
       refresh.push(() => b.classList.toggle("active", choice.level === i));
       levels.append(el("li", {}, [b]));
@@ -1057,9 +1123,31 @@ export class Hud {
       },
     }, ["Copy link"]);
     update();
+    // Opening the game: the saved game to go back to, or why it couldn't be, above the choices.
+    const top: Node[] = [];
+    if (opening?.saved) {
+      top.push(
+        el("div", { className: "continue" }, [
+          el("div", {}, [el("strong", {}, ["Your saved game"]), el("span", { className: "hint" }, [this.gameSummary()])]),
+          el("button", {
+            className: "primary",
+            onclick: () => {
+              this.closeModal(true);
+              this.controller.say("Welcome back");
+            },
+          }, ["Continue"]),
+        ]),
+        el("h3", {}, ["Or start something new"]),
+      );
+    }
+    if (opening?.problem) top.push(el("p", { className: "hint" }, [opening.problem]));
+    const open = opening
+      ? el("button", { className: "link", title: "Open a game saved with Export", onclick: () => this.fileInput.click() }, ["Open a save file…"])
+      : null;
     this.openModal(
-      "New game",
+      opening ? "SimTrain" : "New game",
       [
+        ...top,
         el("div", { className: "field-row" }, [el("label", {}, ["Start"]), mode]),
         modeHint,
         levels,
@@ -1067,12 +1155,14 @@ export class Hud {
         mapRow,
         landRow,
         moneyRow,
+        cheatRow,
         el("p", { className: "hint" }, ["Link: ", preview]),
       ],
       [
-        el("button", { onclick: () => this.closeModal(!wasPaused) }, ["Cancel"]),
+        // Opening the game there is nothing to cancel back to: Continue stands for it when there's a save.
+        ...(opening ? (open ? [open] : []) : [el("button", { onclick: () => this.closeModal(!wasPaused) }, ["Cancel"])]),
         copy,
-        el("button", { className: "primary", onclick: () => this.actions.start(query()) }, ["Start"]),
+        el("button", { className: opening?.saved ? "" : "primary", onclick: () => this.actions.start(query(), !opening || opening.saved) }, ["Start"]),
       ],
     );
   }
@@ -1180,7 +1270,16 @@ export class Hud {
       const query = (n: number) => scenarioQuery({ mode: "campaign", seed: null, money: "free", level: n }, () => 0);
       const buttons = [el("button", { onclick: () => this.closeModal(true) }, ["Keep playing"])];
       const lines: Array<string | HTMLElement> = [...body];
-      if (status === "won") {
+      if (status === "won" && this.world.unlimitedMoney) {
+        // A cheat win opens the next map but earns no stars, and never replaces stars earned fairly.
+        recordStars(level, 0);
+        lines.push("Unlimited money was on: this win opens the next map but earns no stars.");
+        buttons.push(el("button", { onclick: () => this.actions.start(query(level)) }, ["Replay"]));
+        if (CAMPAIGN[level + 1]) {
+          lines.push(`Next: ${CAMPAIGN[level + 1]!.name}. ${CAMPAIGN[level + 1]!.blurb}`);
+          buttons.push(el("button", { className: "primary", onclick: () => this.actions.start(query(level + 1)) }, ["Next map"]));
+        }
+      } else if (status === "won") {
         const stars = campaignStars(this.world);
         recordStars(level, stars);
         const left = goal.deadlineDay * MINUTES_PER_DAY - (goal.endedAt ?? 0) >= MINUTES_PER_DAY;
@@ -1292,9 +1391,13 @@ export class Hud {
     this.clock.classList.toggle("rush", rush);
     this.clock.title = `${formatDateTime(this.world.time)}${isRushHour(minuteOfDay(this.world.time)) ? ", rush hour: twice the riders" : ""}`;
     const money = this.world.money;
-    this.funds.textContent = money === null ? "" : `${formatMoney(money)}${this.world.loan > 0 ? ` · owe ${formatMoney(this.world.loan)}` : ""}`;
+    const unlimited = this.world.unlimitedMoney;
+    this.funds.textContent = money === null ? "" : `${formatMoney(money)}${this.world.loan > 0 ? ` · owe ${formatMoney(this.world.loan)}` : ""}${unlimited ? " ∞" : ""}`;
     this.funds.hidden = money === null;
-    this.funds.classList.toggle("red", money !== null && money < 0);
+    this.funds.title = unlimited
+      ? "Unlimited money (cheat): nothing is refused and you can't go bankrupt. Tap for your finances"
+      : "Cash in hand: tap for your finances";
+    this.funds.classList.toggle("red", money !== null && money < 0 && !unlimited);
     this.moneySounds();
     this.goalChip.textContent = this.goalText();
     this.goalChip.hidden = this.goalChip.textContent === "";
@@ -1860,8 +1963,10 @@ export class Hud {
     const takings = this.world.ledger.today.fares + this.world.ledger.today.freight;
     if (takings > this.lastTakings) this.controller.sound.play("coin");
     this.lastTakings = takings;
-    if (money < 0 && !this.wasRed) this.controller.sound.play("error");
-    this.wasRed = money < 0;
+    // With unlimited money a balance below zero is no warning.
+    const red = money < 0 && !this.world.unlimitedMoney;
+    if (red && !this.wasRed) this.controller.sound.play("error");
+    this.wasRed = red;
   }
 
   private buildFinancesPanel(): void {
@@ -1958,7 +2063,7 @@ export class Hud {
       ...businessSection,
 
       el("p", { className: "hint" }, [
-        `Trains cost money every hour they run; track and stations cost upkeep at midnight. Two midnights in a row in the red and the company is bankrupt. Each game day is a month: at the end of December the year's books close and ${Math.round(CORPORATE_TAX * 100)}% of a year's running profit is paid in tax.`,
+        `Trains cost money every hour they run; track and stations cost upkeep at midnight. ${world.unlimitedMoney ? "Unlimited money is on: nothing is refused and the company can't go bankrupt, however far into the red." : "Two midnights in a row in the red and the company is bankrupt."} Each game day is a month: at the end of December the year's books close and ${Math.round(CORPORATE_TAX * 100)}% of a year's running profit is paid in tax.`,
       ]),
       loanLine,
       el("div", { className: "actions" }, [
