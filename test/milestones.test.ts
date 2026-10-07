@@ -47,6 +47,25 @@ describe("milestones", () => {
     expect(world.news.map((n) => n.text)).toEqual(["★ Westby becomes a city: 5,000 people"]);
   });
 
+  it("count each line's riders at midnight, and mark its thousandth", () => {
+    const world = new World(40, 16);
+    world.addTown("Westby", 4, 6, [world.index(4, 6), world.index(5, 6), world.index(3, 6)]);
+    world.addTown("Eastby", 34, 6, [world.index(34, 6)]);
+    unwrap(world.layTrack(World.trackPath(2, 10, 36, 10)));
+    const a = unwrap(world.placeStation(4, 10, "x"));
+    const b = unwrap(world.placeStation(34, 10, "x"));
+    const train = unwrap(world.addTrain(a.id, 2));
+    unwrap(world.setTimetable(train.id, [{ stationId: a.id, dwell: 0, departures: [] }, { stationId: b.id, dwell: 0, departures: [] }]));
+    world.beginRecords();
+    while (world.time < MINUTES_PER_DAY + 1) world.step(0.25);
+    expect(train.stats.yesterday.riders).toBeGreaterThan(0);
+    expect(train.carried).toBe(train.stats.yesterday.riders);
+    train.carried = 1_000;
+    checkMilestones(world, 2 * MINUTES_PER_DAY);
+    expect(world.milestones!.map((m) => m.id)).toContain(`line:${train.id}:1000`);
+    expect(world.news.map((n) => n.text)).toContain(`★ ${train.name} has carried 1,000 riders`);
+  });
+
   it("are checked at midnight, and kept in the save, so a loaded game doesn't announce them again", () => {
     const world = new World(30, 12);
     const block: number[] = [];

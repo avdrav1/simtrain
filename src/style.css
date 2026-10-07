@@ -641,6 +641,22 @@ button.primary:hover {
   opacity: 0.7;
 }
 
+/* Reports → Milestones: one a line, newest first, the month after it. */
+.panel ol.milestones {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.panel ol.milestones li {
+  padding: 5px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.panel ol.milestones .hint {
+  margin-left: 6px;
+}
+
 .panel .stops {
   display: flex;
   flex-direction: column;
@@ -928,7 +944,7 @@ button.primary:hover {
   font-style: italic;
 }
 
-/* A town's request: the title is a link to the town; the terms line holds the bonus and Decline. */
+/* A town's contract: the title is a link to the town; the terms line holds the bonus, and an offer has Accept under it. */
 .guide .steps > li.request::before {
   content: "✉";
   color: var(--gold);
@@ -942,6 +958,12 @@ button.primary:hover {
 .guide .steps > li.request .request-terms {
   color: var(--text-dim);
   opacity: 1;
+}
+
+.guide button.accept,
+.panel button.accept {
+  padding: 3px 10px;
+  font-size: 12px;
 }
 
 .guide .steps > li.happening::before {

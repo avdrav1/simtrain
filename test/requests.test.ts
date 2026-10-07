@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { S } from "../src/sim/dir";
-import { MAX_OPEN_REQUESTS, REQUEST_RATING_PENALTY, type TownRequest } from "../src/sim/requests";
+import { CONTRACT_FORFEIT, MAX_OPEN_REQUESTS, REQUEST_DAYS, REQUEST_RATING_PENALTY, type TownRequest } from "../src/sim/requests";
 import { deserializeWorld, serializeWorld } from "../src/sim/save";
 import { MINUTES_PER_DAY } from "../src/sim/time";
 import { type GoalStatus, World } from "../src/sim/world";
@@ -38,8 +38,19 @@ function railway(status: GoalStatus = "won", passengerTrain = true) {
   return { world, west, east, source, goods };
 }
 
+/** An accepted contract, unless `fields` says otherwise. */
 function request(world: World, fields: Partial<TownRequest> & Pick<TownRequest, "kind" | "townId">): TownRequest {
-  const r: TownRequest = { id: world.nextRequestId++, cargo: null, toTownId: null, amount: 0, progress: 0, reward: 100_000, dueAt: world.time + MINUTES_PER_DAY, ...fields };
+  const r: TownRequest = {
+    id: world.nextRequestId++,
+    cargo: null,
+    toTownId: null,
+    amount: 0,
+    progress: 0,
+    reward: 100_000,
+    accepted: true,
+    dueAt: world.time + MINUTES_PER_DAY,
+    ...fields,
+  };
   world.requests.push(r);
   return r;
 }
@@ -59,8 +70,13 @@ describe("town requests", () => {
       offered += world.nextRequestId - before;
       expect(world.requests.length).toBeLessThanOrEqual(MAX_OPEN_REQUESTS);
       expect(new Set(world.requests.map((r) => r.townId)).size).toBe(world.requests.length);
-      // Each is due on a midnight still to come.
+      // Each is due on a midnight still to come, on offer and once accepted.
       for (const r of world.requests) expect(r.dueAt % MINUTES_PER_DAY).toBe(0);
+      const offer = world.requests.find((r) => !r.accepted);
+      if (offer) {
+        unwrap(world.acceptRequest(offer.id));
+        expect(offer.dueAt % MINUTES_PER_DAY).toBe(0);
+      }
     }
     expect(offered).toBeGreaterThan(0);
   });
@@ -114,30 +130,42 @@ describe("town requests", () => {
     expect(r.progress).toBeLessThanOrEqual(west.servedToday);
   });
 
-  it("missed cost the town some of its rating, and pay nothing; declined cost nothing", () => {
+  it("count nothing while on offer, and once accepted run to the end of a month a few months on", () => {
+    const { world, west } = railway("won");
+    const nextMidnight = (Math.floor(world.time / MINUTES_PER_DAY) + 1) * MINUTES_PER_DAY;
+    const offer = request(world, { kind: "riders", townId: west.id, amount: 1_000_000, accepted: false, dueAt: nextMidnight });
+    run(world, 3 * 60);
+    expect(offer.progress).toBe(0);
+    unwrap(world.acceptRequest(offer.id));
+    expect(world.acceptRequest(offer.id).ok).toBe(false);
+    expect(offer.dueAt).toBe((Math.floor(world.time / MINUTES_PER_DAY) + REQUEST_DAYS.riders) * MINUTES_PER_DAY);
+    run(world, 3 * 60);
+    expect(offer.progress).toBeGreaterThan(0);
+  });
+
+  it("missed once accepted cost the town some of its rating and a forfeit; offers left to lapse cost nothing", () => {
     const missed = railway("won");
     const control = railway("won");
-    const declined = railway("won");
-    for (const w of [missed, control, declined]) {
+    const lapsed = railway("won");
+    for (const w of [missed, control, lapsed]) {
       run(w.world, 60);
       // Nothing else asked for, so the three stay alike.
       w.world.requests = [];
     }
-    request(missed.world, { kind: "riders", townId: missed.west.id, amount: 1_000_000, dueAt: missed.world.time + 60 });
-    const turnedDown = request(declined.world, { kind: "riders", townId: declined.west.id, amount: 1_000_000, dueAt: declined.world.time + 60 });
-    expect(declined.world.declineRequest(turnedDown.id).ok).toBe(true);
-    expect(declined.world.declineRequest(turnedDown.id).ok).toBe(false);
-    const money = missed.world.money;
+    request(missed.world, { kind: "riders", townId: missed.west.id, amount: 1_000_000, reward: 100_000, dueAt: missed.world.time + 60 });
+    request(lapsed.world, { kind: "riders", townId: lapsed.west.id, amount: 1_000_000, accepted: false, dueAt: lapsed.world.time + 60 });
     run(missed.world, 60);
     run(control.world, 60);
-    run(declined.world, 60);
+    run(lapsed.world, 60);
     expect(missed.world.requests).toEqual([]);
-    expect(missed.world.ledger.today.requests).toBe(0);
+    expect(lapsed.world.requests).toEqual([]);
+    const forfeit = Math.round(100_000 * CONTRACT_FORFEIT);
+    expect(missed.world.ledger.today.requests).toBe(-forfeit);
+    expect(missed.world.money).toBe(control.world.money! - forfeit);
     // The penalty, less what the hour's smoothing takes back towards the hour's score.
     expect(control.west.rating! - missed.west.rating!).toBeGreaterThan(REQUEST_RATING_PENALTY * 0.75);
-    expect(declined.west.rating).toBe(control.west.rating);
-    expect(missed.world.money).toBe(control.world.money);
-    expect(money).not.toBeNull();
+    expect(lapsed.west.rating).toBe(control.west.rating);
+    expect(lapsed.world.money).toBe(control.world.money);
   });
 
   it("are saved, and games saved before them load with none", () => {
@@ -161,5 +189,10 @@ describe("town requests", () => {
     data.requests = [{ ...world.requests[0], townId: 99 }];
     data.nextRequestId = 5;
     expect(deserializeWorld(data).ok).toBe(false);
+
+    // Games saved before contracts: every request was under way.
+    const { accepted: _, ...before } = world.requests[0]!;
+    data.requests = [before];
+    expect(unwrap(deserializeWorld(data)).requests[0]!.accepted).toBe(true);
   });
 });

@@ -4,7 +4,7 @@ import { CARGOES, type Cargo, FACTORY_CATCHMENT, FACTORY_SIZE, type Factory } fr
 import { MODELS } from "../sim/models";
 import { CAR_LENGTH, type Train, WAGON_CAPACITY, pointBehindHead, segPoint } from "../sim/train";
 import { CATCHMENT, INTERCHANGE_REACH, type Station, type World } from "../sim/world";
-import { MAX_WAITING, PATIENCE, type Service, serviceOf } from "../sim/economy";
+import { type Service, serviceOf } from "../sim/economy";
 import { drawBuilding, drawBusiness } from "./buildings";
 import { BUSINESSES, BUSINESS_REACH } from "../sim/business";
 import { NIGHT_TINT, daylight, multiply, skyTint } from "./daylight";
@@ -133,6 +133,12 @@ const MAX_FIGURES = 30;
 const CROWD_CALM = 0x8fe08f;
 const CROWD_RESTLESS = 0xffc04d;
 const CROWD_LEAVING = 0xff6b5b;
+/** An upgraded station's canopy over its platform: grey for a waiting room, warm for a concourse; and its posts. */
+const CANOPY_WAITING_ROOM = 0x8fa3b3;
+const CANOPY_CONCOURSE = 0xc9a66b;
+const CANOPY_POST = 0x4d5862;
+/** Pixels a canopy stands above its platform. */
+const CANOPY_HEIGHT = 14;
 const SERVICE_COLORS: Record<Service, number> = { good: 0x5fd35f, fair: 0xffc04d, poor: 0xff5b4d, none: 0x9aa0a6 };
 /** Pixel height of a car body above the rails. */
 const CAR_HEIGHT = 7;
@@ -814,19 +820,31 @@ export class Renderer {
   }
 
   /**
-   * Riders waiting on a platform as figures, in proportion to how full it is (a full platform shows
-   * MAX_FIGURES), coloured by how long the longest has waited: green, then amber, then red as they
-   * near giving up, or when some have just given up. Above each town's name, a dot in the colour of
-   * its service.
+   * A canopy over an upgraded station's platform, and riders waiting on a platform as figures, in
+   * proportion to how full it is (a full platform shows MAX_FIGURES), coloured by how long the longest
+   * has waited: green, then amber, then red as they near giving up, or when some have just given up.
+   * Above each town's name, a dot in the colour of its service.
    */
   private drawCrowds(): void {
     const g = this.crowdLayer.clear();
     const w = this.world.width;
+    // A roof over each platform tile of an upgraded station, on two posts at its front corners.
+    for (const station of this.world.stations.values()) {
+      if (station.kind !== "passenger" || station.level < 1) continue;
+      const color = station.level === 1 ? CANOPY_WAITING_ROOM : CANOPY_CONCOURSE;
+      for (const tile of station.tiles) {
+        const corners = this.tileCorners(tile);
+        const front = [...corners].sort((a, b) => b.y - a.y).slice(0, 2);
+        for (const p of front) g.moveTo(p.x, p.y).lineTo(p.x, p.y - CANOPY_HEIGHT);
+        g.stroke({ width: 2, color: CANOPY_POST });
+        g.poly(corners.flatMap((p) => [p.x, p.y - CANOPY_HEIGHT])).fill({ color, alpha: 0.85 });
+      }
+    }
     for (const station of this.world.stations.values()) {
       if (station.kind !== "passenger" || station.waiting.length === 0) continue;
       const count = this.world.waitingAt(station);
-      const figures = Math.min(MAX_FIGURES, Math.ceil((MAX_FIGURES * count) / MAX_WAITING));
-      const waited = (this.world.time - station.waiting[0]!.since) / PATIENCE;
+      const figures = Math.min(MAX_FIGURES, Math.ceil((MAX_FIGURES * count) / this.world.waitingRoom(station)));
+      const waited = (this.world.time - station.waiting[0]!.since) / this.world.patience(station);
       const color =
         waited >= 0.8 || this.effects.recentlyLost(station.id, performance.now()) ? CROWD_LEAVING : waited < 0.5 ? CROWD_CALM : CROWD_RESTLESS;
       const first = station.tiles[0]!;

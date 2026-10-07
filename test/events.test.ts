@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { S } from "../src/sim/dir";
-import { BOOM_OUTPUT, CLOSURE_AFTER_DAYS, FESTIVAL_RIDERS, type MapEvent, openFactory, rollEvent } from "../src/sim/events";
+import { BOOM_OUTPUT, CLOSURE_AFTER_DAYS, COACH_RIDERS, FESTIVAL_RIDERS, type MapEvent, endEvents, openFactory, rollEvent, townRiderFactor } from "../src/sim/events";
 import { FACTORY_OUTPUT, distanceToFactory } from "../src/sim/industry";
 import { createRng } from "../src/sim/rng";
 import { deserializeWorld, serializeWorld } from "../src/sim/save";
@@ -48,6 +48,20 @@ describe("happenings on the map", () => {
     const riders = control.world.waitingAt(control.platform);
     expect(riders).toBeGreaterThan(0);
     expect(fair.world.waitingAt(fair.platform)).toBeGreaterThanOrEqual(riders * FESTIVAL_RIDERS - 2);
+  });
+
+  it("a rival coach company takes riders from a town until its service is Good", () => {
+    const { world, town } = map();
+    town.rating = 0.5;
+    event(world, "coaches", { townId: town.id }, 4);
+    expect(townRiderFactor(world, town.id)).toBe(COACH_RIDERS);
+    endEvents(world, world.time);
+    expect(world.events).toHaveLength(1);
+    town.rating = 0.8;
+    endEvents(world, world.time);
+    expect(world.events).toEqual([]);
+    expect(townRiderFactor(world, town.id)).toBe(1);
+    expect(world.news.map((n) => n.text)).toEqual(["Westby has seen off the coach company: riders are back"]);
   });
 
   it("a factory makes double while booming, nothing while stopped or closed, and goes back to normal after", () => {

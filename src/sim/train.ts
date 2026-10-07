@@ -53,6 +53,8 @@ export interface Train {
   stats: { today: TrainDay; yesterday: TrainDay };
   /** The year so far, added up at each midnight, for the annual report. */
   year: TrainYear;
+  /** Riders carried since it was bought. */
+  carried: number;
   /** Segments under the train, head first. Covers exactly the train's length. */
   path: Seg[];
   /** Head position along path[0], 0 = entry edge, 1 = exit edge. */
@@ -333,6 +335,7 @@ export function createTrainAt(
     passengers: [],
     stats: { today: emptyTrainDay(), yesterday: emptyTrainDay() },
     year: emptyTrainYear(),
+    carried: 0,
     path,
     progress: 1,
     stops: [],

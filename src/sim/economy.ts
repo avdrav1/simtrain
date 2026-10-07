@@ -102,6 +102,14 @@ export const TRANSFER_WALK = 3;
 export const MAX_WAITING = 300;
 /** Minutes a rider waits for a train before giving up: four game hours, two real minutes at 1×. */
 export const PATIENCE = 300;
+/**
+ * Upgrades a passenger station can have, in order: room for more riders, who wait longer before going
+ * home. `upkeep` is the extra a day at that level, on top of UPKEEP_PER_STATION, not added up across levels.
+ */
+export const STATION_UPGRADES = [
+  { name: "Waiting room", cost: 150_000, room: 450, patience: 390, upkeep: 1_000 },
+  { name: "Concourse", cost: 300_000, room: 600, patience: 480, upkeep: 2_000 },
+] as const;
 /** Riders in each car of a Local, the first passenger train; other models differ (see models.ts). */
 export const SEATS_PER_CAR = MODELS.local.perCar;
 

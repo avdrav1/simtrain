@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { CARD_IDS } from "./cards";
 import { DIRS, E, S, bit, edgesOf, opposite } from "./dir";
-import { emptyLedger, emptyTrainDay, emptyTrainYear } from "./economy";
+import { STATION_UPGRADES, emptyLedger, emptyTrainDay, emptyTrainYear } from "./economy";
 import { MAX_LEVEL, USES } from "./growth";
 import { MODELS, defaultModel, isModelId } from "./models";
 import { STOCKPILE_CAPACITY } from "./industry";
@@ -163,6 +163,8 @@ const saveSchema = z.object({
         amount: count,
         progress: count,
         reward: money,
+        // Missing from games saved before contracts: every request then was under way.
+        accepted: z.boolean().default(true),
         dueAt: minutes,
       }),
     )
@@ -172,7 +174,7 @@ const saveSchema = z.object({
     .array(
       z.object({
         id: z.number().int().positive(),
-        kind: z.enum(["festival", "boom", "strike"]),
+        kind: z.enum(["festival", "coaches", "boom", "strike"]),
         townId: z.number().int().positive().nullable(),
         factoryId: z.number().int().positive().nullable(),
         until: minutes,
@@ -248,6 +250,8 @@ const saveSchema = z.object({
       ),
       arrived: z.object({ riders: count, riderTiles: z.number().nonnegative() }).default(() => ({ riders: 0, riderTiles: 0 })),
       exit: dir.nullable(),
+      // Missing from games saved before station upgrades: none built.
+      level: z.number().int().min(0).max(STATION_UPGRADES.length).default(0),
     }),
   ),
   trains: z.array(
@@ -273,6 +277,8 @@ const saveSchema = z.object({
       // Missing from games saved before the Lines report; they start it from nothing.
       stats: z.object({ today: trainDay, yesterday: trainDay }).default(() => ({ today: emptyTrainDay(), yesterday: emptyTrainDay() })),
       year: z.object({ earned: money, running: money, riders: count, delivered: count }).default(() => emptyTrainYear()),
+      // Missing from games saved before line milestones: counted from when they're loaded.
+      carried: count.default(0),
       path: z.array(seg).min(1),
       progress: z.number().min(0).max(1),
       stops: z.array(
@@ -388,6 +394,7 @@ export function serializeWorld(world: World): SaveData {
       waiting: s.waiting.map((g) => ({ ...g })),
       arrived: { ...s.arrived },
       exit: s.exit,
+      level: s.level,
     })),
     trains: world.trains.map((t) => ({
       id: t.id,
@@ -401,6 +408,7 @@ export function serializeWorld(world: World): SaveData {
       passengers: t.passengers.map((g) => ({ ...g })),
       stats: structuredClone(t.stats),
       year: { ...t.year },
+      carried: t.carried,
       path: t.path.map(segToTuple),
       progress: t.progress,
       stops: t.stops.map((s) => ({ ...s, departures: [...s.departures] })),
@@ -588,6 +596,7 @@ export function deserializeWorld(json: unknown): Result<World> {
       passengers: t.passengers.map((g) => ({ ...g })),
       stats: structuredClone(t.stats),
       year: { ...t.year },
+      carried: t.carried,
       path: t.path.map(tupleToSeg),
       progress: t.progress,
       stops: t.stops.map((s) => ({ ...s, departures: [...s.departures] })),

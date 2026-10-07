@@ -4,8 +4,8 @@ import { FACTORY_OUTPUT, OFF_MAP_MINUTES, STOCKPILE_CAPACITY } from "../sim/indu
 import { MINUTES_PER_DAY, MONTHS, YEAR_DAYS, dayName, departuresEvery, formatClock, formatDateTime, minuteOfDay, parseDepartures, yearOf } from "../sim/time";
 import { type FreightAction, MAX_CARS, type Train, type TrainKind, cargoCapacity } from "../sim/train";
 import { COSTS, type GoalStatus, ROUGH_GROUND, type Station, type StopInput, type World, trainCost, trainRefund } from "../sim/world";
-import { eventTitle, factoryOutput } from "../sim/events";
-import { inBusiness, requestDue, requestProgress, requestTitle } from "../sim/requests";
+import { COACH_RIDERS, eventTitle, eventUntil, factoryOutput } from "../sim/events";
+import { CONTRACT_FORFEIT, inBusiness, requestProgress, requestTerms, requestTitle } from "../sim/requests";
 import { type Controller, STATION_TURNS, type Tool, type UiState } from "./controller";
 import { formatMoney } from "./format";
 import {
@@ -14,6 +14,7 @@ import {
   LOAN_STEP,
   type Ledger,
   PATIENCE,
+  STATION_UPGRADES,
   SEATS_PER_CAR,
   SHRINK_AFTER,
   type Service,
@@ -547,46 +548,51 @@ export class Hud {
     return { list, live };
   }
 
-  /** Towns' open requests and what is going on on the map, once the company is in business. */
+  /** Towns' contracts and what is going on on the map, once the company is in business. */
   private businessLists(): { nodes: HTMLElement[]; live: () => void } {
     const world = this.world;
     if (!inBusiness(world)) return { nodes: [], live: () => {} };
-    const nodes: HTMLElement[] = [el("div", { className: "guide-head sub" }, [el("strong", {}, ["Town requests"])])];
+    const nodes: HTMLElement[] = [el("div", { className: "guide-head sub" }, [el("strong", {}, ["Contracts"])])];
     const rows: Array<() => void> = [];
     if (world.requests.length === 0) {
-      nodes.push(el("p", { className: "guide-note" }, ["None open. Now and then a town asks for something, with a bonus for doing it in time."]));
+      nodes.push(el("p", { className: "guide-note" }, ["None on offer. Now and then a town offers a contract, with a bonus for doing it in time."]));
     } else {
       const list = el("ol", { className: "steps" });
       for (const r of world.requests) {
-        const progress = el("p", {});
-        const decline = el("button", {
-          className: "link",
-          title: "Turn it down: no bonus, and no harm done",
-          onclick: () => {
-            const result = world.declineRequest(r.id);
-            this.controller.say(result.ok ? "Request declined" : result.reason, result.ok ? "info" : "error");
-          },
-        }, ["Decline"]);
         const town = world.towns.find((t) => t.id === r.townId);
-        list.append(
-          el("li", { className: "request" }, [
+        const item = el("li", { className: "request" }, [
+          el("button", {
+            className: "link title",
+            title: "Look at this town",
+            onclick: () => {
+              if (!town) return;
+              this.controller.centerOn(town.x + 0.5, town.y + 0.5);
+              this.controller.select({ kind: "town", id: town.id });
+            },
+          }, [requestTitle(world, r)]),
+        ]);
+        if (r.accepted) {
+          const progress = el("p", {});
+          item.append(progress);
+          rows.push(() => {
+            const text = requestProgress(world, r);
+            if (progress.textContent !== text) progress.textContent = text;
+          });
+        }
+        item.append(el("p", { className: "request-terms" }, [requestTerms(r)]));
+        if (!r.accepted) {
+          item.append(
             el("button", {
-              className: "link title",
-              title: "Look at this town",
+              className: "primary accept",
               onclick: () => {
-                if (!town) return;
-                this.controller.centerOn(town.x + 0.5, town.y + 0.5);
-                this.controller.select({ kind: "town", id: town.id });
+                const result = world.acceptRequest(r.id);
+                if (result.ok) this.controller.say(`✓ Contract accepted: ${requestTitle(world, r)}`);
+                else this.controller.refuse(result.reason);
               },
-            }, [requestTitle(world, r)]),
-            progress,
-            el("p", { className: "request-terms" }, [`${formatMoney(r.reward)} bonus ${requestDue(r)} · `, decline]),
-          ]),
-        );
-        rows.push(() => {
-          const text = requestProgress(world, r);
-          if (progress.textContent !== text) progress.textContent = text;
-        });
+            }, ["Accept"]),
+          );
+        }
+        list.append(item);
       }
       nodes.push(list);
     }
@@ -599,7 +605,7 @@ export class Hud {
           world.events.map((e) =>
             el("li", { className: "happening" }, [
               el("span", { className: "title" }, [eventTitle(world, e)]),
-              el("p", {}, [e.until - world.time <= MINUTES_PER_DAY ? "Until midnight" : `Until the end of ${dayName(Math.round(e.until / MINUTES_PER_DAY))}`]),
+              el("p", {}, [capitalise(eventUntil(e))]),
             ]),
           ),
         ),
@@ -843,9 +849,9 @@ export class Hud {
         more("Years and tax", [
           "Each game day counts as a month. At the end of December the year's books close: a report shows how you did, and 30% of a profitable year's running profit goes in tax. Finances shows the year so far and past years.",
         ]),
-        more("Town requests and happenings", [
-          "Once the towns are linked (or from the start in a showcase with money), towns ask for things now and then: Timber or Stone delivered, a passenger line to another town, or more of their people taking the train. Each shows in the checklist with its bonus and the month it must be done by. Do it in time for the bonus and a better rating in that town; miss it and the town thinks less of your railway. Decline one you don't want, at no cost.",
-          "Things happen on the map too. A town's fair sends out twice the riders for a day. A factory may work double shifts or stop work for a while, a new factory may open, and once the game is well on an old one may run out and close for good. The checklist shows what is going on.",
+        more("Contracts and happenings", [
+          `Once the towns are linked (or from the start in a showcase with money), towns offer contracts now and then: Timber or Stone delivered, a passenger line to another town, or more of their people taking the train. Each shows in the checklist with its bonus, how long you'd have, and what you'd forfeit if you missed it; press Accept before the month is out, or let it lapse at no cost. Do an accepted contract in time for the bonus and a better rating in that town; miss it and you pay ${CONTRACT_FORFEIT * 100}% of the bonus, and the town thinks less of your railway.`,
+          `Things happen on the map too. A town's fair sends out twice the riders for a day. Where a town's service isn't Good, a rival coach company may move in and take ${Math.round((1 - COACH_RIDERS) * 100)}% of its riders until its service is Good. A factory may work double shifts or stop work for a while, a new factory may open, and once the game is well on an old one may run out and close for good. The checklist shows what is going on.`,
         ]),
         more("Map sizes and getting around", [
           "New game… offers Small, Normal, Large and Huge maps: from 3 towns to 12, with longer to link them up on a bigger map. Showcases come in every size too; on Large and Huge maps their towns are on separate lines of about four, meeting in towns where riders change. On a big map the overview in the corner shows all of it: tap or drag on it to look somewhere else, pick a town to go straight there, or press Whole map to zoom right out. It steps aside while a panel is open. Turn it on or off under Settings in the Game menu.",
@@ -1769,7 +1775,7 @@ export class Hud {
       this.live = null;
       this.panel.hidden = current === null;
       // Reports are read rather than used with the map: they get a wide sheet.
-      const wide = current !== null && ["finances", "lines", "years", "history"].includes(current.kind);
+      const wide = current !== null && ["finances", "lines", "years", "history", "milestones"].includes(current.kind);
       this.panel.classList.toggle("wide", wide);
       this.root.classList.toggle("sheet-open", wide);
       if (current?.kind === "train") this.buildTrainPanel(current.id);
@@ -1781,6 +1787,7 @@ export class Hud {
       if (current?.kind === "lines") this.buildLinesPanel();
       if (current?.kind === "years") this.buildYearsPanel();
       if (current?.kind === "history") this.buildHistoryPanel();
+      if (current?.kind === "milestones") this.buildMilestonesPanel();
       if (current) {
         this.panel.prepend(el("button", { className: "close", title: "Close (Esc)", onclick: () => this.controller.select(null) }, ["✕"]));
       }
@@ -2201,6 +2208,7 @@ export class Hud {
       el("h2", {}, [station.name]),
       el("div", { className: "meta" }, [kindText[station.kind]]),
       el("label", { className: "field" }, ["Name ", name]),
+      ...(station.kind === "passenger" && station.exit === null && !this.world.onMainLine(station) ? this.upgradeSection(station) : []),
       el("p", { className: "hint" }, [
         station.exit !== null
           ? `The main line runs off the map here. The railway's train leaves the map here and comes back ${OFF_MAP_MINUTES} minutes later full of materials.`
@@ -2230,7 +2238,7 @@ export class Hud {
       station.kind === "passenger" && town ? riders : "",
       station.kind === "passenger" && town
         ? el("p", { className: "hint" }, [
-            `Riders give up after ${PATIENCE / 60} hours. `,
+            `Riders give up after ${this.world.patience(station) / 60} hours. `,
             el("button", { className: "link", onclick: () => this.controller.select({ kind: "town", id: town.id }) }, [town.name]),
             `: ${SERVICE_LABEL[serviceOf(town.rating)].toLowerCase()}.`,
           ])
@@ -2254,6 +2262,37 @@ export class Hud {
               : "None yet. Use the Train tool (N) on this station, then add stops.",
           ]),
     );
+  }
+
+  /** A passenger station's upgrade so far, what it holds, and a button for the next. */
+  private upgradeSection(station: Station): HTMLElement[] {
+    const level = station.level;
+    const built = level === 0 ? "Platform only" : STATION_UPGRADES[level - 1]!.name;
+    const out: HTMLElement[] = [
+      el("p", { className: "status" }, [
+        `${built}: room for ${this.world.waitingRoom(station)} waiting; riders wait up to ${this.world.patience(station) / 60} hours.`,
+      ]),
+    ];
+    const next = STATION_UPGRADES[level];
+    if (next) {
+      const price = this.world.money === null ? "" : `: ${formatMoney(next.cost)}, ${formatMoney(next.upkeep)} a day`;
+      out.push(
+        el("button", {
+          className: "upgrade",
+          title: `Room for ${next.room} waiting, and riders wait up to ${next.patience / 60} hours`,
+          onclick: () => {
+            const result = this.world.upgradeStation(station.id);
+            if (!result.ok) {
+              this.controller.refuse(result.reason);
+              return;
+            }
+            this.controller.sound.play("station");
+            this.controller.say(`✓ ${station.name}: ${next.name} built`);
+          },
+        }, [`Add a ${next.name.toLowerCase()}${price}`]),
+      );
+    }
+    return out;
   }
 
   /** Fares and freight pay chime as they come in; going into the red sounds a warning, once. */
@@ -2376,19 +2415,37 @@ export class Hud {
   }
 
   /** Every line at a glance: what it carried, how full and how long riders waited, what it made, and a verdict. */
-  /** Finances, Lines and Years: one Reports panel, a tab for each. */
-  private reportTabs(current: "finances" | "lines" | "years" | "history"): HTMLElement {
+  /** Finances, Lines, Years, History and Milestones: one Reports panel, a tab for each. */
+  private reportTabs(current: "finances" | "lines" | "years" | "history" | "milestones"): HTMLElement {
     const tabs: Array<[typeof current, string]> = [
       ...(this.world.money === null ? [] : ([["finances", "Finances"]] as Array<[typeof current, string]>)),
       ["lines", "Lines"],
       ["years", "Years"],
       ["history", "History"],
+      ["milestones", "Milestones"],
     ];
     return el(
       "div",
       { className: "tabs", role: "tablist" },
       tabs.map(([kind, label]) =>
         el("button", { className: kind === current ? "tab active" : "tab", onclick: () => this.controller.select({ kind, id: 0 }) }, [label]),
+      ),
+    );
+  }
+
+  /** Reports → Milestones: what the towns, lines and company have reached, newest first. */
+  private buildMilestonesPanel(): void {
+    const reached = (this.world.milestones ?? []).filter((m) => m.day !== null).reverse();
+    this.panel.append(el("h2", {}, ["Reports"]), this.reportTabs("milestones"));
+    if (reached.length === 0) {
+      this.panel.append(el("p", { className: "hint" }, ["Nothing yet: milestones come as towns grow, lines carry more riders and the books turn a profit."]));
+      return;
+    }
+    this.panel.append(
+      el(
+        "ol",
+        { className: "milestones" },
+        reached.map((m) => el("li", {}, [`★ ${m.text} `, el("span", { className: "hint" }, [dayName(m.day!)])])),
       ),
     );
   }
@@ -2912,8 +2969,8 @@ export class Hud {
       commuting,
       ...world.requests
         .filter((r) => r.townId === id)
-        .map((r) => el("p", { className: "status" }, [`✉ ${requestTitle(world, r)} ${requestDue(r)}: ${formatMoney(r.reward)} bonus`])),
-      ...world.events.filter((e) => e.townId === id).map((e) => el("p", { className: "status" }, [`★ ${eventTitle(world, e)}, until midnight.`])),
+        .map((r) => el("p", { className: "status" }, [`✉ ${requestTitle(world, r)}: ${requestTerms(r)}`])),
+      ...world.events.filter((e) => e.townId === id).map((e) => el("p", { className: "status" }, [`★ ${eventTitle(world, e)}, ${eventUntil(e)}.`])),
       ...(owned.length === 0
         ? []
         : [
@@ -3036,6 +3093,11 @@ export class Hud {
           ]),
     );
   }
+}
+
+/** "Until midnight" from "until midnight". */
+function capitalise(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 function readFolded(): boolean {

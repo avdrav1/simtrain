@@ -1,7 +1,8 @@
 /**
- * Town requests: once the connect goal is behind the company, towns ask for things now and then,
- * each with a bonus for doing it in time. Missing one costs the town's goodwill (its service rating);
- * the player can decline one instead, at no cost. Every number here is a balance choice.
+ * Contracts: once the connect goal is behind the company, towns offer contracts now and then, each
+ * with a bonus for doing it in time. An offer lapses at the next midnight unless the player accepts
+ * it; missing an accepted one costs the town's goodwill (its service rating) and a forfeit. Every
+ * number here is a balance choice.
  */
 import { RIDERS_PER_PERSON_HOUR, serviceOf, travellers } from "./economy";
 import type { Cargo } from "./industry";
@@ -22,10 +23,12 @@ export interface TownRequest {
   toTownId: number | null;
   /** Tonnes (deliver) or riders (riders) wanted; 0 for a link. */
   amount: number;
-  /** Tonnes delivered, or riders who boarded in the town, since the request was made. */
+  /** Tonnes delivered, or riders who boarded in the town, since the contract was accepted. */
   progress: number;
   reward: number;
-  /** Game time it must be done by: a midnight. */
+  /** Taken on by the player; until then it is only on offer. */
+  accepted: boolean;
+  /** Game time it must be done by, or, on offer, accepted by: a midnight. */
   dueAt: number;
 }
 
@@ -49,6 +52,8 @@ export const RIDERS_BONUS_PER_RIDER = 300;
 /** A request met lifts the town's rating by this much; one missed drops it by this much. */
 export const REQUEST_RATING_REWARD = 0.05;
 export const REQUEST_RATING_PENALTY = 0.1;
+/** Share of the bonus forfeited when an accepted contract is missed. */
+export const CONTRACT_FORFEIT = 0.25;
 
 /**
  * Whether towns make requests (and things happen on the map): there is money, and the connect goal
@@ -84,9 +89,17 @@ export function requestProgress(world: World, r: TownRequest): string {
   return done(world, r) ? "Linked" : "Not linked yet: one passenger train calling at both";
 }
 
-/** The month a request must be done by, "by the end of April, Year 2". */
+/** The month a contract must be done (or an offer accepted) by, "by the end of April, Year 2". */
 export function requestDue(r: TownRequest): string {
   return `by the end of ${dayName(Math.round(r.dueAt / MINUTES_PER_DAY))}`;
+}
+
+/** An offer's terms ("$200,000 bonus, 3 months to do it, $50,000 forfeit if missed. Offer ends …"), or an accepted contract's bonus and deadline. */
+export function requestTerms(r: TownRequest): string {
+  const bonus = formatDollars(r.reward);
+  if (r.accepted) return `${bonus} bonus ${requestDue(r)}`;
+  const months = REQUEST_DAYS[r.kind];
+  return `${bonus} bonus, ${months} ${months === 1 ? "month" : "months"} to do it, ${formatDollars(Math.round(r.reward * CONTRACT_FORFEIT))} forfeit if missed. Offer ends ${requestDue(r)}`;
 }
 
 function done(world: World, r: TownRequest): boolean {
@@ -104,29 +117,35 @@ function nudgeRating(world: World, town: Town | undefined, by: number): void {
 /** Tonnes of `cargo` the player's trains have just unloaded at a freight station serving town `townId`. */
 export function recordDelivery(world: World, townId: number, cargo: Cargo, tonnes: number): void {
   for (const r of world.requests) {
-    if (r.kind === "deliver" && r.townId === townId && r.cargo === cargo) r.progress = Math.min(r.amount, r.progress + tonnes);
+    if (r.accepted && r.kind === "deliver" && r.townId === townId && r.cargo === cargo) r.progress = Math.min(r.amount, r.progress + tonnes);
   }
 }
 
 /**
  * On the hour, before the towns' hourly tallies reset: riders who boarded in a town count towards
- * its request; requests done pay their bonus, and those past their time are missed.
+ * its contract; contracts done pay their bonus, those past their time are missed, and offers not
+ * taken up lapse.
  */
 export function settleRequests(world: World, at: number): void {
   if (world.requests.length === 0) return;
   for (const r of world.requests) {
-    if (r.kind === "riders") r.progress = Math.min(r.amount, r.progress + (townById(world, r.townId)?.served ?? 0));
+    if (r.accepted && r.kind === "riders") r.progress = Math.min(r.amount, r.progress + (townById(world, r.townId)?.served ?? 0));
   }
   const open: TownRequest[] = [];
   for (const r of world.requests) {
     const town = townById(world, r.townId);
-    if (done(world, r)) {
+    if (!r.accepted) {
+      // An offer left to lapse costs nothing.
+      if (at < r.dueAt) open.push(r);
+    } else if (done(world, r)) {
       world.payRequest(r.reward);
       nudgeRating(world, town, REQUEST_RATING_REWARD);
       world.announce(`✓ ${requestTitle(world, r)}: done, ${formatDollars(world.money === null ? 0 : r.reward)} bonus`, "good");
     } else if (at >= r.dueAt) {
       nudgeRating(world, town, -REQUEST_RATING_PENALTY);
-      world.announce(`✗ ${requestTitle(world, r)}: time ran out, and ${town?.name ?? "the town"} thinks less of your railway`, "bad");
+      const forfeit = Math.round(r.reward * CONTRACT_FORFEIT);
+      world.payRequest(-forfeit);
+      world.announce(`✗ ${requestTitle(world, r)}: time ran out. ${formatDollars(forfeit)} forfeit, and ${town?.name ?? "the town"} thinks less of your railway`, "bad");
     } else {
       open.push(r);
     }
@@ -137,18 +156,21 @@ export function settleRequests(world: World, at: number): void {
   }
 }
 
-/** Takes a request back off the list, at no cost. */
-export function declineRequest(world: World, id: number): boolean {
-  const before = world.requests.length;
-  world.requests = world.requests.filter((r) => r.id !== id);
-  if (world.requests.length === before) return false;
+/** Takes on a contract on offer: its time starts now, to the end of the month REQUEST_DAYS from this one. */
+export function acceptRequest(world: World, id: number, at: number): boolean {
+  const r = world.requests.find((q) => q.id === id && !q.accepted);
+  if (!r) return false;
+  r.accepted = true;
+  r.progress = 0;
+  r.dueAt = (Math.floor(at / MINUTES_PER_DAY) + REQUEST_DAYS[r.kind]) * MINUTES_PER_DAY;
   world.version++;
   return true;
 }
 
 /**
- * At midnight, while in business with room for another, a town may ask for something: first a kind
- * of request, then a town without one open already, each picked by a roll fixed by the map and the day.
+ * At midnight, while in business with room for another, a town may offer a contract: first a kind,
+ * then a town without one open already, each picked by a roll fixed by the map and the day. The
+ * offer stands until the next midnight.
  */
 export function offerRequest(world: World, at: number): TownRequest | null {
   if (!inBusiness(world) || world.requests.length >= MAX_OPEN_REQUESTS) return null;
@@ -162,14 +184,14 @@ export function offerRequest(world: World, at: number): TownRequest | null {
   const kind = kinds[Math.floor(roll(salt ^ 0x1b873593, day) * kinds.length)]!;
   const ofKind = options.filter((c) => c.kind === kind);
   const pick = ofKind[Math.floor(roll(salt ^ 0x5bd1e995, day) * ofKind.length)]!;
-  const request: TownRequest = { id: world.nextRequestId++, progress: 0, dueAt: at + REQUEST_DAYS[pick.kind] * MINUTES_PER_DAY, ...pick };
+  const request: TownRequest = { id: world.nextRequestId++, progress: 0, accepted: false, dueAt: at + MINUTES_PER_DAY, ...pick };
   world.requests.push(request);
-  world.announce(`${requestTitle(world, request)} ${requestDue(request)}: ${formatDollars(request.reward)} bonus`, "info");
+  world.announce(`Contract offered: ${requestTitle(world, request)}, ${formatDollars(request.reward)} bonus. Accept it in the checklist ${requestDue(request)}`, "info");
   world.version++;
   return request;
 }
 
-type Candidate = Omit<TownRequest, "id" | "progress" | "dueAt">;
+type Candidate = Omit<TownRequest, "id" | "progress" | "accepted" | "dueAt">;
 
 /** Every request a town could make now, in town order, so a roll picks the same one every run; `dice` in [0, 1) sets what deliveries ask for. */
 function candidates(world: World, dice: number): Candidate[] {

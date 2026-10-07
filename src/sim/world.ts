@@ -7,6 +7,7 @@ import {
   type Ledger,
   MAX_WAITING,
   PATIENCE,
+  STATION_UPGRADES,
   PEOPLE_PER_STOREY,
   OCCUPANCY_UNSERVED_BASE,
   OCCUPANCY_EMPLOYMENT,
@@ -91,7 +92,7 @@ import {
 import { MODELS, type ModelId, defaultModel, isModelId } from "./models";
 import { BREAKDOWN_MINUTES, OVERHAUL_SHARE, REPAIR_SHARE, ageYears, breakdownChance, roll, wearFactor } from "./wear";
 import { type MapEvent, endEvents, factoryOutput, rollEvent, townRiderFactor } from "./events";
-import { type TownRequest, declineRequest, offerRequest, recordDelivery, settleRequests } from "./requests";
+import { type TownRequest, acceptRequest, offerRequest, recordDelivery, settleRequests } from "./requests";
 import { type Milestone, checkMilestones, seedMilestones } from "./milestones";
 import { type Arrivals, BUSINESSES, BUSINESS_REACH, type BusinessKind, hourlyIncome, saleValue } from "./business";
 import { type RouteStep, findClearing, findRoute, flip } from "./route";
@@ -214,6 +215,8 @@ export interface Station {
    * trains fully loaded.
    */
   exit: Dir | null;
+  /** Upgrades built: 0 to STATION_UPGRADES.length. */
+  level: number;
 }
 
 /** A timetable stop as given to setTimetable; freight defaults to "none". */
@@ -535,7 +538,7 @@ export class World implements TrainWorld {
     this.ledger.today[kind] += amount;
   }
 
-  /** Credits a town request's bonus. */
+  /** Credits a contract's bonus, or charges its forfeit (negative). */
   payRequest(amount: number): void {
     if (this.money === null) return;
     this.money += amount;
@@ -554,9 +557,9 @@ export class World implements TrainWorld {
     if (this.moments.length > MOMENTS_KEPT) this.moments.shift();
   }
 
-  /** Turns down a town's request, at no cost. */
-  declineRequest(id: number): Result {
-    return declineRequest(this, id) ? ok(undefined) : fail("That request is no longer open");
+  /** Takes on a contract a town has on offer. */
+  acceptRequest(id: number): Result {
+    return acceptRequest(this, id, this.time) ? ok(undefined) : fail("That contract is no longer on offer");
   }
 
   // ---- towns ----
@@ -1193,7 +1196,7 @@ export class World implements TrainWorld {
   ): Station {
     const along = axis === "x" ? E : S;
     for (let i = 0; i + 1 < tiles.length; i++) this.connect(tiles[i]!, tiles[i + 1]!, along);
-    const station: Station = { id: this.nextStationId++, axis, tiles, stock: emptyStock(), waiting: [], arrived: { riders: 0, riderTiles: 0 }, ...props };
+    const station: Station = { id: this.nextStationId++, axis, tiles, stock: emptyStock(), waiting: [], arrived: { riders: 0, riderTiles: 0 }, level: 0, ...props };
     for (const tile of tiles) this.stationOf[tile] = station.id;
     for (const tile of station.yard) {
       this.yardOf[tile] = station.id;
@@ -1213,6 +1216,30 @@ export class World implements TrainWorld {
     station.name = trimmed;
     this.version++;
     return ok(undefined);
+  }
+
+  /** Riders a passenger station has room for: more with each upgrade. */
+  waitingRoom(s: Station): number {
+    return s.level > 0 ? STATION_UPGRADES[s.level - 1]!.room : MAX_WAITING;
+  }
+
+  /** Minutes riders wait at a station before giving up: longer with each upgrade. */
+  patience(s: Station): number {
+    return s.level > 0 ? STATION_UPGRADES[s.level - 1]!.patience : PATIENCE;
+  }
+
+  /** Builds a passenger station's next upgrade (see STATION_UPGRADES). Returns its new level. Undo can't take it back. */
+  upgradeStation(id: number): Result<number> {
+    const station = this.stations.get(id);
+    if (!station || station.kind !== "passenger" || station.exit !== null || this.onMainLine(station)) return fail("Only a passenger station of yours can be upgraded");
+    const next = STATION_UPGRADES[station.level];
+    if (!next) return fail("This station has every upgrade");
+    const why = this.unaffordable(next.cost);
+    if (why) return fail(why);
+    this.spend(next.cost);
+    station.level++;
+    this.version++;
+    return ok(station.level);
   }
 
   // ---- demolition ----
@@ -2191,7 +2218,7 @@ export class World implements TrainWorld {
     for (const [i, station] of stations.entries()) {
       const share = Math.ceil(left / (stations.length - i));
       left -= share;
-      const room = Math.max(0, MAX_WAITING - this.waitingAt(station));
+      const room = Math.max(0, this.waitingRoom(station) - this.waitingAt(station));
       const staying = Math.min(share, room);
       if (staying > 0) station.waiting.push({ count: staying, since: at, to, via });
       town.lost += share - staying;
@@ -2346,11 +2373,11 @@ export class World implements TrainWorld {
     return ahead;
   }
 
-  /** Riders who have waited longer than PATIENCE go home, and count against their town. */
+  /** Riders who have waited longer than their station's patience go home, and count against their town. */
   private giveUp(): void {
     for (const station of this.stations.values()) {
       let riders = 0;
-      while (station.waiting.length > 0 && this.time - station.waiting[0]!.since > PATIENCE) {
+      while (station.waiting.length > 0 && this.time - station.waiting[0]!.since > this.patience(station)) {
         const group = station.waiting.shift()!;
         riders += group.count;
         const town = this.towns.find((t) => t.id === station.townId);
@@ -2552,6 +2579,7 @@ export class World implements TrainWorld {
       train.year.earned += day.earned;
       train.year.running += day.running;
       train.year.riders += day.riders;
+      train.carried += day.riders;
       train.year.delivered += day.delivered;
       train.stats = { today: emptyTrainDay(), yesterday: day };
     }
@@ -2571,7 +2599,10 @@ export class World implements TrainWorld {
         else trackTiles++;
         if (this.terrain[t] === "marsh") marshTiles++;
       }
-      const stations = [...this.stations.values()].filter((s) => !this.onMainLine(s)).length;
+      // Each station's upkeep, and the extra for its upgrade.
+      const stationUpkeep = [...this.stations.values()]
+        .filter((s) => !this.onMainLine(s))
+        .reduce((sum, s) => sum + UPKEEP_PER_STATION + (s.level > 0 ? STATION_UPGRADES[s.level - 1]!.upkeep : 0), 0);
       this.charge(
         "upkeep",
         Math.round(
@@ -2579,7 +2610,7 @@ export class World implements TrainWorld {
             bridgeTiles * UPKEEP_PER_BRIDGE_TILE +
             tunnelTiles * UPKEEP_PER_TUNNEL_TILE +
             marshTiles * UPKEEP_MARSH_EXTRA +
-            stations * UPKEEP_PER_STATION) *
+            stationUpkeep) *
             this.mods().upkeep,
         ),
       );

@@ -1,23 +1,25 @@
 /**
  * Things that happen on the map once the connect goal is behind the company: a town's fair brings
- * out twice the riders for a day, a factory booms or stops for a while, a new factory opens, an old
- * one runs out and closes. Rolled at midnight, fixed by the map and the day so a game replays the
- * same. Every number here is a balance choice.
+ * out twice the riders for a day, a rival coach company takes riders from a town whose service isn't
+ * Good, a factory booms or stops for a while, a new factory opens, an old one runs out and closes.
+ * Rolled at midnight, fixed by the map and the day so a game replays the same. Every number here is
+ * a balance choice.
  */
+import { serviceOf } from "./economy";
 import { CARGOES, FACTORY_KINDS, FACTORY_OUTPUT, FACTORY_SIZE, FACTORY_SPACING, type Factory, distanceToFactory, factoryCargo } from "./industry";
 import { createRng } from "./rng";
 import { inBusiness, mapSalt } from "./requests";
-import { MINUTES_PER_DAY, YEAR_DAYS } from "./time";
+import { MINUTES_PER_DAY, YEAR_DAYS, dayName } from "./time";
 import { roll } from "./wear";
 import { FACTORY_TOWN_GAP, type World } from "./world";
 
-/** What is going on for a while: a town's fair, a factory working double shifts, or a factory stopped. */
-export type EventKind = "festival" | "boom" | "strike";
+/** What is going on for a while: a town's fair, a rival coach company in a town, a factory working double shifts, or a factory stopped. */
+export type EventKind = "festival" | "coaches" | "boom" | "strike";
 
 export interface MapEvent {
   id: number;
   kind: EventKind;
-  /** festival: the town holding it. */
+  /** festival, coaches: the town. */
   townId: number | null;
   /** boom, strike: the factory. */
   factoryId: number | null;
@@ -28,11 +30,13 @@ export interface MapEvent {
 /** Each midnight in business, the chance that something happens. */
 export const EVENT_CHANCE = 0.4;
 /** How likely each happening is, among those that can happen. */
-export const EVENT_WEIGHTS = { festival: 3, boom: 2, strike: 1, opening: 1.5, closure: 0.75 } as const;
-/** Days each lasts. */
-export const EVENT_DAYS: Record<EventKind, number> = { festival: 1, boom: 2, strike: 1 };
+export const EVENT_WEIGHTS = { festival: 3, coaches: 1, boom: 2, strike: 1, opening: 1.5, closure: 0.75 } as const;
+/** Days each lasts (a coach company at most: good service sees it off sooner). */
+export const EVENT_DAYS: Record<EventKind, number> = { festival: 1, coaches: 4, boom: 2, strike: 1 };
 /** A town holding a fair sends this many times its riders. */
 export const FESTIVAL_RIDERS = 2;
+/** A town with a rival coach company sends this share of its riders by train. */
+export const COACH_RIDERS = 0.8;
 /** A booming factory makes this many times its output. */
 export const BOOM_OUTPUT = 2;
 /** New factories open while the map has fewer open than this many per town, plus one. */
@@ -53,25 +57,49 @@ export function factoryOutput(world: World, factory: Factory): number {
   return Math.round(base * world.mods().output);
 }
 
-/** What a town's riders this hour are multiplied by: more while it holds a fair. */
+/** What a town's riders this hour are multiplied by: more while it holds a fair, fewer while coaches compete. */
 export function townRiderFactor(world: World, townId: number): number {
-  return world.events.some((e) => e.kind === "festival" && e.townId === townId) ? FESTIVAL_RIDERS : 1;
+  const event = world.events.find((e) => e.townId === townId);
+  return event?.kind === "festival" ? FESTIVAL_RIDERS : event?.kind === "coaches" ? COACH_RIDERS : 1;
+}
+
+function townName(world: World, e: MapEvent): string {
+  return world.towns.find((t) => t.id === e.townId)?.name ?? "A town";
 }
 
 /** "Kingsbury holds its fair: twice the riders", for the checklist and the town's panel. */
 export function eventTitle(world: World, e: MapEvent): string {
-  if (e.kind === "festival") return `${world.towns.find((t) => t.id === e.townId)?.name ?? "A town"} holds its fair: twice the riders`;
+  if (e.kind === "festival") return `${townName(world, e)} holds its fair: twice the riders`;
+  if (e.kind === "coaches") return `${townName(world, e)} has a rival coach company: ${coachShare()} fewer riders until its service is Good`;
   const factory = world.factories.find((f) => f.id === e.factoryId)?.name ?? "A factory";
   return e.kind === "boom" ? `${factory} works double shifts: twice the output` : `${factory} has stopped work: no output`;
 }
 
-/** On the hour: happenings whose time is up are over. */
+/** How long a happening lasts, "until the end of May, Year 2", to follow its title. */
+export function eventUntil(e: MapEvent): string {
+  const end = dayName(Math.round(e.until / MINUTES_PER_DAY));
+  if (e.kind === "festival") return "until midnight";
+  if (e.kind === "coaches") return `until its service is Good, or the end of ${end}`;
+  return `until the end of ${end}`;
+}
+
+/** "20%": the riders a coach company takes. */
+function coachShare(): string {
+  return `${Math.round((1 - COACH_RIDERS) * 100)}%`;
+}
+
+/** On the hour: happenings whose time is up are over, and a coach company gives way to Good service. */
 export function endEvents(world: World, at: number): void {
-  const over = world.events.filter((e) => at >= e.until);
+  const seenOff = (e: MapEvent) => e.kind === "coaches" && serviceOf(world.towns.find((t) => t.id === e.townId)?.rating ?? null) === "good";
+  const over = world.events.filter((e) => at >= e.until || seenOff(e));
   if (over.length === 0) return;
-  world.events = world.events.filter((e) => at < e.until);
+  world.events = world.events.filter((e) => !over.includes(e));
   for (const e of over) {
     if (e.kind === "strike") world.announce(`${world.factories.find((f) => f.id === e.factoryId)?.name ?? "A factory"} is back at work`, "good");
+    if (e.kind === "coaches") {
+      if (seenOff(e)) world.announce(`${townName(world, e)} has seen off the coach company: riders are back`, "good");
+      else world.announce(`The coach company in ${townName(world, e)} has given up`, "info");
+    }
   }
   world.version++;
 }
@@ -112,6 +140,18 @@ function happenings(world: World, at: number, rng: () => number): Happening[] {
         const town = pickOf(fairTowns);
         start("festival", town.id, null);
         world.announce(`${town.name} holds its fair today: twice the riders set out from there until midnight`, "good");
+      },
+    });
+  }
+  // A rival only moves in where the railway leaves room for one.
+  const rivalTowns = world.towns.filter((t) => t.rating !== null && serviceOf(t.rating) !== "good" && !busy.has(t.id));
+  if (rivalTowns.length > 0) {
+    out.push({
+      kind: "coaches",
+      run() {
+        const town = pickOf(rivalTowns);
+        start("coaches", town.id, null);
+        world.announce(`A coach company now runs from ${town.name}: ${coachShare()} fewer riders set out by train there until your service is Good`, "bad");
       },
     });
   }
