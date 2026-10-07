@@ -388,6 +388,33 @@ kbd {
   pointer-events: none !important;
 }
 
+/* After each midnight, for a few seconds: the day's profit, riders and growing towns, above the hint. */
+.day-summary {
+  position: absolute;
+  bottom: 96px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 32px);
+  padding: 6px 12px;
+  background: var(--surface);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  pointer-events: none !important;
+}
+
+.day-summary .profit {
+  color: var(--good);
+}
+
+.day-summary.loss .profit {
+  color: var(--bad);
+}
+
 .modal-backdrop {
   position: absolute;
   inset: 0;

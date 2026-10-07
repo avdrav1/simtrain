@@ -69,6 +69,13 @@ describe("riders", () => {
     expect(west.lostToday).toBe(12);
   });
 
+  it("that give up are shown on the map at their station, as many as gave up", () => {
+    const { world, a } = twoTowns();
+    a.waiting.push({ count: 7, since: world.time - PATIENCE - 1, to: null, via: null });
+    world.step(0.25);
+    expect(world.moments.filter((m) => m.kind === "lost")).toEqual([expect.objectContaining({ stationId: a.id, riders: 7 })]);
+  });
+
   it("board oldest first as far as seats allow, and pay a fare by distance when they reach another town", () => {
     const { world, west, a, b } = twoTowns();
     a.waiting.push({ count: 30, since: world.time - 50, to: null, via: null }, { count: 30, since: world.time - 10, to: null, via: null });

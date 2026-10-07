@@ -179,6 +179,11 @@ const saveSchema = z.object({
       }),
     )
     .default([]),
+  // Missing from games saved before milestones: records begin at their next midnight.
+  milestones: z
+    .array(z.object({ id: z.string().max(80), day: count.nullable(), text: z.string().max(200) }))
+    .nullable()
+    .default(null),
   redMidnights: count,
   bankruptAt: minutes.nullable(),
   // Missing from games saved before the cheat: off.
@@ -345,6 +350,7 @@ export function serializeWorld(world: World): SaveData {
     requests: world.requests.map((r) => ({ ...r })),
     nextEventId: world.nextEventId,
     events: world.events.map((e) => ({ ...e })),
+    milestones: world.milestones ? world.milestones.map((m) => ({ ...m })) : null,
     redMidnights: world.redMidnights,
     bankruptAt: world.bankruptAt,
     unlimitedMoney: world.unlimitedMoney,
@@ -643,6 +649,7 @@ export function deserializeWorld(json: unknown): Result<World> {
   world.requests = data.requests.map((r) => ({ ...r }));
   world.nextRequestId = data.nextRequestId;
   world.events = data.events.map((e) => ({ ...e }));
+  world.milestones = data.milestones ? data.milestones.map((m) => ({ ...m })) : null;
   world.nextEventId = data.nextEventId;
   world.redMidnights = data.redMidnights;
   world.bankruptAt = data.bankruptAt;

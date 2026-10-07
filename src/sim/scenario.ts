@@ -810,6 +810,7 @@ export function createScenario(seed: number, config: ScenarioConfig = DEFAULT_SC
       startGoal(world, config, funds);
       // The generator's own building is not the player's to undo.
       world.clearUndo();
+      world.beginRecords();
       return world;
     }
   }
@@ -1387,6 +1388,8 @@ export function createShowcase(
   best.world.clearUndo();
   // A showcase with money has no goal, so its first year has targets from the start.
   best.world.setYearTargets();
+  // Records begin with the towns as built, so a grown city isn't announced for its size.
+  best.world.beginRecords();
   return best;
 }
 

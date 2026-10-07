@@ -4,7 +4,7 @@ import { CARGOES, type Cargo, FACTORY_CATCHMENT, FACTORY_SIZE, type Factory } fr
 import { MODELS } from "../sim/models";
 import { CAR_LENGTH, type Train, WAGON_CAPACITY, pointBehindHead, segPoint } from "../sim/train";
 import { CATCHMENT, INTERCHANGE_REACH, type Station, type World } from "../sim/world";
-import { PATIENCE, type Service, serviceOf } from "../sim/economy";
+import { MAX_WAITING, PATIENCE, type Service, serviceOf } from "../sim/economy";
 import { drawBuilding, drawBusiness } from "./buildings";
 import { BUSINESSES, BUSINESS_REACH } from "../sim/business";
 import { NIGHT_TINT, daylight, multiply, skyTint } from "./daylight";
@@ -128,8 +128,8 @@ const STATION_LABEL_RISE = 50;
 const TOWN_OUTLINE = 0xfff2c4;
 const FACTORY_OUTLINE = 0xffb562;
 const DEPOT_OUTLINE = 0x9ecbff;
-const RIDERS_PER_FIGURE = 5;
-const MAX_FIGURES = 18;
+/** Figures a full platform shows: the crowd fills the platform as it fills up. */
+const MAX_FIGURES = 30;
 const CROWD_CALM = 0x8fe08f;
 const CROWD_RESTLESS = 0xffc04d;
 const CROWD_LEAVING = 0xff6b5b;
@@ -222,6 +222,7 @@ export class Renderer {
       this.landLayer,
       this.objectLayer,
       this.nightObjectLayer,
+      this.effects.sites,
       this.materialLayer,
       this.crowdLayer,
       this.overlayLayer,
@@ -813,9 +814,10 @@ export class Renderer {
   }
 
   /**
-   * A figure on the platform for every five riders waiting, up to eighteen, coloured by how long the
-   * longest has waited: green, then amber, then red as they near giving up. Above each town's name,
-   * a dot in the colour of its service.
+   * Riders waiting on a platform as figures, in proportion to how full it is (a full platform shows
+   * MAX_FIGURES), coloured by how long the longest has waited: green, then amber, then red as they
+   * near giving up, or when some have just given up. Above each town's name, a dot in the colour of
+   * its service.
    */
   private drawCrowds(): void {
     const g = this.crowdLayer.clear();
@@ -823,9 +825,10 @@ export class Renderer {
     for (const station of this.world.stations.values()) {
       if (station.kind !== "passenger" || station.waiting.length === 0) continue;
       const count = this.world.waitingAt(station);
-      const figures = Math.min(MAX_FIGURES, Math.ceil(count / RIDERS_PER_FIGURE));
+      const figures = Math.min(MAX_FIGURES, Math.ceil((MAX_FIGURES * count) / MAX_WAITING));
       const waited = (this.world.time - station.waiting[0]!.since) / PATIENCE;
-      const color = waited < 0.5 ? CROWD_CALM : waited < 0.8 ? CROWD_RESTLESS : CROWD_LEAVING;
+      const color =
+        waited >= 0.8 || this.effects.recentlyLost(station.id, performance.now()) ? CROWD_LEAVING : waited < 0.5 ? CROWD_CALM : CROWD_RESTLESS;
       const first = station.tiles[0]!;
       const [x0, y0] = [first % w, Math.floor(first / w)];
       const length = station.tiles.length;

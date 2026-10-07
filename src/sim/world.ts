@@ -92,6 +92,7 @@ import { MODELS, type ModelId, defaultModel, isModelId } from "./models";
 import { BREAKDOWN_MINUTES, OVERHAUL_SHARE, REPAIR_SHARE, ageYears, breakdownChance, roll, wearFactor } from "./wear";
 import { type MapEvent, endEvents, factoryOutput, rollEvent, townRiderFactor } from "./events";
 import { type TownRequest, declineRequest, offerRequest, recordDelivery, settleRequests } from "./requests";
+import { type Milestone, checkMilestones, seedMilestones } from "./milestones";
 import { type Arrivals, BUSINESSES, BUSINESS_REACH, type BusinessKind, hourlyIncome, saleValue } from "./business";
 import { type RouteStep, findClearing, findRoute, flip } from "./route";
 import type { Terrain } from "./terrain";
@@ -438,6 +439,8 @@ export class World implements TrainWorld {
   requests: TownRequest[] = [];
   /** Happenings on the map still going on: fairs, booms, stoppages (see events.ts). */
   events: MapEvent[] = [];
+  /** Milestones reached, oldest first; null until records begin (see milestones.ts). */
+  milestones: Milestone[] | null = null;
   /** The latest news, oldest first. Not saved. */
   news: News[] = [];
   /** The latest map moments, oldest first (see MapMoment). Not saved. */
@@ -729,6 +732,11 @@ export class World implements TrainWorld {
   /** Forgets everything Undo could take back; for a map just generated or loaded. */
   clearUndo(): void {
     this.undoStack = [];
+  }
+
+  /** Starts the records a new game keeps (milestones) from where the map stands now. */
+  beginRecords(): void {
+    seedMilestones(this);
   }
 
   /** What Undo would take back next, or null with nothing to undo. Older entries than UNDO_MINUTES drop off. */
@@ -2188,6 +2196,7 @@ export class World implements TrainWorld {
       if (staying > 0) station.waiting.push({ count: staying, since: at, to, via });
       town.lost += share - staying;
       town.lostToday += share - staying;
+      if (share - staying > 0) this.moment({ kind: "lost", stationId: station.id, riders: share - staying });
     }
   }
 
@@ -2340,14 +2349,17 @@ export class World implements TrainWorld {
   /** Riders who have waited longer than PATIENCE go home, and count against their town. */
   private giveUp(): void {
     for (const station of this.stations.values()) {
+      let riders = 0;
       while (station.waiting.length > 0 && this.time - station.waiting[0]!.since > PATIENCE) {
         const group = station.waiting.shift()!;
+        riders += group.count;
         const town = this.towns.find((t) => t.id === station.townId);
         if (town) {
           town.lost += group.count;
           town.lostToday += group.count;
         }
       }
+      if (riders > 0 && station.townId !== null) this.moment({ kind: "lost", stationId: station.id, riders });
     }
   }
 
@@ -2587,6 +2599,7 @@ export class World implements TrainWorld {
     addLedger(this.yearLedger, this.ledger.today);
     this.ledger = { today: emptyLedger(), yesterday: this.ledger.today };
     if (Math.round(at / MINUTES_PER_DAY) % YEAR_DAYS === 0) this.closeYear(at);
+    checkMilestones(this, at);
     offerRequest(this, at);
     rollEvent(this, at);
     if (this.money === null || this.unlimitedMoney) {
@@ -2983,6 +2996,7 @@ export class World implements TrainWorld {
       town.buildings.push(job.tile);
       if (this.terrain[job.tile] === "forest") this.terrain[job.tile] = "grass";
     }
+    this.moment({ kind: "built", tile: job.tile });
     this.buildingsVersion++;
   }
 

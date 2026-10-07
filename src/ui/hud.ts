@@ -71,6 +71,8 @@ type TourKind = "first" | "welcome" | "full";
 const SPEED_TIP_KEY = "simtrain.tip.speed";
 /** The speed tip shows after this long without a key or a touch, at 1× with a train on the move. */
 const SPEED_TIP_IDLE_MS = 20_000;
+/** How long the day's summary shows after midnight. */
+const DAY_SUMMARY_MS = 6_000;
 /** True on a device driven by fingers rather than a mouse. */
 const TOUCH = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 
@@ -217,6 +219,11 @@ export class Hud {
   private lastInput = performance.now();
   /** Whether the speed tip has been shown, or the faster speeds found, in this browser. */
   private speedTipSeen = readFlag(SPEED_TIP_KEY);
+  /** After each midnight, a pill with the day's profit, riders and growing towns. */
+  private readonly daySummary: HTMLDivElement;
+  /** The last day's numbers the pill was shown for, by DaySnapshot.day. */
+  private seenDay: number;
+  private daySummaryTimer = 0;
 
   constructor(
     private readonly world: World,
@@ -387,6 +394,7 @@ export class Hud {
     });
 
     this.hint = el("div", { className: "hint-bar" });
+    this.daySummary = el("div", { className: "day-summary", hidden: true });
     this.message = el("div", { className: "toasts", role: "status", ariaLive: "polite" });
     this.panel = el("div", { className: "panel", hidden: true });
     this.modal = el("div", { className: "modal-backdrop", hidden: true });
@@ -402,7 +410,7 @@ export class Hud {
       turn(1, "↻", "Turn the map clockwise (.)"),
     ]);
     const corner = el("div", { className: "map-corner" }, [turns, this.overview.element]);
-    root.append(toolbar, this.toolOptions, el("div", { className: "main" }, [this.guide, this.panel]), this.hint, this.message, corner, this.modal);
+    root.append(toolbar, this.toolOptions, el("div", { className: "main" }, [this.guide, this.panel]), this.hint, this.daySummary, this.message, corner, this.modal);
     this.coach = new Coach(root);
     this.seenGoalStatus = world.goal?.status ?? null;
     this.seenBankruptAt = world.bankruptAt;
@@ -410,6 +418,7 @@ export class Hud {
     this.seenRunStatus = world.run?.status ?? null;
     this.seenNews = world.news.at(-1)?.id ?? 0;
     this.connectedCount = world.goal?.connected.length ?? 0;
+    this.seenDay = world.history.at(-1)?.day ?? 0;
     this.seenSpeed = ui.speed;
     this.earnedBefore = world.takings() > 0;
     for (const type of ["pointerdown", "keydown"]) addEventListener(type, () => (this.lastInput = performance.now()), { capture: true });
@@ -1713,12 +1722,36 @@ export class Hud {
       this.shownMessage = msg;
       this.toast(msg.text, msg.kind);
     }
-
+    const lastDay = this.world.history.at(-1);
+    if (lastDay && lastDay.day !== this.seenDay) {
+      this.seenDay = lastDay.day;
+      if (this.modal.hidden && this.world.trains.some((t) => !t.railway)) this.showDaySummary(lastDay);
+    }
     this.syncPanel();
     this.syncGuide();
     this.overview.update();
     this.root.classList.toggle("panel-open", !this.panel.hidden);
     this.coach.update(this.pointer());
+  }
+
+  /** "March, Year 1: +$12,400 · 340 riders · 2 towns growing", for a few seconds after midnight. */
+  private showDaySummary(day: DaySnapshot): void {
+    const parts: Array<string | Node> = [];
+    if (this.world.money !== null) {
+      parts.push(el("span", { className: "profit" }, [`${day.profit < 0 ? "−" : "+"}${formatMoney(Math.abs(day.profit))}`]));
+    }
+    if (day.riders > 0) parts.push(`${day.riders.toLocaleString("en-US")} riders`);
+    const before = this.world.history.at(-2);
+    if (before) {
+      const growing = this.world.towns.filter((t) => (day.population[t.id] ?? 0) > (before.population[t.id] ?? Infinity)).length;
+      if (growing > 0) parts.push(`${growing} ${growing === 1 ? "town" : "towns"} growing`);
+    }
+    if (parts.length === 0) return;
+    this.daySummary.replaceChildren(`${dayName(day.day)}: `, ...parts.flatMap((p, i) => (i === 0 ? [p] : [" · ", p])));
+    this.daySummary.classList.toggle("loss", day.profit < 0);
+    this.daySummary.hidden = false;
+    clearTimeout(this.daySummaryTimer);
+    this.daySummaryTimer = window.setTimeout(() => (this.daySummary.hidden = true), DAY_SUMMARY_MS);
   }
 
   private syncPanel(): void {
