@@ -53,6 +53,8 @@ const PAN_SPEED = 700;
 const PICK_RADIUS = 0.7;
 /** Screen pixels a finger may wander and still count as a tap rather than a drag. */
 const TAP_SLOP = 10;
+/** Radians two fingers must twist together to turn the map a quarter turn. */
+const TWIST_TURN = Math.PI / 4;
 
 export const TOOL_KEYS: Record<string, Tool> = { q: "select", t: "track", s: "station", g: "signal", b: "bulldoze", n: "train", h: "business" };
 
@@ -80,8 +82,10 @@ export class Controller {
    */
   private touch: { id: number; x: number; y: number; tile: { x: number; y: number } | null; panning: boolean } | null =
     null;
-  /** Two-finger pan and pinch: the fingers' last midpoint and spread. */
-  private pinch: { x: number; y: number; spread: number } | null = null;
+  /** Two-finger pan, pinch and twist: the fingers' last midpoint, spread and angle. */
+  private pinch: { x: number; y: number; spread: number; angle: number } | null = null;
+  /** How far the fingers have twisted since the map last turned, in radians, clockwise positive. */
+  private twist = 0;
 
   constructor(
     private readonly world: World,
@@ -163,10 +167,31 @@ export class Controller {
     this.keepInView();
   }
 
-  /** The map's extent in the camera's own pixels: the whole diamond. */
+  /** The map's extent in the camera's own pixels: the whole diamond, whichever way it is turned. */
   private mapBounds(): { left: number; right: number; top: number; bottom: number } {
     const { width, height } = this.world;
-    return { left: toScreen(0, height).x, right: toScreen(width, 0).x, top: toScreen(0, 0).y, bottom: toScreen(width, height).y };
+    const corners = [toScreen(0, 0), toScreen(width, 0), toScreen(width, height), toScreen(0, height)];
+    const xs = corners.map((c) => c.x);
+    const ys = corners.map((c) => c.y);
+    return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
+  }
+
+  /**
+   * Turns the map a quarter turn, clockwise for 1 and anticlockwise for -1, keeping the same spot
+   * under the screen point (clientX, clientY): the middle of the screen unless given.
+   */
+  rotate(by: 1 | -1, clientX?: number, clientY?: number): void {
+    const cam = this.renderer.camera;
+    const rect = this.canvas.getBoundingClientRect();
+    const screen = { x: (clientX ?? rect.left + rect.width / 2) - rect.left, y: (clientY ?? rect.top + rect.height / 2) - rect.top };
+    const local = cam.toLocal(screen);
+    const ground = toGrid(local.x, local.y);
+    this.renderer.rotate(this.renderer.turns + by);
+    const p = toScreen(ground.x, ground.y);
+    const s = cam.scale.x;
+    cam.position.set(screen.x - p.x * s, screen.y - p.y * s);
+    this.keepInView();
+    this.sound.play("tick");
   }
 
   /** As far out as zooming goes: MIN_ZOOM, or out to the whole map where that is further. */
@@ -428,7 +453,7 @@ export class Controller {
     else if (result.value > 0 || this.world.money === null) this.sound.play("track", path.length);
   }
 
-  // ---- touch: one finger works the tool on release, two fingers pan and pinch-zoom ----
+  // ---- touch: one finger works the tool on release, two fingers pan, pinch-zoom and twist to turn ----
 
   private touchDown(e: PointerEvent): void {
     this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -436,6 +461,7 @@ export class Controller {
       // A second finger means the player wants to move the map, not build.
       this.cancelTouch();
       this.pinch = this.pinchNow();
+      this.twist = 0;
       return;
     }
     const tile = this.tileAt(e);
@@ -457,6 +483,12 @@ export class Controller {
       cam.x += now.x - this.pinch.x;
       cam.y += now.y - this.pinch.y;
       if (this.pinch.spread > 0) this.zoomAt(now.x, now.y, now.spread / this.pinch.spread);
+      // Twisting the fingers far enough turns the map a quarter turn about them.
+      this.twist += Math.atan2(Math.sin(now.angle - this.pinch.angle), Math.cos(now.angle - this.pinch.angle));
+      if (Math.abs(this.twist) >= TWIST_TURN) {
+        this.rotate(this.twist > 0 ? 1 : -1, now.x, now.y);
+        this.twist = 0;
+      }
       this.pinch = now;
       return;
     }
@@ -539,11 +571,11 @@ export class Controller {
     if (this.touch?.id === e.pointerId) this.cancelTouch();
   }
 
-  /** Midpoint and spread of the first two fingers down. */
-  private pinchNow(): { x: number; y: number; spread: number } | null {
+  /** Midpoint, spread and angle of the first two fingers down. */
+  private pinchNow(): { x: number; y: number; spread: number; angle: number } | null {
     const [a, b] = this.touches.values();
     if (!a || !b) return null;
-    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, spread: Math.hypot(a.x - b.x, a.y - b.y) };
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, spread: Math.hypot(a.x - b.x, a.y - b.y), angle: Math.atan2(b.y - a.y, b.x - a.x) };
   }
 
   private onMove(e: PointerEvent): void {
@@ -676,6 +708,8 @@ export class Controller {
     } else if (key === "+" || key === "=" || key === "-") {
       const rect = this.canvas.getBoundingClientRect();
       this.zoomAt(rect.left + rect.width / 2, rect.top + rect.height / 2, key === "-" ? 1 / 1.2 : 1.2);
+    } else if (key === "," || key === "<" || key === "." || key === ">") {
+      this.rotate(key === "," || key === "<" ? -1 : 1);
     }
   }
 }

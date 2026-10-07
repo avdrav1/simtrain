@@ -376,7 +376,15 @@ export class Hud {
     this.guideFolded = readFolded();
     this.root = root;
     this.overview = new Overview(world, controller);
-    root.append(toolbar, this.toolOptions, el("div", { className: "main" }, [this.guide, this.panel]), this.hint, this.message, this.overview.element, this.modal);
+    // Bottom right: buttons to turn the map, above the overview when it is shown.
+    const turn = (by: 1 | -1, label: string, title: string) =>
+      el("button", { className: "turn", title, ariaLabel: title, onclick: () => controller.rotate(by) }, [label]);
+    const turns = el("div", { className: "turn-row" }, [
+      turn(-1, "↺", "Turn the map anticlockwise (,)"),
+      turn(1, "↻", "Turn the map clockwise (.)"),
+    ]);
+    const corner = el("div", { className: "map-corner" }, [turns, this.overview.element]);
+    root.append(toolbar, this.toolOptions, el("div", { className: "main" }, [this.guide, this.panel]), this.hint, this.message, corner, this.modal);
     this.coach = new Coach(root);
     this.seenGoalStatus = world.goal?.status ?? null;
     this.seenBankruptAt = world.bankruptAt;
@@ -722,8 +730,8 @@ export class Hud {
             ]
           : []),
         TOUCH
-          ? "Tap to build and to select. Drag with one finger to lay track or bulldoze, or to move the map with the Select tool. Drag with two fingers to move the map and pinch to zoom. Nothing is built until you lift your finger, so put a second finger down to call it off."
-          : "Click to build and to select; drag to lay track. Right-drag or the arrow keys move the map, the wheel zooms. Each tool's key is shown on its button.",
+          ? "Tap to build and to select. Drag with one finger to lay track or bulldoze, or to move the map with the Select tool. Drag with two fingers to move the map, pinch to zoom, and twist them to turn the map a quarter turn (or use the ↺ ↻ buttons in the corner). Nothing is built until you lift your finger, so put a second finger down to call it off."
+          : "Click to build and to select; drag to lay track. Right-drag or the arrow keys move the map, the wheel zooms, and , and . (or the ↺ ↻ buttons in the corner) turn it a quarter turn to see it from another side. Each tool's key is shown on its button.",
         more("Stations and towns", [
           "A town counts as connected once one of your trains runs between it and another town. A station serves a town when it is within the outlined area around it (shown while the Station tool is selected).",
           `Stations are for passengers or freight. Freight stations have a yard where materials stockpile: Timber, from sawmills and timber yards, and Stone, from quarries, brickworks and cement works. Factories make ${FACTORY_OUTPUT} t an hour into any freight station within their orange outline. A freight train carries one of the two at a time to a town's freight station, and the town uses them straight away: Timber for new houses and their first two storeys, Stone for anything taller. Stone stands in for Timber when a town has none, but nothing stands in for Stone: a town on Timber alone stops at two storeys. The main line brings both, by turns.`,

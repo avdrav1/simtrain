@@ -1,7 +1,7 @@
 import type { Graphics } from "pixi.js";
 import type { BuildingUse } from "../sim/growth";
 import { multiply } from "./daylight";
-import { toScreen } from "./iso";
+import { project } from "./iso";
 
 /**
  * Town buildings. Each one stays inside its own tile, so the renderer's back-to-front tile order
@@ -60,9 +60,12 @@ function shade(color: Rgb, factor: number): Rgb {
   return (r << 16) | (g << 8) | b;
 }
 
-/** A point on the ground plane at grid (x, y), lifted `z` pixels. */
+/**
+ * A point on the ground plane at view (x, y), lifted `z` pixels. Buildings are drawn in view space,
+ * where the faces at the far x and y of a box are always the ones turned to the viewer.
+ */
 function at(x: number, y: number, z: number): [number, number] {
-  const p = toScreen(x, y);
+  const p = project(x, y);
   return [p.x, p.y - z];
 }
 
@@ -159,8 +162,9 @@ function windowHash(v: number): number {
 }
 
 /**
- * Draws the building on `tile`: a home by its height, a shop, or a workplace. With `nightTint`, its
- * colours are darkened by that tint and most of its windows are lit, for the map's night drawing.
+ * Draws the building on `tile`, at view tile (x, y): a home by its height, a shop, or a workplace.
+ * With `nightTint`, its colours are darkened by that tint and most of its windows are lit, for the
+ * map's night drawing.
  */
 export function drawBuilding(g: Graphics, x: number, y: number, tile: number, level: number, use: BuildingUse, nightTint?: Rgb): void {
   const pick = hasher(tile);
@@ -327,9 +331,10 @@ function mast(g: Graphics, b: Box, h: number): void {
 const SIGN: Record<"shop" | "hotel" | "office", Rgb> = { shop: 0xe94f3d, hotel: 0xf2b134, office: 0x2f7fd8 };
 
 /**
- * A business of the player's at (x, y), its north corner: a shop with a striped awning, a hotel
- * with a sign band round its top, or a 2×2 office tower with a company panel. Drawn with the night
- * colours and lit windows when `nightTint` is given, like the town's buildings.
+ * A business of the player's at view (x, y), its north corner as the view shows it: a shop with a
+ * striped awning, a hotel with a sign band round its top, or a 2×2 office tower with a company
+ * panel. Drawn with the night colours and lit windows when `nightTint` is given, like the town's
+ * buildings.
  */
 export function drawBusiness(g: Graphics, x: number, y: number, kind: "shop" | "hotel" | "office", nightTint?: Rgb): void {
   night = nightTint !== undefined;

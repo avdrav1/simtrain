@@ -1306,7 +1306,7 @@ button.primary:hover {
 }
 
 .sheet-open .guide,
-.panel-open .overview {
+.panel-open .map-corner {
   display: none;
 }
 
@@ -1877,13 +1877,44 @@ button.primary:hover {
   color: var(--text);
 }
 
-/* ---- Overview map, bottom right ---- */
+/* ---- Bottom right: turn buttons and the overview map ---- */
 
-.overview {
+.map-corner {
   position: absolute;
   right: 16px;
   bottom: 16px;
   z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.map-corner > * {
+  pointer-events: auto;
+}
+
+.turn-row {
+  display: flex;
+  gap: 6px;
+}
+
+button.turn {
+  width: 40px;
+  height: 40px;
+  justify-content: center;
+  padding: 0;
+  font-size: 20px;
+  background: var(--surface);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  box-shadow: var(--shadow);
+}
+
+.overview {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1894,6 +1925,10 @@ button.primary:hover {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
+}
+
+.overview[hidden] {
+  display: none;
 }
 
 .overview canvas {
