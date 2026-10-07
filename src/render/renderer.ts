@@ -11,6 +11,7 @@ import { NIGHT_TINT, daylight, multiply, skyTint } from "./daylight";
 import { minuteOfDay } from "../sim/time";
 import { USES } from "../sim/growth";
 import { fromView, project, setView, toScreen, toView, viewBox, viewDir, viewTurns } from "./iso";
+import { Effects, LABEL_FONT } from "./effects";
 
 export interface Overlay {
   hover: number | null;
@@ -133,7 +134,6 @@ const CROWD_CALM = 0x8fe08f;
 const CROWD_RESTLESS = 0xffc04d;
 const CROWD_LEAVING = 0xff6b5b;
 const SERVICE_COLORS: Record<Service, number> = { good: 0x5fd35f, fair: 0xffc04d, poor: 0xff5b4d, none: 0x9aa0a6 };
-const LABEL_FONT = "system-ui, sans-serif";
 /** Pixel height of a car body above the rails. */
 const CAR_HEIGHT = 7;
 /** Freight wagons are open and lower than passenger cars. */
@@ -210,8 +210,11 @@ export class Renderer {
   private stationLabels: Text[] = [];
   /** Stockpile labels under each freight station; their text follows the stock every frame. */
   private stockLabels: Array<{ station: Station; label: Text }> = [];
+  /** Brief things on the map: takings rising over stations, above the map and its names. */
+  private readonly effects: Effects;
 
   constructor(private readonly world: World) {
+    this.effects = new Effects(world);
     this.camera.addChild(
       this.terrainLayer,
       this.stationLayer,
@@ -224,6 +227,8 @@ export class Renderer {
       this.overlayLayer,
       this.trainLayer,
       this.labelLayer,
+      // Above the names, so a float rising through a station's name can be read.
+      this.effects.floats,
       this.previewText,
     );
     this.previewText.anchor.set(0, 1);
@@ -340,8 +345,9 @@ export class Renderer {
     this.drawCrowds();
     this.drawSignals();
     this.drawOverlay(overlay);
-    this.drawTrains(overlay.selectedTrainId);
     const zoom = this.camera.scale.x || 1;
+    this.drawTrains(overlay.selectedTrainId);
+    this.effects.update(performance.now(), zoom);
     const grow = zoom < LABEL_ZOOM ? LABEL_ZOOM / zoom : 1;
     for (const label of this.townLabels) if (label.scale.x !== grow) label.scale.set(grow);
     for (const label of this.stationLabels) label.visible = zoom >= STATION_LABEL_ZOOM;

@@ -615,46 +615,18 @@ export function buildReferenceNetwork(
   for (const [i, town] of order.entries()) {
     // Towards the next town on its line: a town's second station faces on, its first back.
     const toward = order[i + 1] && order[i + 1] !== town ? order[i + 1]! : order[i - 1]!;
-    let best: { x: number; y: number; axis: Axis; score: number } | null = null;
-    for (let oy = -CATCHMENT; oy <= CATCHMENT; oy++) {
-      for (let ox = -CATCHMENT; ox <= CATCHMENT; ox++) {
-        for (const axis of ["x", "y"] as const) {
-          const x = town.x + ox;
-          const y = town.y + oy;
-          const tiles = world.stationTiles(x, y, axis);
-          if (!tiles || world.checkStation(x, y, axis) !== null) continue;
-          // On the main line, or across it from the town, a station would add a crossing of its own.
-          if (tiles.some((t) => world.mainLine.has(t) || (firstSide[t] === 1) !== sideOf(town))) continue;
-          if (world.townNear(tiles)?.id !== town.id) continue;
-          const score = Math.hypot(x - toward.x, y - toward.y);
-          if (!best || score < best.score) best = { x, y, axis, score };
-        }
-      }
-    }
-    if (!best) return { ok: false, reason: `no room for a station in ${town.name}` };
-    const placed = world.placeStation(best.x, best.y, best.axis);
+    const site = stationSite(world, town, toward, firstSide, sideOf(town));
+    if (!site) return { ok: false, reason: `no room for a station in ${town.name}` };
+    const placed = world.placeStation(site.x, site.y, site.axis);
     if (!placed.ok) return placed;
     stations.push(placed.value);
   }
 
   for (let i = 0; i + 1 < stations.length; i++) {
     if (breaks.has(i + 1)) continue;
-    const options = stationEnds(world, stations[i]!).flatMap((a) =>
-      stationEnds(world, stations[i + 1]!).map((b) => ({ a, b, gap: distance(world, a.beyond, b.beyond) })),
-    );
-    options.sort((p, q) => p.gap - q.gap);
-    let joined = false;
-    for (const { a, b } of options) {
-      // Separate: no piece of the line runs over another, so the line can be split into lines (see splitIntoLines).
-      const middle = walk(world, a.beyond, b.beyond, true, separate);
-      if (!middle) continue;
-      const xy = (t: number): [number, number] => [t % world.width, Math.floor(t / world.width)];
-      const laid = world.layTrack([xy(a.end), ...middle, xy(b.end)]);
-      if (!laid.ok) return laid;
-      joined = true;
-      break;
-    }
-    if (!joined) return { ok: false, reason: `cannot reach ${stations[i + 1]!.name}` };
+    // Separate: no piece of the line runs over another, so the line can be split into lines (see splitIntoLines).
+    const joined = joinStations(world, stations[i]!, stations[i + 1]!, separate);
+    if (!joined.ok) return joined;
   }
 
   const train = world.addTrain(stations[0]!.id, cars);
@@ -670,6 +642,135 @@ export function buildReferenceNetwork(
     lines.at(-1)!.push(st.id);
   });
   return { ok: true, value: { trainId: train.value.id, lines } };
+}
+
+/**
+ * Where a passenger station for `town` can go: in its catchment, off the main line and on the town's
+ * side of it (`firstSide` marks one side; `townOnFirstSide` says whether the town is on it), nearest
+ * `toward`. Null if there is nowhere it can be built.
+ */
+function stationSite(
+  world: World,
+  town: Town,
+  toward: { x: number; y: number },
+  firstSide: Uint8Array,
+  townOnFirstSide: boolean,
+): { x: number; y: number; axis: Axis } | null {
+  let best: { x: number; y: number; axis: Axis; score: number } | null = null;
+  for (let oy = -CATCHMENT; oy <= CATCHMENT; oy++) {
+    for (let ox = -CATCHMENT; ox <= CATCHMENT; ox++) {
+      for (const axis of ["x", "y"] as const) {
+        const x = town.x + ox;
+        const y = town.y + oy;
+        const tiles = world.stationTiles(x, y, axis);
+        if (!tiles || world.checkStation(x, y, axis) !== null) continue;
+        // On the main line, or across it from the town, a station would add a crossing of its own.
+        if (tiles.some((t) => world.mainLine.has(t) || (firstSide[t] === 1) !== townOnFirstSide)) continue;
+        if (world.townNear(tiles)?.id !== town.id) continue;
+        const score = Math.hypot(x - toward.x, y - toward.y);
+        if (!best || score < best.score) best = { x, y, axis, score };
+      }
+    }
+  }
+  return best ? { x: best.x, y: best.y, axis: best.axis } : null;
+}
+
+/** Lays track from an end of `a` to an end of `b`, trying the nearest pair of ends first. `separate`: off all other track. */
+function joinStations(world: World, a: Station, b: Station, separate: boolean): Result {
+  const options = stationEnds(world, a).flatMap((p) => stationEnds(world, b).map((q) => ({ p, q, gap: distance(world, p.beyond, q.beyond) })));
+  options.sort((m, n) => m.gap - n.gap);
+  const xy = (t: number): [number, number] => [t % world.width, Math.floor(t / world.width)];
+  for (const { p, q } of options) {
+    const middle = walk(world, p.beyond, q.beyond, true, separate);
+    if (!middle) continue;
+    const laid = world.layTrack([xy(p.end), ...middle, xy(q.end)]);
+    return laid.ok ? { ok: true, value: undefined } : laid;
+  }
+  return { ok: false, reason: `cannot reach ${b.name}` };
+}
+
+/** Town pairs the first-line helper tries, nearest first. */
+const FIRST_LINE_PAIRS = 3;
+
+/**
+ * A first passenger line, for a player who asks for one: a station in each of the two nearest towns
+ * on one side of the main line, track between them, and a one-car train there and back. Tried on a
+ * scratch copy first, so nothing is built unless all of it can be.
+ */
+export function buildFirstLine(world: World): Result<{ trainId: number; stationIds: [number, number]; cost: number }> {
+  const pairs: Array<{ a: Town; b: Town; gap: number }> = [];
+  for (const [i, a] of world.towns.entries()) {
+    const side = sideOfMainLine(world, world.index(a.x, a.y));
+    for (const b of world.towns.slice(i + 1)) {
+      if (side[world.index(b.x, b.y)] === 1) pairs.push({ a, b, gap: Math.hypot(a.x - b.x, a.y - b.y) });
+    }
+  }
+  if (pairs.length === 0) return { ok: false, reason: "No two towns are on the same side of the main line" };
+  pairs.sort((p, q) => p.gap - q.gap);
+  let reason = "";
+  let short: string | null = null;
+  for (const { a, b } of pairs.slice(0, FIRST_LINE_PAIRS)) {
+    const copy = scratchCopy(world);
+    if (!copy.ok) return copy;
+    const tried = layFirstLine(copy.value, a.id, b.id);
+    if (tried.ok) {
+      const before = world.money;
+      const built = layFirstLine(world, a.id, b.id);
+      if (!built.ok) return built;
+      const cost = before === null || world.money === null ? 0 : before - world.money;
+      return { ok: true, value: { ...built.value, cost } };
+    }
+    reason = tried.reason;
+    // Would it go with the money for it? Then say what it costs, rather than why it fails without.
+    if (short === null && world.money !== null && !world.unlimitedMoney) {
+      const rich = scratchCopy(world);
+      if (!rich.ok) return rich;
+      rich.value.unlimitedMoney = true;
+      const before = rich.value.money!;
+      if (layFirstLine(rich.value, a.id, b.id).ok) {
+        short = `Not enough money: a first line from ${a.name} to ${b.name} costs ${dollars(before - rich.value.money!)}, you have ${dollars(world.money)}`;
+      }
+    }
+  }
+  return { ok: false, reason: short ?? reason.charAt(0).toUpperCase() + reason.slice(1) };
+}
+
+/** A copy of `world` to try things on, sharing nothing with it. */
+function scratchCopy(world: World): Result<World> {
+  return deserializeWorld(JSON.parse(JSON.stringify(serializeWorld(world))));
+}
+
+function dollars(amount: number): string {
+  return `${amount < 0 ? "-" : ""}$${Math.abs(amount).toLocaleString("en-US")}`;
+}
+
+/** Builds buildFirstLine's line between towns `aId` and `bId` of `world`: two stations, the track between and a train. */
+function layFirstLine(world: World, aId: number, bId: number): Result<{ trainId: number; stationIds: [number, number] }> {
+  const a = world.towns.find((t) => t.id === aId)!;
+  const b = world.towns.find((t) => t.id === bId)!;
+  const side = sideOfMainLine(world, world.index(a.x, a.y));
+  const stations: Station[] = [];
+  for (const [town, toward] of [
+    [a, b],
+    [b, a],
+  ] as const) {
+    const site = stationSite(world, town, toward, side, true);
+    if (!site) return { ok: false, reason: `no room for a station in ${town.name}` };
+    const placed = world.placeStation(site.x, site.y, site.axis);
+    if (!placed.ok) return placed;
+    stations.push(placed.value);
+  }
+  const [first, second] = stations as [Station, Station];
+  const joined = joinStations(world, first, second, false);
+  if (!joined.ok) return joined;
+  const train = world.addTrain(first.id, 1);
+  if (!train.ok) return train;
+  const timetable = world.setTimetable(train.value.id, [
+    { stationId: first.id, dwell: 0, departures: [] },
+    { stationId: second.id, dwell: 0, departures: [] },
+  ]);
+  if (!timetable.ok) return timetable;
+  return { ok: true, value: { trainId: train.value.id, stationIds: [first.id, second.id] } };
 }
 
 function startGoal(world: World, config: ScenarioConfig, funds: number): void {

@@ -24,7 +24,7 @@ import {
   runningCost,
   serviceOf,
 } from "../sim/economy";
-import { MAP_SIZES, type MapSize, SHOWCASE_FUNDS } from "../sim/scenario";
+import { MAP_SIZES, type MapSize, SHOWCASE_FUNDS, buildFirstLine } from "../sim/scenario";
 import { Coach, type Target, type TourStop } from "./coach";
 import { type LineReport, type LineSort, type Tone, compareLines, formatMinutes, lineReport, routeSummary, shortMinutes } from "./lines";
 import { MODELS, type ModelId, defaultModel, isModelId, modelSummary, modelsOf } from "../sim/models";
@@ -65,6 +65,12 @@ const SERVICE_LABEL: Record<Service, string> = {
 const GUIDE_FOLDED_KEY = "simtrain.guide.folded";
 /** Set once the player has finished or skipped the tour, so later new games only get a short welcome. */
 const TOUR_SEEN_KEY = "simtrain.tour.seen";
+/** The first game's three stops, the one-card welcome for later games, or the full look round from the Game menu. */
+type TourKind = "first" | "welcome" | "full";
+/** Set once the player has been shown, or found for themselves, the faster speeds. */
+const SPEED_TIP_KEY = "simtrain.tip.speed";
+/** The speed tip shows after this long without a key or a touch, at 1× with a train on the move. */
+const SPEED_TIP_IDLE_MS = 20_000;
 /** True on a device driven by fingers rather than a mouse. */
 const TOUCH = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 
@@ -205,6 +211,12 @@ export class Hud {
   private seenSpeed: number;
   /** Whether the company had taken any fares or freight pay when last looked, so the first is counted once. */
   private earnedBefore: boolean;
+  /** Whether the player had "Build my first line for me" build their first line, for the play statistics. */
+  private usedHelper = false;
+  /** When the player last pressed a key or touched the screen, to offer the speed tip only while they wait. */
+  private lastInput = performance.now();
+  /** Whether the speed tip has been shown, or the faster speeds found, in this browser. */
+  private speedTipSeen = readFlag(SPEED_TIP_KEY);
 
   constructor(
     private readonly world: World,
@@ -362,7 +374,7 @@ export class Hud {
       }),
       heading("Help"),
       menuItem("How to play", "The goal, controls and rules", () => this.showIntro()),
-      menuItem("Take the tour", "A quick look round the controls", () => this.startTour(true)),
+      menuItem("Take the tour", "A quick look round the controls", () => this.startTour("full")),
     );
     const menuButton = el("button", { className: "menu-button", title: "New game, reports, save, settings and help", onclick: () => (menu.hidden = !menu.hidden) }, [
       icon("menu"),
@@ -400,6 +412,7 @@ export class Hud {
     this.connectedCount = world.goal?.connected.length ?? 0;
     this.seenSpeed = ui.speed;
     this.earnedBefore = world.takings() > 0;
+    for (const type of ["pointerdown", "keydown"]) addEventListener(type, () => (this.lastInput = performance.now()), { capture: true });
   }
 
   /**
@@ -703,7 +716,26 @@ export class Hud {
       if (!bonus) this.stepButton = button;
       item.append(button);
     }
+    if (step.id === "station") {
+      item.append(el("button", { className: "link", onclick: () => this.firstLineForMe() }, ["Build my first line for me"]));
+    }
     return item;
+  }
+
+  /** The checklist's "Build my first line for me": two stations, the track between and a train, at the usual prices. */
+  private firstLineForMe(): void {
+    const built = buildFirstLine(this.world);
+    if (!built.ok) {
+      this.controller.refuse(built.reason);
+      return;
+    }
+    this.usedHelper = true;
+    this.controller.sound.play("train");
+    const [a, b] = built.value.stationIds.map((id) => this.world.stations.get(id)!) as [Station, Station];
+    const w = this.world.width;
+    const [ma, mb] = [a, b].map((s) => s.tiles[Math.floor(s.tiles.length / 2)]!) as [number, number];
+    this.controller.centerOn(((ma % w) + (mb % w)) / 2 + 0.5, (Math.floor(ma / w) + Math.floor(mb / w)) / 2 + 0.5);
+    this.controller.say(`✓ First line built: ${a.name} to ${b.name}, ${formatMoney(built.value.cost)}.${this.ui.paused ? " Press Resume to start the clock." : ""}`);
   }
 
   /** Every town, ticked once connected; tapping one brings it into view. */
@@ -820,10 +852,11 @@ export class Hud {
   }
 
   /**
-   * A new game starts with a tour that points at the controls one at a time. Someone who has seen
-   * it gets a one-card welcome instead, unless they asked for the tour from the Game menu.
+   * A new game starts with a tour. The first ever is three stops ending on the Station tool at a
+   * town; someone who has seen it gets a one-card welcome instead. The Game menu offers the full
+   * look round the controls.
    */
-  startTour(full = !readFlag(TOUR_SEEN_KEY)): void {
+  startTour(kind: TourKind = readFlag(TOUR_SEEN_KEY) ? "welcome" : "first"): void {
     const goal = this.world.goal;
     if (!goal) return;
     this.ui.paused = true;
@@ -832,65 +865,89 @@ export class Hud {
     const list = `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
     const welcome: TourStop = {
       title: "Connect the towns",
-      text: full
-        ? `Link ${list} by rail before the end of ${dayName(goal.deadlineDay)}. Here's a quick look round first.`
-        : `Link ${list} by rail before the end of ${dayName(goal.deadlineDay)}. The checklist on the left shows what to do next; the tour is in the Game menu.${this.world.campaign ? "" : " For a run of maps that get harder, try Campaign in Game → New game…."}`,
+      text:
+        kind === "full"
+          ? `Link ${list} by rail before the end of ${dayName(goal.deadlineDay)}. Here's a quick look round first.`
+          : kind === "first"
+            ? `Link ${list} by rail before the end of ${dayName(goal.deadlineDay)}. The checklist on the left leads you there, a step at a time.`
+            : `Link ${list} by rail before the end of ${dayName(goal.deadlineDay)}. The checklist on the left shows what to do next; the tour is in the Game menu.${this.world.campaign ? "" : " For a run of maps that get harder, try Campaign in Game → New game…."}`,
       target: () => null,
     };
     const town = this.world.towns[0];
     const tools = [...this.toolButtons.values()];
-    const stops: TourStop[] = !full
-      ? [welcome]
-      : [
-          welcome,
-          ...(town
-            ? [
-                {
-                  title: town.name,
-                  text: `One of your ${names.length} towns. A town counts as connected once one of your trains runs between it and another town. ${
-                    TOUCH
-                      ? "Drag with two fingers to move the map, and pinch to zoom."
-                      : "Right-drag or the arrow keys move the map; the wheel zooms."
-                  }`,
-                  enter: () => this.controller.centerOn(town.x + 0.5, town.y + 0.5),
-                  target: () => this.controller.screenPoint(town.x + 0.5, town.y + 0.5),
-                },
-              ]
-            : []),
-          {
-            title: "Your checklist",
-            text: "The next thing to do is always here, and its button picks the tool for it. A glowing pointer shows you where to go.",
-            target: () => [this.guide.querySelector<HTMLElement>("li.current") ?? this.guide],
-          },
-          {
-            title: "Tools",
-            text: `Lay track, build stations and buy trains here. Later on, Signal lets two trains share a line, and Business buys shops and hotels by your stations. The bar at the bottom of the screen shows what something will cost before it is built.`,
-            target: () => tools,
-          },
-          {
-            title: "Undo",
-            text: "Built something in the wrong place? Undo takes back the last thing you built, with all your money back, while it is still unused.",
-            target: () => [this.undoButton],
-          },
-          {
-            title: "Money and time",
-            text: `You have ${formatMoney(goal.startingFunds)}: fares come in as trains carry people between towns, and running trains costs money every hour. Tap your money for the books. The yellow counter shows how many towns are connected and how long is left.`,
-            target: () => [this.funds, this.goalChip],
-          },
-          {
-            title: "The clock",
-            text: "Time is stopped, and you can build while it is. When your first train is ready, press Resume to set it going; the button beside it changes the speed. Each day is a month, and the books close at the end of December.",
-            target: () => [this.pauseButton, this.speedButton],
-          },
-          {
-            title: "Game menu",
-            text: "The full rules, saving and a new map are in here. Now for your first station.",
-            target: () => [this.menuButton],
-          },
-        ];
+    const checklist: TourStop = {
+      title: "Your checklist",
+      text: "The next thing to do is always here, and its button picks the tool for it. A glowing pointer shows you where to go.",
+      target: () => [this.guide.querySelector<HTMLElement>("li.current") ?? this.guide],
+    };
+    const stops: TourStop[] =
+      kind === "welcome"
+        ? [welcome]
+        : kind === "first"
+          ? [
+              welcome,
+              checklist,
+              ...(town
+                ? [
+                    {
+                      title: "Your first station",
+                      text: `${TOUCH ? "Tap" : "Click"} inside the outline round ${town.name} to build a passenger station there, or press "Build my first line for me" in the checklist.`,
+                      enter: () => {
+                        this.controller.setTool("station");
+                        this.ui.stationKind = "passenger";
+                        this.controller.centerOn(town.x + 0.5, town.y + 0.5);
+                      },
+                      target: () => this.controller.screenPoint(town.x + 0.5, town.y + 0.5),
+                    },
+                  ]
+                : []),
+            ]
+          : [
+              welcome,
+              ...(town
+                ? [
+                    {
+                      title: town.name,
+                      text: `One of your ${names.length} towns. A town counts as connected once one of your trains runs between it and another town. ${
+                        TOUCH
+                          ? "Drag with two fingers to move the map, and pinch to zoom."
+                          : "Right-drag or the arrow keys move the map; the wheel zooms."
+                      }`,
+                      enter: () => this.controller.centerOn(town.x + 0.5, town.y + 0.5),
+                      target: () => this.controller.screenPoint(town.x + 0.5, town.y + 0.5),
+                    },
+                  ]
+                : []),
+              checklist,
+              {
+                title: "Tools",
+                text: `Lay track, build stations and buy trains here. Later on, Signal lets two trains share a line, and Business buys shops and hotels by your stations. The bar at the bottom of the screen shows what something will cost before it is built.`,
+                target: () => tools,
+              },
+              {
+                title: "Undo",
+                text: "Built something in the wrong place? Undo takes back the last thing you built, with all your money back, while it is still unused.",
+                target: () => [this.undoButton],
+              },
+              {
+                title: "Money and time",
+                text: `You have ${formatMoney(goal.startingFunds)}: fares come in as trains carry people between towns, and running trains costs money every hour. Tap your money for the books. The yellow counter shows how many towns are connected and how long is left.`,
+                target: () => [this.funds, this.goalChip],
+              },
+              {
+                title: "The clock",
+                text: "Time is stopped, and you can build while it is. When your first train is ready, press Resume to set it going; the button beside it changes the speed. Each day is a month, and the books close at the end of December.",
+                target: () => [this.pauseButton, this.speedButton],
+              },
+              {
+                title: "Game menu",
+                text: "The full rules, saving and a new map are in here. Now for your first station.",
+                target: () => [this.menuButton],
+              },
+            ];
     this.coach.startTour(stops, (completed, stop) => {
       setFlag(TOUR_SEEN_KEY);
-      telemetry.track("tour_end", { full, completed, stop: completed ? stops.length : stop + 1, stops: stops.length });
+      telemetry.track("tour_end", { tour: kind, completed, stop: completed ? stops.length : stop + 1, stops: stops.length });
     });
   }
 
@@ -1523,6 +1580,33 @@ export class Hud {
     if (this.ui.speed !== this.seenSpeed) {
       this.seenSpeed = this.ui.speed;
       telemetry.track("speed_change", { speed: this.ui.speed, day: Math.floor(this.world.time / MINUTES_PER_DAY) + 1, minutes: Math.round(this.world.time) });
+      // Found the button on their own: no need to point it out.
+      if (this.ui.speed > 1 && !this.speedTipSeen) {
+        this.speedTipSeen = true;
+        setFlag(SPEED_TIP_KEY);
+      }
+    }
+    if (
+      !this.speedTipSeen &&
+      this.ui.speed === 1 &&
+      !this.ui.paused &&
+      this.modal.hidden &&
+      !this.coach.touring &&
+      performance.now() - this.lastInput > SPEED_TIP_IDLE_MS &&
+      this.world.trains.some((t) => !t.railway && t.status === "running")
+    ) {
+      this.speedTipSeen = true;
+      setFlag(SPEED_TIP_KEY);
+      this.coach.startTour(
+        [
+          {
+            title: "Speed up",
+            text: "Waiting for a train? This button runs the clock at 2×, 4× or 8×: tap it again to go faster. Pause stops time whenever you want to build.",
+            target: () => [this.speedButton],
+          },
+        ],
+        () => {},
+      );
     }
     if (!this.earnedBefore && this.world.takings() > 0) {
       this.earnedBefore = true;
@@ -1535,7 +1619,9 @@ export class Hud {
         goal: world.goal?.status ?? null,
         campaign: world.campaign ? world.campaign.level + 1 : null,
         run: world.run !== null,
+        helper: this.usedHelper,
       });
+      if (world.goal) this.controller.say(`✓ Your first takings: ${formatMoney(world.takings())}. Riders pay as they get off, more the farther they ride.`);
     }
     this.goalChip.textContent = this.goalText();
     this.goalChip.hidden = this.goalChip.textContent === "";

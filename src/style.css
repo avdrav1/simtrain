@@ -943,6 +943,12 @@ button.primary:hover {
   opacity: 1;
 }
 
+/* "Build my first line for me", on a line of its own under the step's button. */
+.guide .steps > li.current > button.link {
+  display: block;
+  margin-top: 8px;
+}
+
 .guide .towns {
   list-style: none;
   margin: 6px 0 0;

@@ -60,9 +60,9 @@ const QUERIES = {
     FROM (${VISITS}) v JOIN (SELECT session, json_extract(props, '$.kind') AS kind FROM events WHERE ${WHERE} AND name = 'session_start') s
       ON s.session = v.session
     GROUP BY s.kind`,
-  tour: `SELECT json_extract(props, '$.full') AS full, json_extract(props, '$.completed') AS completed,
+  tour: `SELECT json_extract(props, '$.tour') AS tour, json_extract(props, '$.full') AS full, json_extract(props, '$.completed') AS completed,
       json_extract(props, '$.stop') AS stop, json_extract(props, '$.stops') AS stops, count(*) AS n
-    FROM events WHERE ${WHERE} AND name = 'tour_end' GROUP BY 1, 2, 3, 4 ORDER BY full DESC, stop`,
+    FROM events WHERE ${WHERE} AND name = 'tour_end' GROUP BY 1, 2, 3, 4, 5 ORDER BY tour, full DESC, stop`,
   steps: `SELECT json_extract(props, '$.step') AS step, count(DISTINCT session) AS visits, avg(json_extract(props, '$.minutes')) AS minutes
     FROM events WHERE ${WHERE} AND name = 'step_done' GROUP BY step ORDER BY visits DESC`,
   firstFare: `SELECT json_extract(props, '$.kind') AS kind, count(*) AS n, avg(json_extract(props, '$.minutes')) AS minutes
@@ -191,8 +191,10 @@ function render(r: Results, params: URLSearchParams): string {
     .filter(([, row]) => row !== undefined)
     .map(([label, row]) => [label, int(row!.ended), pct(row!.stations, row!.ended), pct(row!.trains, row!.ended), row!.day === null ? "–" : `day ${num(row!.day).toFixed(1)}`]);
 
+  // Rows with no tour kind come from before the first game had a tour of its own.
+  const TOURS: Record<string, string> = { first: "First game", welcome: "Welcome card", full: "Full tour" };
   const tourRows = r.tour.map((row) => [
-    num(row.full) ? "Full" : "Short",
+    row.tour === null ? (num(row.full) ? "Full (before)" : "Short (before)") : esc(TOURS[String(row.tour)] ?? row.tour),
     num(row.completed) ? "Finished" : `Closed at stop ${int(row.stop)} of ${int(row.stops)}`,
     int(row.n),
   ]);

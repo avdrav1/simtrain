@@ -330,6 +330,17 @@ export interface News {
 /** How much news is kept; the HUD shows each as it comes. */
 const NEWS_KEPT = 20;
 
+/** Something the map shows for a moment: takings at a station, riders giving up, a town building. */
+export type MomentInput =
+  | { kind: "earned"; stationId: number; trainId: number; amount: number; freight: boolean; first: boolean }
+  | { kind: "lost"; stationId: number; riders: number }
+  | { kind: "built"; tile: number };
+/** Something the map shows for a moment. Not saved. */
+export type MapMoment = MomentInput & { id: number };
+
+/** How many moments are kept for the map to pick up; it reads them every frame. */
+const MOMENTS_KEPT = 200;
+
 const TRAIN_COLORS = [0xd8433b, 0x2f7fd8, 0xe8a33a, 0x3aa865, 0x9b59b6, 0x1abc9c, 0xe67e22, 0xecf0f1];
 
 /** The day's tally for a station, made on first use. */
@@ -429,6 +440,9 @@ export class World implements TrainWorld {
   events: MapEvent[] = [];
   /** The latest news, oldest first. Not saved. */
   news: News[] = [];
+  /** The latest map moments, oldest first (see MapMoment). Not saved. */
+  moments: MapMoment[] = [];
+  nextMomentId = 1;
   private nextNewsId = 1;
   /**
    * Bumped on every change views draw from cached layers (terrain, track, stations, towns, factories,
@@ -529,6 +543,12 @@ export class World implements TrainWorld {
   announce(text: string, tone: News["tone"]): void {
     this.news.push({ id: this.nextNewsId++, at: this.time, text, tone });
     if (this.news.length > NEWS_KEPT) this.news.shift();
+  }
+
+  /** Passes on something the map shows for a moment. */
+  private moment(m: MomentInput): void {
+    this.moments.push({ ...m, id: this.nextMomentId++ });
+    if (this.moments.length > MOMENTS_KEPT) this.moments.shift();
   }
 
   /** Turns down a town's request, at no cost. */
@@ -2349,11 +2369,14 @@ export class World implements TrainWorld {
       const changes = (g: RiderGroup) => g.via !== null && (g.via === station.id || !calls.has(g.via));
       const alights = (g: RiderGroup) =>
         changes(g) || (g.via === null && (g.to === null ? this.stations.get(g.from)?.townId !== here : g.to === here));
+      let earned = 0;
       for (const group of train.passengers.filter(alights)) {
         const from = this.stations.get(group.from);
         const distance = from ? this.stationDistance(from, station) : 0;
         const day = train.stats.today;
-        day.earned += this.earn("fares", group.count * Math.round(fare(distance) * fares));
+        const paid = this.earn("fares", group.count * Math.round(fare(distance) * fares));
+        day.earned += paid;
+        earned += paid;
         day.riders += group.count;
         tally(day, station.id).off += group.count;
         if (changes(group) && group.to !== here) {
@@ -2367,6 +2390,7 @@ export class World implements TrainWorld {
         station.arrived.riderTiles += group.count * distance;
       }
       train.passengers = train.passengers.filter((g) => !alights(g));
+      if (earned > 0) this.moment({ kind: "earned", stationId: station.id, trainId: train.id, amount: earned, freight: false, first: this.takings() === earned });
       const takes = this.boards(train, train.stopIndex, here);
       let free = this.seats(train) - this.ridersAboard(train);
       const town = this.towns.find((t) => t.id === here)!;
@@ -2842,7 +2866,9 @@ export class World implements TrainWorld {
         if (moved > 0) tally(train.stats.today, station.id).off += moved;
         // Towns pay for what the player's trains bring them.
         if (!train.railway && station.townId !== null) {
-          train.stats.today.earned += this.earn("freight", moved * Math.round(FREIGHT_PAY_PER_TONNE * this.mods().freight));
+          const paid = this.earn("freight", moved * Math.round(FREIGHT_PAY_PER_TONNE * this.mods().freight));
+          train.stats.today.earned += paid;
+          if (paid > 0) this.moment({ kind: "earned", stationId: station.id, trainId: train.id, amount: paid, freight: true, first: this.takings() === paid });
           if (moved > 0) recordDelivery(this, station.townId, kind, moved);
         }
       }
