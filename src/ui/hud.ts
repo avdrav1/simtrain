@@ -27,6 +27,7 @@ import {
 } from "../sim/economy";
 import { MAP_SIZES, type MapSize, SHOWCASE_FUNDS, buildFirstLine } from "../sim/scenario";
 import { Coach, type Target, type TourStop } from "./coach";
+import { Replay, hasGrowth } from "./replay";
 import { type LineReport, type LineSort, type Tone, compareLines, formatMinutes, lineReport, routeSummary, shortMinutes } from "./lines";
 import { MODELS, type ModelId, defaultModel, isModelId, modelSummary, modelsOf } from "../sim/models";
 import { BUSINESSES, BUSINESS_KINDS, type BusinessKind } from "../sim/business";
@@ -34,9 +35,25 @@ import { type IconName, icon } from "./icons";
 import { type Series, chart } from "./chart";
 import { Overview } from "./overview";
 import { ageYears, reliability, wearFactor } from "../sim/wear";
-import { CARDS, KIND_LABEL, RUN_TARGETS_NEEDED, RUN_YEARS } from "../sim/cards";
+import { CARDS, HEAT_TARGETS, KIND_LABEL, RUN_TARGETS_NEEDED, RUN_YEARS, combosOf } from "../sim/cards";
 import { CAMPAIGN, STAR_FUNDS_SHARE, campaignStars } from "../sim/campaign";
-import { bestRunScore, campaignProgress, levelOpen, nextLevel, recordRunScore, recordStars, starText } from "./progress";
+import {
+  bestRunScore,
+  campaignProgress,
+  dailyEntry,
+  levelOpen,
+  markDailyPosted,
+  nextLevel,
+  recordDailyEnd,
+  recordRunScore,
+  recordStars,
+  starText,
+  unlockHeat,
+  unlockedHeat,
+} from "./progress";
+import { type BoardReply, type ScoreReply, utcDay } from "../leaderboard/shared";
+import { fetchBoard, postScore } from "../leaderboard/client";
+import { dailyShareText, ordinal } from "./daily";
 import { telemetry } from "../telemetry/client";
 import type { DaySnapshot } from "../sim/economy";
 import { type Objectives, type Step, type StepAction, objectives, playerStations } from "./objectives";
@@ -225,6 +242,8 @@ export class Hud {
   /** The last day's numbers the pill was shown for, by DaySnapshot.day. */
   private seenDay: number;
   private daySummaryTimer = 0;
+  /** The replay playing, with the bar over the map and the cover that keeps input off it; null when none is. */
+  private replay: { replay: Replay; label: string; block: HTMLElement; bar: HTMLElement; caption: HTMLElement } | null = null;
 
   constructor(
     private readonly world: World,
@@ -699,7 +718,21 @@ export class Hud {
             : "Run over";
       this.guide.append(el("div", { className: "guide-head sub" }, [el("strong", {}, [line])]));
       if (run.cards.length > 0) {
-        this.guide.append(el("ul", { className: "cards-held" }, run.cards.map((id) => el("li", { title: CARDS[id].text }, [CARDS[id].name]))));
+        this.guide.append(
+          el("ul", { className: "cards-held" }, [
+            ...run.cards.map((id) => el("li", { title: CARDS[id].text }, [CARDS[id].name])),
+            ...combosOf(run.cards).map((c) => el("li", { className: "combo", title: c.text }, [`★ ${c.name}`])),
+          ]),
+        );
+      }
+      const entry = run.daily ? dailyEntry(run.daily) : null;
+      if (entry && !entry.posted) {
+        this.guide.append(
+          el("button", {
+            className: "link",
+            onclick: () => void this.postDaily().then((reply) => reply && this.controller.say(placeText(reply), "good")),
+          }, ["Post today's result"]),
+        );
       }
     }
     const business = this.businessLists();
@@ -1077,14 +1110,15 @@ export class Hud {
   showScenario(opening?: { saved: boolean; problem: string | null }): void {
     const wasPaused = this.ui.paused;
     const progress = campaignProgress();
-    const best = bestRunScore();
+    const heats = unlockedHeat();
     const choice: ScenarioChoice = {
-      mode: opening || this.world.campaign ? "campaign" : this.world.run ? "run" : this.world.goal ? "game" : "showcase",
+      mode: opening || this.world.campaign ? "campaign" : this.world.run ? (this.world.run.daily ? "daily" : "run") : this.world.goal ? "game" : "showcase",
       seed: null,
       money: SHOWCASE_FUNDS,
       islands: false,
       level: this.world.campaign && this.world.goal?.status !== "won" ? this.world.campaign.level : nextLevel(progress),
       size: "normal",
+      heat: Math.min(this.world.run?.heat ?? 0, heats),
     };
     const random = () => Math.floor(Math.random() * (MAX_SEED + 1));
     const preview = el("code", { className: "scenario-link" });
@@ -1107,6 +1141,7 @@ export class Hud {
     const mode = segmented<ScenarioMode>(
       [
         ["Campaign", "campaign"],
+        ["Daily", "daily"],
         ["Run", "run"],
         ["Game", "game"],
         ["Showcase", "showcase"],
@@ -1139,14 +1174,34 @@ export class Hud {
       sizeHint.textContent = `${c.towns} towns, ${c.size}×${c.size} tiles${choice.mode === "game" ? `, until the end of ${MONTHS[c.deadlineDay - 1]}` : ""}`;
     });
     const sizeRow = el("div", { className: "field-row" }, [el("label", {}, ["Size"]), sizes, sizeHint]);
-    refresh.push(() => (sizeRow.hidden = choice.mode === "campaign" || choice.mode === "run"));
+    refresh.push(() => (sizeRow.hidden = choice.mode === "campaign" || choice.mode === "run" || choice.mode === "daily"));
+    const heatRow = el("div", { className: "field-row" }, [
+      el("label", {}, ["Heat"]),
+      segmented<number>(
+        Array.from({ length: heats + 1 }, (_, h) => [String(h), h]),
+        () => choice.heat ?? 0,
+        (v) => (choice.heat = v),
+      ),
+      el("span", { className: "hint" }, [`Each heat asks ${Math.round(HEAT_TARGETS * 100)}% more of every year's targets.`]),
+    ]);
+    refresh.push(() => (heatRow.hidden = choice.mode !== "run" || heats === 0));
+    // Today's board, once it answers.
+    let board: BoardReply | null = null;
+    void fetchBoard(utcDay(new Date())).then((reply) => {
+      board = reply;
+      update();
+    });
     const modeHint = el("p", { className: "hint" });
     refresh.push(() => {
       modeHint.textContent =
         choice.mode === "campaign"
           ? "Six maps, each harder than the last. Win one to open the next, and earn up to three stars on each."
+          : choice.mode === "daily"
+          ? `Today's run: the same map and cards for everyone. Your first finished run today goes on the board, anonymously.${
+              board && board.played > 0 ? ` ${board.played} played today${board.top[0] === undefined ? "." : `; best ${formatMoney(board.top[0])}.`}` : ""
+            }`
           : choice.mode === "run"
-          ? `Five years on a new map, with a card to pick at the start and after each year. Meet ${RUN_TARGETS_NEEDED} of each year's three targets and stay solvent; your score is your net worth at the end.${best === null ? "" : ` Your best: ${formatMoney(best)}.`}`
+          ? `Five years on a new map, with a card to pick at the start and after each year. Meet ${RUN_TARGETS_NEEDED} of each year's three targets and stay solvent; your score is your net worth at the end.${bestText(bestRunScore(choice.heat ?? 0))}`
           : choice.mode === "game"
           ? "Connect the towns before the deadline, with just enough money to start."
           : choice.mode === "showcase"
@@ -1185,7 +1240,7 @@ export class Hud {
       update();
     };
     const moneyRow = el("div", { className: "field-row" }, [el("label", {}, ["Money"]), presets, custom]);
-    refresh.push(() => (moneyRow.hidden = choice.mode === "game" || choice.mode === "campaign" || choice.mode === "run" || choice.cheat === true));
+    refresh.push(() => (moneyRow.hidden = choice.mode === "game" || choice.mode === "campaign" || choice.mode === "run" || choice.mode === "daily" || choice.cheat === true));
     const cheat = segmented<boolean>(
       [
         ["Off", false],
@@ -1201,7 +1256,7 @@ export class Hud {
         : "";
     });
     const cheatRow = el("div", { className: "field-row" }, [el("label", {}, ["Cheats"]), cheat, cheatHint]);
-    refresh.push(() => (cheatRow.hidden = choice.mode === "run"));
+    refresh.push(() => (cheatRow.hidden = choice.mode === "run" || choice.mode === "daily"));
     const levels = el("ol", { className: "levels" });
     CAMPAIGN.forEach((level, i) => {
       const open = levelOpen(i, progress);
@@ -1227,8 +1282,8 @@ export class Hud {
     refresh.push(() => {
       const campaign = choice.mode === "campaign";
       levels.hidden = !campaign;
-      mapRow.hidden = campaign;
-      landRow.hidden = campaign || choice.mode === "run";
+      mapRow.hidden = campaign || choice.mode === "daily";
+      landRow.hidden = campaign || choice.mode === "run" || choice.mode === "daily";
     });
     const query = () => scenarioQuery(choice, random);
     const copy = el("button", {
@@ -1270,6 +1325,7 @@ export class Hud {
         modeHint,
         levels,
         sizeRow,
+        heatRow,
         mapRow,
         landRow,
         moneyRow,
@@ -1355,7 +1411,10 @@ export class Hud {
     this.controller.sound.play("won");
     const latest = world.years.at(-1) === report;
     const carryOn = world.run?.offer && latest ? "Pick a card" : world.run && latest && world.run.status !== this.seenRunStatus ? "See how the run went" : "Carry on";
+    const fromDay = (report.year - 1) * YEAR_DAYS;
+    const toDay = report.year * YEAR_DAYS;
     this.openModal(`Year ${report.year}: the books are closed`, [...(money ? [books] : []), ...facts], [
+      ...(hasGrowth(world, fromDay, toDay) ? [el("button", { onclick: () => this.startReplay(fromDay, toDay, `Year ${report.year}`) }, ["Watch the year grow"])] : []),
       el("button", { className: "primary", onclick: () => this.closeModal(!wasPaused) }, [carryOn]),
     ]);
   }
@@ -1456,7 +1515,7 @@ export class Hud {
         this.controller.refuse(result.reason);
         return;
       }
-      telemetry.track("card_pick", { pick: run.cards.length, card: id, kind: card.kind, offered: offer.join(","), year: yearOf(this.world.time) });
+      telemetry.track("card_pick", { pick: run.cards.length, card: id, kind: card.kind, rare: card.rare, offered: offer.join(","), year: yearOf(this.world.time) });
       this.closeModal(true);
       this.controller.say(`✓ ${card.name}`);
     };
@@ -1466,10 +1525,13 @@ export class Hud {
         { className: "cards" },
         offer.map((id) => {
           const card = CARDS[id];
-          return el("button", { className: `card ${card.kind}`, onclick: () => pick(id) }, [
-            el("span", { className: "card-kind" }, [KIND_LABEL[card.kind]]),
+          // A combo this card would make with one already held.
+          const combo = combosOf([...run.cards, id]).find((c) => c.cards.includes(id));
+          return el("button", { className: `card ${card.kind}${card.rare ? " rare" : ""}`, onclick: () => pick(id) }, [
+            el("span", { className: "card-kind" }, [card.rare ? `${KIND_LABEL[card.kind]} · Rare` : KIND_LABEL[card.kind]]),
             el("strong", {}, [card.name]),
             el("span", { className: "card-text" }, [card.text]),
+            ...(combo ? [el("span", { className: "card-combo" }, [`Combo: ${combo.name}. ${combo.text}`])] : []),
           ]);
         }),
       ),
@@ -1477,31 +1539,101 @@ export class Hud {
     this.openModal(title, paragraphs, []);
   }
 
-  /** The end of a run: its score if complete, why it ended if not, and the cards it held. */
+  /** The end of a run: its score if complete, why it ended if not, and the cards it held; a daily run's place on the board. */
   private showRunEnd(): void {
     const run = this.world.run!;
     const won = run.status === "won";
     this.controller.sound.play(won ? "won" : "lost");
-    const lines: string[] = [];
+    const year = yearOf(Math.max(0, run.endedAt! - 1));
+    const lines: Array<string | Node> = [];
     if (won) {
-      lines.push(`${RUN_YEARS} years done: final net worth ${formatMoney(run.score!)}.`);
-      lines.push(recordRunScore(run.score!) ? "A new best!" : `Your best: ${formatMoney(bestRunScore()!)}.`);
+      lines.push(`${RUN_YEARS} years done${run.heat ? ` at heat ${run.heat}` : ""}: final net worth ${formatMoney(run.score!)}.`);
+      lines.push(recordRunScore(run.score!, run.heat) ? "A new best!" : `Your best: ${formatMoney(bestRunScore(run.heat)!)}.`);
+      const open = unlockedHeat();
+      unlockHeat(run.heat + 1);
+      if (unlockedHeat() > open) lines.push(`Heat ${run.heat + 1} is open: every year's targets ask more.`);
     } else {
-      const y = yearOf(Math.max(0, run.endedAt! - 1));
       lines.push(
         run.reason === "bankrupt"
-          ? `The company went bankrupt in Year ${y}.`
+          ? `The company went bankrupt in Year ${year}.`
           : run.reason === "targets"
-            ? `Year ${y} closed with fewer than ${RUN_TARGETS_NEEDED} of its three targets met.`
+            ? `Year ${year} closed with fewer than ${RUN_TARGETS_NEEDED} of its three targets met.`
             : "The towns weren't all linked in time.",
       );
     }
     lines.push(run.cards.length ? `Your cards: ${run.cards.map((id) => CARDS[id].name).join(", ")}.` : "You took no cards.");
+    const combos = combosOf(run.cards);
+    if (combos.length > 0) lines.push(`Combos: ${combos.map((c) => c.name).join(", ")}.`);
     const newRun = () =>
-      this.actions.start(scenarioQuery({ mode: "run", seed: null, money: "free" }, () => Math.floor(Math.random() * (MAX_SEED + 1))), false);
-    this.openModal(won ? "Run complete" : "Run over", lines, [
-      el("button", { onclick: () => this.closeModal(true) }, ["Keep playing"]),
-      el("button", { className: "primary", onclick: newRun }, ["New run"]),
+      this.actions.start(scenarioQuery({ mode: "run", seed: null, money: "free", heat: run.heat }, () => Math.floor(Math.random() * (MAX_SEED + 1))), false);
+    const keep = el("button", { onclick: () => this.closeModal(true) }, ["Keep playing"]);
+    const lastDay = Math.floor(this.world.time / MINUTES_PER_DAY) + 1;
+    const watch = hasGrowth(this.world, 0, lastDay) ? [el("button", { onclick: () => this.startReplay(0, lastDay, "your run") }, ["Watch your run"])] : [];
+    const day = run.daily;
+    if (day === null) {
+      this.openModal(won ? "Run complete" : "Run over", lines, [keep, ...watch, el("button", { className: "primary", onclick: newRun }, ["New run"])]);
+      return;
+    }
+    const first = recordDailyEnd({ day, status: won ? "won" : "lost", score: run.score, year, cards: [...run.cards] });
+    if (first) {
+      const post: HTMLButtonElement = el("button", {
+        className: "primary",
+        onclick: async () => {
+          post.disabled = true;
+          const reply = await this.postDaily();
+          post.disabled = false;
+          if (reply) post.replaceWith(this.boardResult(reply));
+        },
+      }, ["Post to today's board"]);
+      lines.push("This is your entry for today.", el("p", {}, [post]));
+    } else {
+      lines.push("Practice: your first run today is your entry.");
+    }
+    const copy = el("button", {
+      onclick: () => {
+        const text = dailyShareText(this.world, first ? dailyEntry(day) : null);
+        const copied = navigator.clipboard?.writeText(text);
+        if (!copied) this.controller.say(text);
+        else copied.then(() => this.controller.say("Result copied: paste it anywhere"), () => this.controller.say(text));
+      },
+    }, ["Copy result"]);
+    this.openModal(won ? "Today's run complete" : "Today's run over", lines, [
+      keep,
+      ...watch,
+      copy,
+      ...(first ? [] : [el("button", { className: "primary", onclick: newRun }, ["New run"])]),
+    ]);
+  }
+
+  /** Posts the day's entry to the board; says why not and gives null if it can't. */
+  private async postDaily(): Promise<ScoreReply | null> {
+    const run = this.world.run;
+    const entry = run?.daily ? dailyEntry(run.daily) : null;
+    if (!run || !entry) return null;
+    const reply = await postScore({
+      day: entry.day,
+      seed: run.seed,
+      status: entry.status,
+      score: entry.score,
+      year: entry.year,
+      cards: entry.cards,
+      build: import.meta.env.VITE_BUILD || "local",
+    });
+    if (!reply) {
+      this.controller.refuse("Couldn't reach the board just now: try again in a moment");
+      return null;
+    }
+    markDailyPosted(entry.day, reply);
+    // The checklist's reminder to post goes.
+    this.guideKey = "";
+    return reply;
+  }
+
+  /** "You placed 3rd of 41 completed today (97 played)." and the day's best scores. */
+  private boardResult(reply: ScoreReply): HTMLElement {
+    return el("div", { className: "board-result" }, [
+      el("p", {}, [placeText(reply)]),
+      ...(reply.top.length > 0 ? [el("ol", { className: "board" }, reply.top.map((score) => el("li", {}, [formatMoney(score)])))] : []),
     ]);
   }
 
@@ -1644,6 +1776,16 @@ export class Hud {
     this.hint.textContent = this.ui.hint ?? "";
     this.hint.hidden = !this.ui.hint;
 
+    // A replay holds the clock and the map until it is over.
+    if (this.replay) {
+      this.ui.paused = true;
+      if (this.replay.replay.tick(performance.now())) {
+        const caption = `Watching ${this.replay.label}: ${dayName(this.replay.replay.day)}`;
+        if (this.replay.caption.textContent !== caption) this.replay.caption.textContent = caption;
+        return;
+      }
+      this.endReplay();
+    }
     const status = this.world.goal?.status ?? null;
     if (status !== this.seenGoalStatus) {
       this.seenGoalStatus = status;
@@ -1698,6 +1840,8 @@ export class Hud {
           score: run.score,
           cards: run.cards.join(","),
           seed: run.seed,
+          heat: run.heat,
+          daily: run.daily !== null,
         });
         this.showRunEnd();
       }
@@ -1758,6 +1902,35 @@ export class Hud {
     this.daySummary.hidden = false;
     clearTimeout(this.daySummaryTimer);
     this.daySummaryTimer = window.setTimeout(() => (this.daySummary.hidden = true), DAY_SUMMARY_MS);
+  }
+
+  /** Whether a replay is playing: the buildings on the map are not the game's own until it ends. */
+  get replaying(): boolean {
+    return this.replay !== null;
+  }
+
+  /** Replays the towns growing from the end of `fromDay` to the end of `toDay`, on the whole map, with the clock stopped. */
+  private startReplay(fromDay: number, toDay: number, label: string): void {
+    this.closeModal(false);
+    this.ui.paused = true;
+    this.controller.select(null);
+    this.controller.showWholeMap();
+    const caption = el("span", { className: "replay-caption" });
+    const bar = el("div", { className: "replay-bar" }, [caption, el("button", { onclick: () => this.endReplay() }, ["Stop"])]);
+    // Over the map, so nothing is built or picked while the buildings aren't the game's own.
+    const block = el("div", { className: "replay-block" });
+    this.root.append(block, bar);
+    this.replay = { replay: new Replay(this.world, fromDay, toDay), label, block, bar, caption };
+  }
+
+  /** Puts the map back as it was. */
+  private endReplay(): void {
+    if (!this.replay) return;
+    this.replay.replay.restore();
+    this.replay.block.remove();
+    this.replay.bar.remove();
+    this.replay = null;
+    this.controller.say("Replay over");
   }
 
   private syncPanel(): void {
@@ -3093,6 +3266,16 @@ export class Hud {
           ]),
     );
   }
+}
+
+/** " Your best: $4,200,000." after a run's description, or nothing before the first. */
+function bestText(best: number | null): string {
+  return best === null ? "" : ` Your best: ${formatMoney(best)}.`;
+}
+
+/** "You placed 3rd of 41 completed today (97 played).", or how many played for a run that was lost. */
+function placeText(reply: ScoreReply): string {
+  return reply.rank === null ? `${reply.played} played today.` : `You placed ${ordinal(reply.rank)} of ${reply.completed} completed today (${reply.played} played).`;
 }
 
 /** "Until midnight" from "until midnight". */

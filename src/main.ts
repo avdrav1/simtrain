@@ -15,6 +15,8 @@ import { parseSize } from "./ui/scenario";
 import { mapSalt } from "./sim/requests";
 import { MINUTES_PER_DAY } from "./sim/time";
 import { telemetry } from "./telemetry/client";
+import { dailySeed, utcDay } from "./leaderboard/shared";
+import { dailyEntry } from "./ui/progress";
 import "./style.css";
 
 /** Fixed simulation step in game minutes; keeps a train from skipping a tile in one step. */
@@ -55,7 +57,7 @@ function islandAware<T extends { world: World }>(
 }
 
 /** How this page's game came about, for the play statistics: "menu" is the start menu with no saved game. */
-type StartKind = "new" | "resumed" | "campaign" | "run" | "showcase" | "showcase-developed" | "menu";
+type StartKind = "new" | "resumed" | "campaign" | "run" | "daily" | "showcase" | "showcase-developed" | "menu";
 
 /** The start menu, shown when the page opens without a link to a particular game. */
 interface StartMenu {
@@ -78,10 +80,23 @@ function startingWorld(): { world: World; fresh: boolean; notice: string | null;
     const level = CAMPAIGN[campaignParam - 1]!;
     return { world: createCampaignLevel(campaignParam - 1), fresh: true, notice: `Map ${campaignParam}: ${level.name}. ${level.blurb}`, kind: "campaign", seed: null, menu: null };
   }
-  // ?run&seed=N: a five-year run on that map, with a card to pick at the start and after each year.
+  // ?daily: today's daily run, the same map and cards for everyone (UTC days).
+  if (params.has("daily")) {
+    history.replaceState(null, "", location.pathname);
+    const day = utcDay(new Date());
+    return {
+      world: createRun(dailySeed(day), { daily: day }),
+      fresh: false,
+      notice: `Today's run, ${day}: the same map and cards for everyone. Pick your first card.${dailyEntry(day) ? " Your first run today is already in; this one is practice." : ""}`,
+      kind: "daily",
+      seed: dailySeed(day),
+      menu: null,
+    };
+  }
+  // ?run&seed=N: a five-year run on that map, with a card to pick at the start and after each year; &heat=N for a harder one.
   if (params.has("run")) {
     history.replaceState(null, "", location.pathname);
-    return { world: createRun(seed), fresh: false, notice: `A ${RUN_YEARS}-year run: pick your first card.`, kind: "run", seed, menu: null };
+    return { world: createRun(seed, { heat: Number(params.get("heat") ?? 0) }), fresh: false, notice: `A ${RUN_YEARS}-year run: pick your first card.`, kind: "run", seed, menu: null };
   }
   if (params.has("showcase")) {
     history.replaceState(null, "", location.pathname);
@@ -129,7 +144,7 @@ const cheat = new URLSearchParams(location.search).get("cheat") === "money";
 const started = startingWorld();
 const { world, fresh, kind, seed, menu } = started;
 // Not for a resumed game, nor a run, nor a showcase on Free, which has no money to cheat with.
-if (cheat && kind !== "resumed" && kind !== "menu" && kind !== "run" && world.money !== null) world.unlimitedMoney = true;
+if (cheat && kind !== "resumed" && kind !== "menu" && kind !== "run" && kind !== "daily" && world.money !== null) world.unlimitedMoney = true;
 const notice = world.unlimitedMoney && cheat ? `${started.notice ?? ""} Unlimited money is on.`.trim() : started.notice;
 
 telemetry.start(() => ({
@@ -201,6 +216,8 @@ let leaving = false;
 function autosave(): void {
   // The map behind the start menu when there's no saved game is only scenery: never saved over nothing.
   if (leaving || (menu !== null && !menu.saved)) return;
+  // A replay has the buildings as they stood days ago until it ends. `hud` is made below; this only runs once it is.
+  if (hud.replaying) return;
   const result = saveToBrowser(world);
   if (!result.ok) controller.say(result.reason);
 }

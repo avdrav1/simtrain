@@ -94,6 +94,7 @@ import { BREAKDOWN_MINUTES, OVERHAUL_SHARE, REPAIR_SHARE, ageYears, breakdownCha
 import { type MapEvent, endEvents, factoryOutput, rollEvent, townRiderFactor } from "./events";
 import { type TownRequest, acceptRequest, offerRequest, recordDelivery, settleRequests } from "./requests";
 import { type Milestone, checkMilestones, seedMilestones } from "./milestones";
+import type { GrowthDay } from "./growthlog";
 import { type Arrivals, BUSINESSES, BUSINESS_REACH, type BusinessKind, hourlyIncome, saleValue } from "./business";
 import { type RouteStep, findClearing, findRoute, flip } from "./route";
 import type { Terrain } from "./terrain";
@@ -444,6 +445,10 @@ export class World implements TrainWorld {
   events: MapEvent[] = [];
   /** Milestones reached, oldest first; null until records begin (see milestones.ts). */
   milestones: Milestone[] | null = null;
+  /** Building changes by day for the last HISTORY_DAYS days, oldest first, for the replay (see growthlog.ts). */
+  growth: GrowthDay[] = [];
+  /** Today's building changes so far, filed in `growth` at midnight. */
+  growthToday: number[] = [];
   /** The latest news, oldest first. Not saved. */
   news: News[] = [];
   /** The latest map moments, oldest first (see MapMoment). Not saved. */
@@ -737,9 +742,11 @@ export class World implements TrainWorld {
     this.undoStack = [];
   }
 
-  /** Starts the records a new game keeps (milestones) from where the map stands now. */
+  /** Starts the records a new game keeps (milestones, the growth log) from where the map stands now. */
   beginRecords(): void {
     seedMilestones(this);
+    this.growth = [];
+    this.growthToday = [];
   }
 
   /** What Undo would take back next, or null with nothing to undo. Older entries than UNDO_MINUTES drop off. */
@@ -2627,6 +2634,12 @@ export class World implements TrainWorld {
       lines,
     });
     if (this.history.length > HISTORY_DAYS) this.history.splice(0, this.history.length - HISTORY_DAYS);
+    const today = Math.round(at / MINUTES_PER_DAY);
+    if (this.growthToday.length > 0) {
+      this.growth.push({ day: today, changes: this.growthToday });
+      this.growthToday = [];
+    }
+    this.growth = this.growth.filter((g) => g.day > today - HISTORY_DAYS);
     addLedger(this.yearLedger, this.ledger.today);
     this.ledger = { today: emptyLedger(), yesterday: this.ledger.today };
     if (Math.round(at / MINUTES_PER_DAY) % YEAR_DAYS === 0) this.closeYear(at);
@@ -2778,7 +2791,7 @@ export class World implements TrainWorld {
 
   /** What the run's cards change; nothing outside a run. */
   mods(): CardMods {
-    return this.run ? cardMods(this.run.cards) : NO_MODS;
+    return this.run ? cardMods(this.run.cards, this.run.heat) : NO_MODS;
   }
 
   /** Share of a year's operating profit taken as tax. */
@@ -3027,6 +3040,8 @@ export class World implements TrainWorld {
       town.buildings.push(job.tile);
       if (this.terrain[job.tile] === "forest") this.terrain[job.tile] = "grass";
     }
+    const level = this.buildingLevel[job.tile]!;
+    this.growthToday.push(job.tile, job.raise ? level - 1 : 0, level, this.buildingUse[job.tile]!);
     this.moment({ kind: "built", tile: job.tile });
     this.buildingsVersion++;
   }
@@ -3041,9 +3056,12 @@ export class World implements TrainWorld {
     const tallest = [...town.buildings].sort((a, b) => this.buildingLevel[b]! - this.buildingLevel[a]! || dist(b) - dist(a))[0];
     if (tallest === undefined) return;
     if (this.buildingLevel[tallest]! > 1) {
+      const level = this.buildingLevel[tallest]!;
+      this.growthToday.push(tallest, level, level - 1, this.buildingUse[tallest]!);
       this.buildingLevel[tallest]!--;
     } else {
       const outermost = [...town.buildings].sort((a, b) => dist(b) - dist(a))[0]!;
+      this.growthToday.push(outermost, this.buildingLevel[outermost]!, 0, this.buildingUse[outermost]!);
       town.buildings.splice(town.buildings.indexOf(outermost), 1);
       this.buildingOf[outermost] = -1;
       this.buildingLevel[outermost] = 0;

@@ -23,6 +23,7 @@ const KINDS = [
   ["resumed", "Resumed"],
   ["showcase", "Showcase"],
   ["run", "Run"],
+  ["daily", "Daily run"],
   ["menu", "Start menu only"],
 ] as const;
 /** Time-on-page bands for visits, upper bounds in seconds. */
@@ -284,7 +285,7 @@ td:has(.bar), td:has(.stack) { width: 40%; }
 .key { margin-right: 14px; font-size: 13px; }
 .swatch { display: inline-block; width: 10px; height: 10px; margin-right: 5px; border-radius: 2px; }
 .k-new { background: #5b8fd0; } .k-campaign { background: #e0a43a; } .k-resumed { background: #5fb36b; }
-.k-showcase { background: #b07fd6; } .k-run { background: #d6705b; } .k-menu { background: #7d8a95; } .k-other { background: #c95f5f; }
+.k-showcase { background: #b07fd6; } .k-run { background: #d6705b; } .k-daily { background: #4fc1b8; } .k-menu { background: #7d8a95; } .k-other { background: #c95f5f; }
 details summary { cursor: pointer; }
 pre { white-space: pre-wrap; font-size: 12px; background: #11181d; padding: 8px; border-radius: 6px; max-height: 240px; overflow: auto; }
 </style>

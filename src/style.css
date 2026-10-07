@@ -415,6 +415,36 @@ kbd {
   color: var(--bad);
 }
 
+/* While the map replays: a clear cover over everything, so nothing is built, picked or saved, and the bar on top. */
+.replay-block {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  z-index: 7;
+}
+
+.replay-bar {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 32px);
+  padding: 6px 6px 6px 14px;
+  background: var(--surface);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  pointer-events: auto;
+}
+
 .modal-backdrop {
   position: absolute;
   inset: 0;
@@ -515,12 +545,35 @@ kbd {
   line-height: 1.35;
 }
 
+/* A rare card glows gold; a card that would complete a combo says so under its text. */
+.modal .card.rare {
+  box-shadow: 0 0 0 1px var(--gold-border), 0 0 18px rgba(255, 212, 121, 0.18);
+}
+
+.modal .card .card-combo {
+  font-size: 12px;
+  color: var(--gold-soft);
+}
+
+/* The daily run's board at the end of a run: the day's best scores. */
+.modal ol.board {
+  margin: 4px 0 0;
+  padding-left: 22px;
+  font-variant-numeric: tabular-nums;
+}
+
 /* The cards a run holds, under its targets in the checklist. */
 .guide ul.cards-held {
   margin: 4px 0 0;
   padding-left: 18px;
   font-size: 13px;
   color: var(--text-dim);
+}
+
+.guide ul.cards-held li.combo {
+  color: var(--gold-soft);
+  list-style: none;
+  margin-left: -14px;
 }
 
 button.primary {

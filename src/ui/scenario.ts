@@ -4,12 +4,13 @@
  * optional `&seed=N` and `&money=N` or `&money=free` for a showcase; `&islands` on either asks for a
  * map with a town on an island, and `&size=small|large|huge` on either a smaller or bigger map with
  * fewer or more towns. `?campaign=N` starts the campaign's Nth map. `?run&seed=N` starts a five-year
- * run on that map, with no cheats. `&cheat=money` on any of the others turns on the Unlimited money cheat.
+ * run on that map, with no cheats, and `&heat=N` sets its heat. `?daily` starts today's daily run.
+ * `&cheat=money` on any of the others turns on the Unlimited money cheat.
  */
 
 import type { MapSize } from "../sim/scenario";
 
-export type ScenarioMode = "campaign" | "run" | "game" | "showcase" | "developed";
+export type ScenarioMode = "campaign" | "daily" | "run" | "game" | "showcase" | "developed";
 
 export interface ScenarioChoice {
   mode: ScenarioMode;
@@ -25,6 +26,8 @@ export interface ScenarioChoice {
   size?: MapSize;
   /** The Unlimited money cheat, on any kind of game. */
   cheat?: boolean;
+  /** Runs only: how hard, from 0. */
+  heat?: number;
 }
 
 export const MONEY_PRESETS: ReadonlyArray<number | "free"> = ["free", 250_000, 1_000_000, 5_000_000];
@@ -35,8 +38,9 @@ export const MAX_SEED = 999_999;
 export function scenarioQuery(choice: ScenarioChoice, randomSeed: () => number): string {
   const cheat = choice.cheat ? "&cheat=money" : "";
   if (choice.mode === "campaign") return `?campaign=${(choice.level ?? 0) + 1}${cheat}`;
+  if (choice.mode === "daily") return "?daily";
   const seed = choice.seed ?? randomSeed();
-  if (choice.mode === "run") return `?run&seed=${seed}`;
+  if (choice.mode === "run") return `?run&seed=${seed}${choice.heat ? `&heat=${choice.heat}` : ""}`;
   const islands = choice.islands ? "&islands" : "";
   const size = choice.size && choice.size !== "normal" ? `&size=${choice.size}` : "";
   if (choice.mode === "game") return `?seed=${seed}${size}${islands}${cheat}`;

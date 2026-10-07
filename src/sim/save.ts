@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CARD_IDS } from "./cards";
+import { CARD_IDS, MAX_HEAT } from "./cards";
 import { DIRS, E, S, bit, edgesOf, opposite } from "./dir";
 import { STATION_UPGRADES, emptyLedger, emptyTrainDay, emptyTrainYear } from "./economy";
 import { MAX_LEVEL, USES } from "./growth";
@@ -147,6 +147,9 @@ const saveSchema = z.object({
       reason: z.enum(["bankrupt", "targets", "goal"]).nullable(),
       endedAt: minutes.nullable(),
       score: money.nullable(),
+      // Missing from runs saved before daily runs and heat: an ordinary run at heat 0.
+      daily: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().default(null),
+      heat: z.number().int().min(0).max(MAX_HEAT).default(0),
     })
     .nullable()
     .default(null),
@@ -186,6 +189,9 @@ const saveSchema = z.object({
     .array(z.object({ id: z.string().max(80), day: count.nullable(), text: z.string().max(200) }))
     .nullable()
     .default(null),
+  // Missing from games saved before the replay: nothing to replay yet.
+  growth: z.array(z.object({ day: count, changes: z.array(count) })).default([]),
+  growthToday: z.array(count).default([]),
   redMidnights: count,
   bankruptAt: minutes.nullable(),
   // Missing from games saved before the cheat: off.
@@ -357,6 +363,8 @@ export function serializeWorld(world: World): SaveData {
     nextEventId: world.nextEventId,
     events: world.events.map((e) => ({ ...e })),
     milestones: world.milestones ? world.milestones.map((m) => ({ ...m })) : null,
+    growth: world.growth.map((g) => ({ day: g.day, changes: [...g.changes] })),
+    growthToday: [...world.growthToday],
     redMidnights: world.redMidnights,
     bankruptAt: world.bankruptAt,
     unlimitedMoney: world.unlimitedMoney,
@@ -659,6 +667,8 @@ export function deserializeWorld(json: unknown): Result<World> {
   world.nextRequestId = data.nextRequestId;
   world.events = data.events.map((e) => ({ ...e }));
   world.milestones = data.milestones ? data.milestones.map((m) => ({ ...m })) : null;
+  world.growth = data.growth.map((g) => ({ day: g.day, changes: [...g.changes] }));
+  world.growthToday = [...data.growthToday];
   world.nextEventId = data.nextEventId;
   world.redMidnights = data.redMidnights;
   world.bankruptAt = data.bankruptAt;
