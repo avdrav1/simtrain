@@ -195,7 +195,8 @@ The game posts anonymous play events to `/api/events`, a Pages Function (`functi
 - **Events:** `session_start` (how the game began: new, resumed, campaign, showcase, or `menu` for the start menu with no saved game; seed, map fingerprint `mapSalt`, size, touch, screen), `tour_end` (completed or skipped, at which stop), `step_done` (checklist step id), `goal_end` (won, timed out or bankrupt; towns connected, money, campaign stars), `bankrupt`, `year_closed` (the year report's figures), `session_end` (seconds on the page and the state of play) and `error` (uncaught errors and rejections, up to 5 distinct ones a visit).
 - **Privacy:** a visit is a random UUID made at page load and never stored; no cookies, names or saves. The server adds its clock, the host and Cloudflare's country. Settings → **Share play statistics** turns it off (remembered as `simtrain.telemetry`); it starts off when the browser sends Global Privacy Control or Do Not Track.
 - **Sending:** events queue and go out with `sendBeacon` every minute, when the tab is hidden, on an error and when the page is left. Only a built game posts; under `pnpm dev` each batch is logged to the console instead. The endpoint refuses whole any batch over 32 KB, over 50 events, or with an unknown event name.
-- **Local run:** `pnpm build && pnpm exec wrangler d1 migrations apply simtrain-telemetry --local && pnpm exec wrangler pages dev` serves the built game with the function and a local database on port 8788.
+- **Local run:** `pnpm build && pnpm exec wrangler d1 migrations apply simtrain-telemetry --local && pnpm exec wrangler pages dev` serves the built game with the function and a local database on port 8788. For the dashboard, put `ADMIN_PASSWORD=…` in `.dev.vars` (ignored by git) first.
+- **Dashboard:** **/admin** (`functions/admin/index.ts`) draws the figures as one page: visits by day and how they started, time on the page, how far visits got, the tour, the checklist, goals per campaign map, years closed, devices, countries, builds and errors. Links at the top pick the period (24 hours to all time) and the host (production by default). Everything under `/admin` asks for a password over HTTP Basic auth (`functions/admin/_middleware.ts`; any user name), the Pages secret `ADMIN_PASSWORD`: set it with `pnpm exec wrangler pages secret put ADMIN_PASSWORD --project-name simtrain`, then deploy, since a deployment keeps the secrets it was made with. With no password set, `/admin` answers 503.
 - **Schema changes:** add a numbered file to `migrations/` and run `pnpm exec wrangler d1 migrations apply simtrain-telemetry --remote` before shipping the code that needs it.
 - **Reading it** (`pnpm exec wrangler d1 execute simtrain-telemetry --remote --command "…"`; drop rows whose `host` isn't `simtrain.pages.dev` to leave out previews and local runs):
 
@@ -219,7 +220,7 @@ src/sim/        pure simulation, no rendering: world, track, routing, trains, in
 src/render/     PixiJS isometric renderer
 src/ui/         input controller, HTML HUD, browser save storage
 src/telemetry/  play statistics: the client and the batch format it shares with the endpoint
-functions/      Cloudflare Pages Functions: /api/events
+functions/      Cloudflare Pages Functions: /api/events, and the password-protected /admin dashboard
 migrations/     D1 schema for the play statistics
 test/           vitest, simulation only
 ```

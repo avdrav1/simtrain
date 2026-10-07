@@ -1,0 +1,364 @@
+interface Env {
+  DB: D1Database;
+}
+
+type Row = Record<string, string | number | null>;
+
+/** The live game; other hosts are previews and local runs. */
+const PRODUCTION = "simtrain.pages.dev";
+const DAY_MS = 86_400_000;
+/** Game minutes in a game day (src/sim/time.ts). */
+const MINUTES_PER_DAY = 1440;
+const PERIODS = [
+  ["1", "24 hours"],
+  ["7", "7 days"],
+  ["30", "30 days"],
+  ["90", "90 days"],
+  ["all", "All time"],
+] as const;
+/** How a visit began (session_start's kind), in display order. */
+const KINDS = [
+  ["new", "New map"],
+  ["campaign", "Campaign"],
+  ["resumed", "Resumed"],
+  ["showcase", "Showcase"],
+  ["menu", "Start menu only"],
+] as const;
+/** Time-on-page bands for session_end, upper bounds in seconds. */
+const LENGTHS = [
+  [30, "Under 30 s"],
+  [120, "30 s – 2 min"],
+  [600, "2 – 10 min"],
+  [1800, "10 – 30 min"],
+  [Infinity, "30 min or more"],
+] as const;
+
+// Every query but hosts takes ?1 = earliest received_at and ?2 = host ('' for every host).
+const WHERE = "received_at >= ?1 AND (?2 = '' OR host = ?2)";
+const QUERIES = {
+  hosts: `SELECT host, count(DISTINCT session) AS visits FROM events WHERE received_at >= ?1 GROUP BY host ORDER BY visits DESC`,
+  overview: `SELECT count(DISTINCT session) AS visits, sum(name = 'error') AS errors,
+      count(DISTINCT CASE WHEN name = 'error' THEN session END) AS errorVisits, sum(name = 'bankrupt') AS bankrupt,
+      min(received_at) AS first, max(received_at) AS last
+    FROM events WHERE ${WHERE}`,
+  daily: `SELECT date(received_at / 1000, 'unixepoch') AS day, json_extract(props, '$.kind') AS kind, count(*) AS n
+    FROM events WHERE ${WHERE} AND name = 'session_start' GROUP BY day, kind ORDER BY day DESC LIMIT 1000`,
+  medianSeconds: `SELECT json_extract(props, '$.seconds') AS seconds FROM events WHERE ${WHERE} AND name = 'session_end'
+    ORDER BY seconds LIMIT 1 OFFSET (SELECT count(*) / 2 FROM events WHERE ${WHERE} AND name = 'session_end')`,
+  lengths: `SELECT CASE ${LENGTHS.slice(0, -1)
+    .map(([max], i) => `WHEN seconds < ${max} THEN ${i}`)
+    .join(" ")} ELSE ${LENGTHS.length - 1} END AS band, count(*) AS n
+    FROM (SELECT json_extract(props, '$.seconds') AS seconds FROM events WHERE ${WHERE} AND name = 'session_end') GROUP BY band`,
+  endings: `SELECT s.kind AS kind, count(*) AS ended, sum(json_extract(e.props, '$.stations') > 0) AS stations,
+      sum(json_extract(e.props, '$.trains') > 0) AS trains, avg(json_extract(e.props, '$.day')) AS day
+    FROM events e JOIN (SELECT session, json_extract(props, '$.kind') AS kind FROM events WHERE ${WHERE} AND name = 'session_start') s
+      ON s.session = e.session
+    WHERE e.received_at >= ?1 AND (?2 = '' OR e.host = ?2) AND e.name = 'session_end' GROUP BY s.kind`,
+  tour: `SELECT json_extract(props, '$.full') AS full, json_extract(props, '$.completed') AS completed,
+      json_extract(props, '$.stop') AS stop, json_extract(props, '$.stops') AS stops, count(*) AS n
+    FROM events WHERE ${WHERE} AND name = 'tour_end' GROUP BY 1, 2, 3, 4 ORDER BY full DESC, stop`,
+  steps: `SELECT json_extract(props, '$.step') AS step, count(DISTINCT session) AS visits, avg(json_extract(props, '$.minutes')) AS minutes
+    FROM events WHERE ${WHERE} AND name = 'step_done' GROUP BY step ORDER BY visits DESC`,
+  campaignStarts: `SELECT json_extract(props, '$.campaign') AS level, count(*) AS n
+    FROM events WHERE ${WHERE} AND name = 'session_start' AND json_extract(props, '$.kind') IN ('new', 'campaign') GROUP BY level`,
+  goals: `SELECT json_extract(props, '$.campaign') AS level, json_extract(props, '$.status') AS status,
+      json_extract(props, '$.bankrupt') AS bankrupt, count(*) AS n, avg(json_extract(props, '$.stars')) AS stars,
+      avg(json_extract(props, '$.minutes')) AS minutes
+    FROM events WHERE ${WHERE} AND name = 'goal_end' GROUP BY 1, 2, 3`,
+  years: `SELECT json_extract(props, '$.year') AS year, count(DISTINCT session) AS visits, avg(json_extract(props, '$.profit')) AS profit,
+      avg(json_extract(props, '$.netWorth')) AS netWorth, avg(json_extract(props, '$.riders')) AS riders
+    FROM events WHERE ${WHERE} AND name = 'year_closed' GROUP BY year ORDER BY year`,
+  devices: `SELECT json_extract(props, '$.touch') AS touch, count(*) AS n FROM events WHERE ${WHERE} AND name = 'session_start' GROUP BY touch`,
+  countries: `SELECT country, count(DISTINCT session) AS visits FROM events WHERE ${WHERE} GROUP BY country ORDER BY visits DESC LIMIT 15`,
+  builds: `SELECT build, count(DISTINCT session) AS visits, count(DISTINCT CASE WHEN name = 'error' THEN session END) AS errorVisits,
+      min(received_at) AS first, max(received_at) AS last
+    FROM events WHERE ${WHERE} GROUP BY build ORDER BY last DESC LIMIT 15`,
+  // A bare column beside max() takes its value from the row holding the maximum: the latest stack.
+  errors: `SELECT json_extract(props, '$.message') AS message, count(*) AS n, count(DISTINCT session) AS visits,
+      group_concat(DISTINCT build) AS builds, max(received_at) AS last, json_extract(props, '$.stack') AS stack
+    FROM events WHERE ${WHERE} AND name = 'error' GROUP BY message ORDER BY n DESC LIMIT 20`,
+};
+
+type Results = { [K in keyof typeof QUERIES]: Row[] };
+
+function esc(value: unknown): string {
+  return String(value ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+function num(value: unknown): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function int(value: unknown): string {
+  return Math.round(num(value)).toLocaleString("en-US");
+}
+
+/** `part` as a share of `whole`, or a dash when there is nothing to share. */
+function pct(part: unknown, whole: unknown): string {
+  return num(whole) > 0 ? `${Math.round((100 * num(part)) / num(whole))}%` : "–";
+}
+
+function dollars(value: unknown): string {
+  const n = Math.round(num(value));
+  return `${n < 0 ? "−" : ""}$${Math.abs(n).toLocaleString("en-US")}`;
+}
+
+function duration(seconds: number): string {
+  if (seconds < 60) return `${Math.round(seconds)} s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ${Math.round(seconds % 60)} s`;
+  return `${Math.floor(seconds / 3600)} h ${Math.round((seconds % 3600) / 60)} min`;
+}
+
+function when(ms: unknown): string {
+  return ms === null || ms === undefined ? "–" : `${new Date(num(ms)).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+}
+
+/** The game day a count of game minutes falls on. */
+function gameDay(minutes: unknown): string {
+  return minutes === null ? "–" : `day ${Math.floor(num(minutes) / MINUTES_PER_DAY) + 1}`;
+}
+
+function bar(value: number, max: number, cls = ""): string {
+  return `<span class="bar ${cls}" style="width:${max > 0 ? ((100 * value) / max).toFixed(1) : 0}%"></span>`;
+}
+
+function table(head: string[], rows: string[][], empty = "Nothing yet."): string {
+  if (rows.length === 0) return `<p class="empty">${empty}</p>`;
+  return `<table><thead><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows
+    .map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`)
+    .join("")}</tbody></table>`;
+}
+
+function link(params: URLSearchParams, key: string, value: string, label: string): string {
+  const next = new URLSearchParams(params);
+  next.set(key, value);
+  const current = params.get(key) === value;
+  return `<a href="?${esc(next)}"${current ? ' class="current" aria-current="true"' : ""}>${esc(label)}</a>`;
+}
+
+function render(r: Results, params: URLSearchParams): string {
+  const overview = r.overview[0] ?? {};
+  const starts = new Map<string, number>();
+  for (const row of r.daily) starts.set(String(row.kind), (starts.get(String(row.kind)) ?? 0) + num(row.n));
+  const median = r.medianSeconds[0]?.seconds;
+
+  const cards = [
+    ["Visits", int(overview.visits), "page loads that sent anything"],
+    ["New maps", int(starts.get("new")), "games started on a new map"],
+    ["Campaign", int(starts.get("campaign")), "campaign maps started"],
+    ["Resumed", int(starts.get("resumed")), "saved games continued"],
+    ["Median visit", median === undefined || median === null ? "–" : duration(num(median)), "time on the page"],
+    ["Visits with an error", int(overview.errorVisits), `${int(overview.errors)} errors in all`],
+    ["Bankruptcies", int(overview.bankrupt), "outside a goal"],
+  ]
+    .map(([title, value, note]) => `<div class="card"><div class="label">${title}</div><div class="value">${value}</div><div class="note">${note}</div></div>`)
+    .join("");
+
+  // Visits by day, one stacked bar per day.
+  const days = new Map<string, Map<string, number>>();
+  for (const row of r.daily) {
+    const day = days.get(String(row.day)) ?? new Map<string, number>();
+    day.set(String(row.kind), num(row.n));
+    days.set(String(row.day), day);
+  }
+  const busiest = Math.max(0, ...[...days.values()].map((d) => [...d.values()].reduce((a, b) => a + b, 0)));
+  const dailyRows = [...days].map(([day, kinds]) => {
+    const total = [...kinds.values()].reduce((a, b) => a + b, 0);
+    const known = KINDS.map(([k]) => k as string);
+    const other = [...kinds].filter(([k]) => !known.includes(k)).reduce((a, [, n]) => a + n, 0);
+    const stack = KINDS.map(([k]) => bar(kinds.get(k) ?? 0, busiest, `k-${k}`)).join("") + bar(other, busiest, "k-other");
+    return [esc(day), `<div class="stack">${stack}</div>`, int(total)];
+  });
+  const legend = KINDS.map(([k, label]) => `<span class="key"><span class="swatch k-${k}"></span>${label}</span>`).join("");
+
+  const lengthCounts = LENGTHS.map((_, i) => num(r.lengths.find((row) => row.band === i)?.n));
+  const ended = lengthCounts.reduce((a, b) => a + b, 0);
+  const longest = Math.max(0, ...lengthCounts);
+  const lengthRows = LENGTHS.map(([, label], i) => [label, int(lengthCounts[i]), pct(lengthCounts[i], ended), bar(lengthCounts[i]!, longest)]);
+
+  const endingRows = KINDS.map(([k, label]) => [label, r.endings.find((row) => row.kind === k)] as const)
+    .filter(([, row]) => row !== undefined)
+    .map(([label, row]) => [label, int(row!.ended), pct(row!.stations, row!.ended), pct(row!.trains, row!.ended), row!.day === null ? "–" : `day ${num(row!.day).toFixed(1)}`]);
+
+  const tourRows = r.tour.map((row) => [
+    num(row.full) ? "Full" : "Short",
+    num(row.completed) ? "Finished" : `Closed at stop ${int(row.stop)} of ${int(row.stops)}`,
+    int(row.n),
+  ]);
+
+  const newMaps = (starts.get("new") ?? 0) + (starts.get("campaign") ?? 0);
+  const topStep = Math.max(0, ...r.steps.map((row) => num(row.visits)));
+  const stepRows = r.steps.map((row) => [`<code>${esc(row.step)}</code>`, int(row.visits), pct(row.visits, newMaps), gameDay(row.minutes), bar(num(row.visits), topStep)]);
+
+  // One row per campaign level, and one for goals on a plain new map.
+  const levels = new Set<string>([...r.campaignStarts, ...r.goals].map((row) => JSON.stringify(row.level)));
+  const goalRows = [...levels]
+    .map((key) => JSON.parse(key) as number | null)
+    .sort((a, b) => (a ?? 0) - (b ?? 0))
+    .map((level) => {
+      const goals = r.goals.filter((row) => row.level === level);
+      const count = (match: (row: Row) => boolean) => goals.filter(match).reduce((a, row) => a + num(row.n), 0);
+      const won = goals.find((row) => row.status === "won");
+      return [
+        level === null ? "New map" : `Campaign ${esc(level)}`,
+        int(r.campaignStarts.find((row) => row.level === level)?.n),
+        int(count((row) => row.status === "won")),
+        int(count((row) => row.status === "lost" && !num(row.bankrupt))),
+        int(count((row) => row.status === "lost" && num(row.bankrupt) > 0)),
+        won ? gameDay(won.minutes) : "–",
+        won?.stars === null || won === undefined ? "–" : num(won.stars).toFixed(1),
+      ];
+    });
+
+  const yearRows = r.years.map((row) => [esc(row.year), int(row.visits), dollars(row.profit), dollars(row.netWorth), int(row.riders)]);
+
+  const touchTotal = r.devices.reduce((a, row) => a + num(row.n), 0);
+  const deviceRows = r.devices.map((row) => [num(row.touch) ? "Touch screen" : "Mouse", int(row.n), pct(row.n, touchTotal)]);
+  const countryRows = r.countries.map((row) => [esc(row.country || "unknown"), int(row.visits), pct(row.visits, overview.visits)]);
+
+  const buildRows = r.builds.map((row) => [`<code>${esc(row.build)}</code>`, int(row.visits), pct(row.errorVisits, row.visits), when(row.first), when(row.last)]);
+  const errorRows = r.errors.map((row) => [
+    `<details><summary>${esc(row.message)}</summary><pre>${esc(row.stack)}</pre></details>`,
+    int(row.n),
+    int(row.visits),
+    String(row.builds ?? "")
+      .split(",")
+      .map((b) => `<code>${esc(b)}</code>`)
+      .join(" "),
+    when(row.last),
+  ]);
+
+  const periodLinks = PERIODS.map(([value, label]) => link(params, "days", value, label)).join("");
+  const hostLinks = [link(params, "host", "all", "All hosts"), ...r.hosts.map((row) => link(params, "host", String(row.host), `${row.host} (${int(row.visits)})`))].join("");
+  const range = overview.first === null || overview.first === undefined ? "No events in this period." : `Events from ${when(overview.first)} to ${when(overview.last)}.`;
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="robots" content="noindex" />
+<title>SimTrain play statistics</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: #1a2229; color: #e8ecef; font: 15px/1.5 system-ui, sans-serif; }
+main { max-width: 1100px; margin: 0 auto; padding: 24px 20px 64px; }
+h1 { margin: 0 0 4px; font-size: 26px; }
+h2 { margin: 36px 0 8px; font-size: 19px; }
+p { margin: 4px 0 12px; }
+a { color: #8cc4ff; }
+code { font: 13px ui-monospace, monospace; }
+.muted, .empty, .note { opacity: 0.7; }
+.filters { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 12px 0; }
+.filters div { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.filters a { padding: 2px 10px; border-radius: 6px; background: #26323c; text-decoration: none; }
+.filters a.current { background: #3d6ea8; color: #fff; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-top: 16px; }
+.card { background: #222c35; border-radius: 8px; padding: 10px 12px; }
+.card .label { font-size: 13px; opacity: 0.8; }
+.card .value { font-size: 24px; font-weight: 600; }
+.card .note { font-size: 12px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 0 32px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid #2c3842; vertical-align: top; }
+th { font-weight: 600; font-size: 13px; opacity: 0.8; }
+td:has(.bar), td:has(.stack) { width: 40%; }
+.bar { display: inline-block; height: 12px; background: #5b8fd0; border-radius: 2px; vertical-align: middle; }
+.stack { display: flex; height: 12px; }
+.stack .bar { border-radius: 0; height: 12px; }
+.key { margin-right: 14px; font-size: 13px; }
+.swatch { display: inline-block; width: 10px; height: 10px; margin-right: 5px; border-radius: 2px; }
+.k-new { background: #5b8fd0; } .k-campaign { background: #e0a43a; } .k-resumed { background: #5fb36b; }
+.k-showcase { background: #b07fd6; } .k-menu { background: #7d8a95; } .k-other { background: #c95f5f; }
+details summary { cursor: pointer; }
+pre { white-space: pre-wrap; font-size: 12px; background: #11181d; padding: 8px; border-radius: 6px; max-height: 240px; overflow: auto; }
+</style>
+</head>
+<body>
+<main>
+<h1>SimTrain play statistics</h1>
+<p class="muted">${range} Visits are page loads; players who turned off Share play statistics, or whose browser asks not to be tracked, send nothing.</p>
+<nav class="filters"><div>${periodLinks}</div><div>${hostLinks}</div></nav>
+<div class="cards">${cards}</div>
+
+<h2>Visits by day (UTC)</h2>
+<p>${legend}</p>
+${table(["Day", "How they started", "Visits"], dailyRows)}
+
+<div class="grid">
+<section>
+<h2>Time on the page</h2>
+${table(["Visit length", "Visits", "Share", ""], ended ? lengthRows : [])}
+</section>
+<section>
+<h2>Where visits got to</h2>
+<p class="muted">By the time the page was left.</p>
+${table(["Started as", "Ended", "Built a station", "Ran a train", "Average game day"], endingRows)}
+</section>
+</div>
+
+<div class="grid">
+<section>
+<h2>Opening tour</h2>
+${table(["Tour", "Outcome", "Visits"], tourRows)}
+</section>
+<section>
+<h2>Checklist</h2>
+<p class="muted">Share of new and campaign maps started (${int(newMaps)}).</p>
+${table(["Step", "Visits", "Share", "Average when", ""], stepRows)}
+</section>
+</div>
+
+<h2>Goals</h2>
+${table(["Map", "Started", "Won", "Ran out of time", "Went bankrupt", "Average win", "Average stars"], goalRows)}
+
+<h2>Years closed</h2>
+${table(["Year", "Visits", "Average profit", "Average net worth", "Average riders"], yearRows)}
+
+<div class="grid">
+<section>
+<h2>Devices</h2>
+${table(["Pointer", "Visits", "Share"], deviceRows)}
+</section>
+<section>
+<h2>Countries</h2>
+${table(["Country", "Visits", "Share"], countryRows)}
+</section>
+</div>
+
+<h2>Builds</h2>
+${table(["Build", "Visits", "Visits with an error", "First seen", "Last seen"], buildRows)}
+
+<h2>Errors</h2>
+${table(["Message", "Times", "Visits", "Builds", "Last seen"], errorRows, "No errors.")}
+</main>
+</body>
+</html>`;
+}
+
+/**
+ * GET /admin: the play statistics in D1 (see functions/api/events.ts), drawn as one page.
+ * `days` picks the period and `host` the site (production by default, `all` for every host).
+ * The password check is in _middleware.ts.
+ */
+export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
+  const params = new URL(request.url).searchParams;
+  const days = PERIODS.some(([value]) => value === params.get("days")) ? params.get("days")! : "30";
+  const hostParam = params.get("host") ?? PRODUCTION;
+  const host = hostParam === "all" ? "" : hostParam;
+  params.set("days", days);
+  params.set("host", hostParam);
+  const since = days === "all" ? 0 : Date.now() - Number(days) * DAY_MS;
+
+  const names = Object.keys(QUERIES) as (keyof typeof QUERIES)[];
+  const results = await env.DB.batch<Row>(names.map((name) => env.DB.prepare(QUERIES[name]).bind(...(name === "hosts" ? [since] : [since, host]))));
+  const r = Object.fromEntries(names.map((name, i) => [name, results[i]!.results])) as Results;
+
+  return new Response(render(r, params), {
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    },
+  });
+};
