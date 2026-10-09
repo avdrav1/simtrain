@@ -72,6 +72,10 @@ export class Controller {
   private trackStart: { x: number; y: number } | null = null;
   private bulldozing = false;
   private lastBulldozed = -1;
+  /** What the track taken up in this bulldozing drag has brought back. */
+  private refunded = 0;
+  /** The Track tool's last route, for the drag and the state of the map it was planned on. */
+  private planned: { key: string; path: Array<[number, number]> } | null = null;
   private pan: { x: number; y: number } | null = null;
   private readonly keys = new Set<string>();
   /** Fingers (or pens) on the canvas, by pointer id, at their latest screen position. */
@@ -229,10 +233,10 @@ export class Controller {
     const world = this.world;
     switch (this.ui.tool) {
       case "track": {
-        hint = `Track ${formatMoney(world.price(COSTS.track))} a tile, +${formatMoney(world.price(COSTS.clearing))} to clear woods, more over hills, rock and marsh; bridges ${formatMoney(world.price(COSTS.bridge))} a span across water, tunnels ${formatMoney(world.price(COSTS.tunnel))} a tile through mountains`;
+        hint = `Drag from one end to the other: the track takes the cheapest way. Track ${formatMoney(world.price(COSTS.track))} a tile, +${formatMoney(world.price(COSTS.clearing))} to clear woods, more over hills, rock and marsh; bridges ${formatMoney(world.price(COSTS.bridge))} a span across water, tunnels ${formatMoney(world.price(COSTS.tunnel))} a tile through mountains`;
         if (!hover) break;
         const start = this.trackStart ?? hover;
-        const path = World.trackPath(start.x, start.y, hover.x, hover.y);
+        const path = this.dragPath(start, hover);
         preview = path.map(([x, y]) => world.index(x, y)).filter((t) => t >= 0);
         // A single tile before dragging is just a cursor, not an error.
         if (path.length < 2) break;
@@ -306,7 +310,7 @@ export class Controller {
         break;
       }
       case "bulldoze":
-        hint = "Demolition is free, but nothing is refunded; your businesses are sold for what they are worth";
+        hint = `Demolition is free. Track taken up gives back ${Math.round(COSTS.trackRefund * 100)}% of what it costs this year, but not what clearing woods or rough ground cost; stations give nothing back, and your businesses are sold for what they are worth`;
         break;
       case "select":
         break;
@@ -443,15 +447,32 @@ export class Controller {
     this.say(`${result.value.name} placed — add stops to its timetable`);
   }
 
+  /** The track a drag from `start` to `end` lays: the cheapest route, or, with none nearby, the plain one along x then y, so the refusal says what is in the way. */
+  private dragPath(start: { x: number; y: number }, end: { x: number; y: number }): Array<[number, number]> {
+    const key = `${start.x},${start.y},${end.x},${end.y},${this.world.version},${this.world.buildingsVersion}`;
+    if (this.planned?.key !== key) {
+      const path = this.world.planTrack(start.x, start.y, end.x, end.y) ?? World.trackPath(start.x, start.y, end.x, end.y);
+      this.planned = { key, path };
+    }
+    return this.planned.path;
+  }
+
   private finishTrack(end: { x: number; y: number } | null): void {
     const start = this.trackStart;
     this.trackStart = null;
     if (!start || !end) return;
-    const path = World.trackPath(start.x, start.y, end.x, end.y);
+    const path = this.dragPath(start, end);
     if (path.length < 2) return;
     const result = this.world.layTrack(path);
     if (!result.ok) this.refuse(result.reason);
     else if (result.value > 0 || this.world.money === null) this.sound.play("track", path.length);
+  }
+
+  /** Ends a bulldozing drag, saying what the track it took up brought back. */
+  private endBulldoze(): void {
+    this.bulldozing = false;
+    if (this.refunded > 0) this.say(`Took up track: ${formatMoney(this.refunded)} back`);
+    this.refunded = 0;
   }
 
   // ---- touch: one finger works the tool on release, two fingers pan, pinch-zoom and twist to turn ----
@@ -547,7 +568,7 @@ export class Controller {
         if (!this.bulldozing) this.bulldozeAt(touch.tile);
         break;
     }
-    this.bulldozing = false;
+    this.endBulldoze();
     // There is no hover without a finger down, so leave no cursor behind.
     this.hover = null;
   }
@@ -556,14 +577,14 @@ export class Controller {
   private cancelTouch(): void {
     this.touch = null;
     this.trackStart = null;
-    this.bulldozing = false;
+    this.endBulldoze();
     this.hover = null;
   }
 
   private onCancel(e: PointerEvent): void {
     if (e.pointerType === "mouse") {
       this.pan = null;
-      this.bulldozing = false;
+      this.endBulldoze();
       this.trackStart = null;
       return;
     }
@@ -601,7 +622,7 @@ export class Controller {
       return;
     }
     this.pan = null;
-    this.bulldozing = false;
+    this.endBulldoze();
     if (e.button !== 0 || this.ui.tool !== "track" || !this.trackStart) return;
     this.finishTrack(this.tileAt(e) ?? this.hover);
   }
@@ -613,11 +634,13 @@ export class Controller {
     this.lastBulldozed = index;
     const business = this.world.businesses.find((b) => b.id === this.world.businessOf[index]);
     const value = business && this.world.money !== null ? this.world.businessValue(business) : null;
+    const before = this.world.money;
     const result = this.world.bulldoze(tile.x, tile.y);
     if (!result.ok) {
       this.refuse(result.reason);
       return;
     }
+    if (result.value === "track" && before !== null) this.refunded += this.world.money! - before;
     if (result.value === "business" && business) {
       this.say(`Sold the ${BUSINESSES[business.kind].name.toLowerCase()}${value === null ? "" : ` for ${formatMoney(value)}`}`);
       this.sound.play("coin");

@@ -167,6 +167,8 @@ export const COSTS = {
   freightStation: 70_000,
   /** Share of a train's price returned when it is removed. */
   trainRefund: 0.5,
+  /** Share of the price of track, bridge or tunnel returned when it is bulldozed (clearing and rough ground aren't). */
+  trackRefund: 0.5,
   signal: 10_000,
   /** Per new connection onto or across a water tile: a span of bridge, instead of track's price. */
   bridge: 40_000,
@@ -178,6 +180,62 @@ export const COSTS = {
 export const ROUGH_GROUND: Partial<Record<Terrain, number>> = { hill: 4_000, rock: 3_000, marsh: 3_000 };
 /** What each of the spans that need a straight run of their own is called. */
 const SPAN: Partial<Record<Terrain, "bridge" | "tunnel">> = { water: "bridge", mountain: "tunnel" };
+/** Track masks of a straight piece, north–south and east–west. */
+const STRAIGHT_NS = bit(N) | bit(S);
+const STRAIGHT_EW = bit(E) | bit(W);
+/** How far beyond the corners of a drag the Track tool's route may go to find a cheaper way (World.planTrack). */
+export const ROUTE_MARGIN = 4;
+/** What a turn adds to a route's weight, in dollars: of routes that cost the same, the straightest. */
+const TURN_WEIGHT = 1;
+/** Divides a route's cost into a tie-break smaller than a dollar, for routes no dearer than this many dollars. */
+const RANK_SCALE = 1e9;
+
+/** A binary min-heap of numbers by weight, for the Track tool's cheapest route. */
+class MinHeap {
+  private readonly weights: number[] = [];
+  private readonly values: number[] = [];
+
+  get size(): number {
+    return this.values.length;
+  }
+
+  push(weight: number, value: number): void {
+    let i = this.values.length;
+    this.weights.push(weight);
+    this.values.push(value);
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (this.weights[parent]! <= weight) break;
+      this.weights[i] = this.weights[parent]!;
+      this.values[i] = this.values[parent]!;
+      i = parent;
+    }
+    this.weights[i] = weight;
+    this.values[i] = value;
+  }
+
+  /** The lightest [weight, value]; only on a heap that isn't empty. */
+  pop(): [number, number] {
+    const top: [number, number] = [this.weights[0]!, this.values[0]!];
+    const weight = this.weights.pop()!;
+    const value = this.values.pop()!;
+    const n = this.values.length;
+    if (n === 0) return top;
+    let i = 0;
+    for (;;) {
+      let child = 2 * i + 1;
+      if (child >= n) break;
+      if (child + 1 < n && this.weights[child + 1]! < this.weights[child]!) child++;
+      if (this.weights[child]! >= weight) break;
+      this.weights[i] = this.weights[child]!;
+      this.values[i] = this.values[child]!;
+      i = child;
+    }
+    this.weights[i] = weight;
+    this.values[i] = value;
+    return top;
+  }
+}
 
 /** List price of a train of `cars` cars of `model` (a Local unless said); what it costs is this at the year's price level (World.trainPrice). */
 export function trainCost(cars: number, model: ModelId = "local"): number {
@@ -993,6 +1051,135 @@ export class World implements TrainWorld {
     return path;
   }
 
+  /**
+   * The cheapest way to lay track from (ax,ay) to (bx,by), which the Track tool lays, or null when
+   * there is none within ROUTE_MARGIN tiles of the drag. It goes round houses, factories, yards and
+   * businesses, weighs woods, rough ground, bridges and tunnels at their prices, and of routes that
+   * cost the same takes the one with the fewest turns. It joins other track only where the drag
+   * starts and ends: on the way it only runs straight over straight pieces and crossings, so it
+   * never makes a junction nobody dragged to. Whatever it gives passes checkTrack, money aside.
+   */
+  planTrack(ax: number, ay: number, bx: number, by: number): Array<[number, number]> | null {
+    const from = this.index(ax, ay);
+    const to = this.index(bx, by);
+    if (from < 0 || to < 0 || !this.trackGround(from) || !this.trackGround(to)) return null;
+    if (from === to) return [[ax, ay]];
+    const w = this.width;
+    const x0 = Math.max(0, Math.min(ax, bx) - ROUTE_MARGIN);
+    const x1 = Math.min(w - 1, Math.max(ax, bx) + ROUTE_MARGIN);
+    const y0 = Math.max(0, Math.min(ay, by) - ROUTE_MARGIN);
+    const y1 = Math.min(this.height - 1, Math.max(ay, by) + ROUTE_MARGIN);
+    const inside = (t: number) => t >= 0 && t % w >= x0 && t % w <= x1 && Math.floor(t / w) >= y0 && Math.floor(t / w) <= y1;
+    // A connection that exists already weighs as plain track, so the route neither seeks other track out nor shies from it.
+    const link = (a: number, b: number, d: Dir) =>
+      (this.track[a]! & bit(d)) !== 0 ? COSTS.track : SPAN[this.terrain[a]!] === "bridge" || SPAN[this.terrain[b]!] === "bridge" ? COSTS.bridge : SPAN[this.terrain[a]!] === "tunnel" || SPAN[this.terrain[b]!] === "tunnel" ? COSTS.tunnel : COSTS.track;
+    /** Whether the route may come onto land tile `t` heading `d`: along a platform or a signal's line, and only straight over other track unless it ends there. */
+    const enters = (t: number, d: Dir) => {
+      if (!inside(t) || !this.trackGround(t)) return false;
+      const station = this.stations.get(this.stationOf[t]!);
+      if (station && axisOf(d) !== station.axis) return false;
+      const mask = this.track[t]!;
+      if (this.signals.has(t) && (mask & bit(opposite(d))) === 0) return false;
+      return t === to || mask === 0 || mask === STRAIGHT_NS || mask === STRAIGHT_EW || mask === 0b1111;
+    };
+    // States are tile * 4 + the way the route was heading when it reached the tile; the start has all four.
+    const best = new Float64Array(this.track.length * 4).fill(Infinity);
+    const prev = new Int32Array(this.track.length * 4).fill(-1);
+    /** For a step over a bridge, a tunnel or the main line: the tiles passed over, nearest the step's end first. */
+    const via = new Map<number, number[]>();
+    // A* towards `to`: no step costs less than plain track per tile it moves, so this never
+    // overestimates. Of states that look as good, the furthest along goes first, so a drag over open
+    // ground doesn't search every staircase of equal cost.
+    const remaining = (t: number) => (Math.abs((t % w) - bx) + Math.abs(Math.floor(t / w) - by)) * COSTS.track;
+    const rank = (cost: number, t: number) => cost + remaining(t) - cost / RANK_SCALE;
+    const done = new Uint8Array(this.track.length * 4);
+    const heap = new MinHeap();
+    for (const d of DIRS) {
+      best[from * 4 + d] = 0;
+      heap.push(rank(0, from), from * 4 + d);
+    }
+    let found = -1;
+    while (heap.size > 0) {
+      const s = heap.pop()[1];
+      if (done[s]) continue;
+      done[s] = 1;
+      const cost = best[s]!;
+      const t = s >> 2;
+      if (t === to) {
+        found = s;
+        break;
+      }
+      const heading = (s & 3) as Dir;
+      const mask = this.track[t]!;
+      const station = this.stations.get(this.stationOf[t]!);
+      for (const d of DIRS) {
+        if (station && axisOf(d) !== station.axis) continue;
+        if (this.signals.has(t) && (mask & bit(d)) === 0) continue;
+        // Over other track the route goes straight on.
+        if (t !== from && mask !== 0 && d !== heading) continue;
+        const n = this.neighbor(t, d);
+        if (!inside(n)) continue;
+        let land = n;
+        let over: number[] = [];
+        let step: number = link(t, n, d);
+        if (SPAN[this.terrain[n]!]) {
+          // Straight over the water or through the mountain to land, on no other line's spans.
+          const kind = this.terrain[n];
+          let at = t;
+          step = 0;
+          while (inside(land) && this.terrain[land] === kind) {
+            const m = this.track[land]!;
+            if (m !== 0 && m !== (bit(d) | bit(opposite(d)))) break;
+            step += link(at, land, d);
+            over.push(land);
+            at = land;
+            land = this.neighbor(land, d);
+          }
+          if (!inside(land) || this.terrain[land] === kind) continue;
+          step += link(at, land, d);
+        } else if (this.mainLine.has(n)) {
+          // Square across a straight piece of the main line, or an old crossing of it.
+          const m = this.track[n]!;
+          const across = bit(d) | bit(opposite(d));
+          if (this.stationOf[n] !== -1 || (m !== 0b1111 && m !== (0b1111 & ~across))) continue;
+          land = this.neighbor(n, d);
+          over = [n];
+          step += link(n, land, d);
+        }
+        if (!enters(land, d)) continue;
+        // A new connection onto land clears its woods or works its rough ground.
+        if ((this.track[land]! & bit(opposite(d))) === 0) step += this.terrain[land] === "forest" ? COSTS.clearing : (ROUGH_GROUND[this.terrain[land]!] ?? 0);
+        const next = land * 4 + d;
+        const c = cost + step + (t !== from && d !== heading ? TURN_WEIGHT : 0);
+        if (c >= best[next]!) continue;
+        best[next] = c;
+        prev[next] = s;
+        if (over.length > 0) via.set(next, over.reverse());
+        else via.delete(next);
+        heap.push(rank(c, land), next);
+      }
+    }
+    if (found < 0) return null;
+    const path: Array<[number, number]> = [];
+    for (let s = found; s !== -1; s = prev[s]!) {
+      path.push([(s >> 2) % w, Math.floor((s >> 2) / w)]);
+      for (const t of via.get(s) ?? []) path.push([t % w, Math.floor(t / w)]);
+    }
+    return path.reverse();
+  }
+
+  /** Whether track may be laid onto `t` at all, other than as a bridge, a tunnel or a crossing of the main line. */
+  private trackGround(t: number): boolean {
+    return (
+      SPAN[this.terrain[t]!] === undefined &&
+      !this.mainLine.has(t) &&
+      this.buildingOf[t] === -1 &&
+      this.factoryOf[t] === -1 &&
+      this.yardOf[t] === -1 &&
+      this.businessOf[t] === -1
+    );
+  }
+
   /** Price of laying `path` at this year's prices: only connections that do not exist yet, plus any woods cleared for them. */
   trackCost(path: ReadonlyArray<readonly [number, number]>): number {
     let cost = 0;
@@ -1310,8 +1497,10 @@ export class World implements TrainWorld {
 
   // ---- demolition ----
 
-  /** Removes the station on a tile or its yard (leaving its track), or else the track on it. Demolition is free. */
-  /** Removes a station first, then a signal, then the track. */
+  /**
+   * Removes a business (selling it), else the station on a tile or its yard (leaving its track), else
+   * a signal, else the track, refunding COSTS.trackRefund of what each of its connections costs this year.
+   */
   bulldoze(x: number, y: number): Result<"station" | "signal" | "track" | "business" | "nothing"> {
     const tile = this.index(x, y);
     if (tile < 0) return ok("nothing");
@@ -1351,12 +1540,17 @@ export class World implements TrainWorld {
     if (this.track[tile] === 0) return ok("nothing");
     if (this.mainLine.has(tile)) return fail("The main line belongs to the railway; it cannot be removed");
     if (this.trainOnTile(tile)) return fail("A train is on that track");
+    let refund = 0;
     for (const d of DIRS) {
       if ((this.track[tile]! & bit(d)) === 0) continue;
       const n = this.neighbor(tile, d);
-      if (n >= 0) this.track[n]! &= ~bit(opposite(d));
+      if (n < 0) continue;
+      this.track[n]! &= ~bit(opposite(d));
+      const span = SPAN[this.terrain[tile]!] ?? SPAN[this.terrain[n]!];
+      refund += this.price(span === "bridge" ? COSTS.bridge : span === "tunnel" ? COSTS.tunnel : COSTS.track);
     }
     this.track[tile] = 0;
+    this.spend(-Math.round(refund * COSTS.trackRefund));
     this.version++;
     return ok("track");
   }

@@ -115,7 +115,7 @@ export function objectives(world: World): Objectives {
       id: "track",
       title: "Lay track between the two stations",
       detail:
-        "Pick Track and drag from one station to the other. Track runs along one axis, then the other; lay it in a few drags to steer round houses and woods. Trains only turn back at the ends of a platform or track.",
+        "Pick Track and drag from one station to the other. The track takes the cheapest way round houses, woods and hills; drag in shorter pieces to choose your own way. Trains only turn back at the ends of a platform or track.",
       done: started || pair !== null,
       action: { label: "Track tool", do: { kind: "tool", tool: "track" } },
     },

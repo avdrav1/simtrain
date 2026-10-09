@@ -41,6 +41,30 @@ describe("spending", () => {
     expect(world.money).toBe(1_000_000 - 11 * world.price(COSTS.track) - world.price(COSTS.clearing));
   });
 
+  it("gives back half this year's price of each connection of the track bulldozed, but not the clearing", () => {
+    const terrain: Terrain[] = Array.from({ length: 200 }, () => "grass");
+    terrain[5] = "forest";
+    terrain[7] = "water";
+    const world = new World(20, 10, terrain);
+    world.money = 1_000_000;
+    unwrap(world.layTrack(World.trackPath(0, 0, 9, 0)));
+    const track = world.price(COSTS.track) * COSTS.trackRefund;
+    const bridge = world.price(COSTS.bridge) * COSTS.trackRefund;
+    const cases: Array<[number, number]> = [
+      // The cleared tile: two connections, nothing back for the woods.
+      [5, 2 * track],
+      // The bridge: two spans.
+      [7, 2 * bridge],
+      // The end of the line, beside a gap now: one connection.
+      [0, track],
+    ];
+    for (const [x, back] of cases) {
+      const before = world.money!;
+      expect(unwrap(world.bulldoze(x, 0))).toBe("track");
+      expect(world.money! - before).toBe(back);
+    }
+  });
+
   it("refuses anything you cannot afford and changes nothing", () => {
     const world = new World(20, 10);
     world.money = world.price(COSTS.track) * 3;
