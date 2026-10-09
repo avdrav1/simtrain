@@ -3,7 +3,7 @@ import { type Dir, E, N, S, W, bit, edgesOf, opposite } from "../sim/dir";
 import { CARGOES, type Cargo, FACTORY_CATCHMENT, FACTORY_SIZE, type Factory } from "../sim/industry";
 import { MODELS } from "../sim/models";
 import { CAR_LENGTH, type Train, WAGON_CAPACITY, pointBehindHead, segPoint } from "../sim/train";
-import { CATCHMENT, INTERCHANGE_REACH, type Station, type World } from "../sim/world";
+import { CATCHMENT, INTERCHANGE_REACH, type Station, type Town, type World } from "../sim/world";
 import { type Service, serviceOf } from "../sim/economy";
 import { drawBuilding, drawBusiness } from "./buildings";
 import { BUSINESSES, BUSINESS_REACH } from "../sim/business";
@@ -218,8 +218,10 @@ export class Renderer {
   private drawnBuildings = -1;
   /** The selection changed: only the stations, which show the selected one, need drawing again. */
   private selectionDirty = false;
-  /** Town names keep a readable size however far out the map is zoomed; station names hide when far out. */
+  /** Town names (and their people) keep a readable size however far out the map is zoomed; station names hide when far out. */
   private townLabels: Text[] = [];
+  /** Each town's people under its name, and the figure it shows; it follows the town every frame. */
+  private peopleLabels: Array<{ town: Town; label: Text; shown: number }> = [];
   private stationLabels: Text[] = [];
   /** Stockpile labels under each freight station; their text follows the stock every frame. */
   private stockLabels: Array<{ station: Station; label: Text }> = [];
@@ -371,6 +373,12 @@ export class Renderer {
     const grow = zoom < LABEL_ZOOM ? LABEL_ZOOM / zoom : 1;
     for (const label of this.townLabels) if (label.scale.x !== grow) label.scale.set(grow);
     for (const label of this.stationLabels) label.visible = zoom >= STATION_LABEL_ZOOM;
+    for (const people of this.peopleLabels) {
+      const now = this.world.population(people.town);
+      if (now === people.shown) continue;
+      people.shown = now;
+      people.label.text = `${now.toLocaleString("en-US")} people`;
+    }
     for (const { station, label } of this.stockLabels) {
       const { timber, stone } = station.stock;
       const text = timber > 0 && stone > 0 ? `${timber} t timber · ${stone} t stone` : timber > 0 ? `${timber} t timber` : `${stone} t stone`;
@@ -711,6 +719,7 @@ export class Renderer {
     const g = this.stationLayer.clear();
     for (const label of this.labelLayer.removeChildren()) label.destroy();
     this.townLabels = [];
+    this.peopleLabels = [];
     this.stationLabels = [];
     this.stockLabels = [];
     for (const factory of this.world.factories) {
@@ -742,6 +751,15 @@ export class Renderer {
       label.position.set(anchor.x, anchor.y - 34);
       this.labelLayer.addChild(label);
       this.townLabels.push(label);
+      const people = new Text({
+        text: `${this.world.population(town).toLocaleString("en-US")} people`,
+        style: { fontFamily: LABEL_FONT, fontSize: 13, fontWeight: "600", fill: 0xe8e8e8, stroke: { color: 0x1b1f24, width: 4 } },
+      });
+      people.anchor.set(0.5, 0);
+      people.position.set(anchor.x, anchor.y - 33);
+      this.labelLayer.addChild(people);
+      this.townLabels.push(people);
+      this.peopleLabels.push({ town, label: people, shown: this.world.population(town) });
     }
     /** Screen boxes of the station names placed so far. */
     const placed: Array<{ x0: number; x1: number; y0: number; y1: number }> = [];

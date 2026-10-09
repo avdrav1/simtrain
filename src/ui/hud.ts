@@ -194,6 +194,10 @@ export class Hud {
   private modelsFor = "";
   private readonly clock: HTMLSpanElement;
   private readonly funds: HTMLButtonElement;
+  /** The region's people, with how they changed in the last hour; its figure, so it is only rewritten on a change. */
+  private readonly peopleChip: HTMLButtonElement;
+  private readonly peopleCount: HTMLSpanElement;
+  private peopleShown = "";
   private readonly goalChip: HTMLButtonElement;
   private readonly hint: HTMLDivElement;
   private readonly message: HTMLDivElement;
@@ -355,13 +359,15 @@ export class Hud {
       title: "Cash in hand: tap for your finances",
       onclick: () => controller.select({ kind: "finances", id: 0 }),
     });
+    this.peopleCount = el("span", { className: "label" });
+    this.peopleChip = el("button", { className: "people", onclick: () => controller.select({ kind: "population", id: 0 }) }, [icon("people"), this.peopleCount]);
     this.goalChip = el("button", {
       className: "goal",
       title: "Towns connected, and time left before the deadline: tap to show or hide the goal checklist",
       onclick: () => this.foldGuide(!this.guideFolded),
     });
     time.append(this.clock);
-    company.append(this.funds, this.goalChip);
+    company.append(this.peopleChip, this.funds, this.goalChip);
 
     const fileInput = (this.fileInput = el("input", {
       type: "file",
@@ -1759,6 +1765,19 @@ export class Hud {
       ? "Unlimited money (cheat): nothing is refused and you can't go bankrupt. Tap for your finances"
       : "Cash in hand: tap for your finances";
     this.funds.classList.toggle("red", money !== null && money < 0 && !unlimited);
+    const people = this.world.towns.reduce((sum, t) => sum + this.world.population(t), 0);
+    const hours = this.world.populationHours;
+    const shown = `${people}:${hours.at(-1)?.hour}`;
+    if (shown !== this.peopleShown) {
+      this.peopleShown = shown;
+      const [before, after] = hours.slice(-2);
+      const lastHour = before && after ? Object.values(after.population).reduce((s, n) => s + n, 0) - Object.values(before.population).reduce((s, n) => s + n, 0) : 0;
+      this.peopleCount.textContent = `${people.toLocaleString("en-US")}${lastHour > 0 ? " ↑" : lastHour < 0 ? " ↓" : ""}`;
+      this.peopleChip.classList.toggle("up", lastHour > 0);
+      this.peopleChip.classList.toggle("down", lastHour < 0);
+      const change = lastHour === 0 ? "no change" : `${lastHour > 0 ? "+" : "−"}${Math.abs(lastHour).toLocaleString("en-US")}`;
+      this.peopleChip.title = `${people.toLocaleString("en-US")} people in ${this.world.towns.length} towns, ${change} in the last hour: tap for every town's`;
+    }
     this.moneySounds();
     if (this.ui.speed !== this.seenSpeed) {
       this.seenSpeed = this.ui.speed;

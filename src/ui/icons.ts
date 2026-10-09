@@ -18,6 +18,7 @@ export type IconName =
   | "menu"
   | "money"
   | "flag"
+  | "people"
   | "close";
 
 /** Each icon as SVG path data (stroked, round caps and joins). */
@@ -36,6 +37,7 @@ const PATHS: Record<IconName, string[]> = {
   menu: ["M4 7h16", "M4 12h16", "M4 17h16"],
   money: ["M12 3v18", "M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 2.6 4.5 3 4.5 1.4 4.5 3.2-2 3.3-4.5 3.3-4.5-1.4-4.5-3"],
   flag: ["M5 21V4", "M5 4h12l-2 4 2 4H5"],
+  people: ["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2", "M5 7a4 4 0 1 0 8 0a4 4 0 1 0-8 0", "M22 21v-2a4 4 0 0 0-3-3.87", "M16 3.13a4 4 0 0 1 0 7.75"],
   close: ["M6 6l12 12", "M18 6L6 18"],
 };
 

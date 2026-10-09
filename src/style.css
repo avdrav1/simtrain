@@ -363,6 +363,20 @@ kbd {
   border-radius: 999px;
 }
 
+.toolbar .people {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  border-radius: 999px;
+}
+
+.toolbar .people.up {
+  color: var(--good);
+}
+
+.toolbar .people.down {
+  color: var(--bad);
+}
+
 .toolbar .goal {
   font-variant-numeric: tabular-nums;
   background: var(--gold-bg);
