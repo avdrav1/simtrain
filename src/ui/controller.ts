@@ -5,12 +5,12 @@ import { CAR_LENGTH, type TrainKind, pointBehindHead } from "../sim/train";
 import { type Axis, COSTS, ROUGH_GROUND, World } from "../sim/world";
 import { DISTRICT_RADIUS } from "../sim/growth";
 import { MODELS, type ModelId, modelSummary } from "../sim/models";
-import { BUSINESSES, LAND_PRICE, type PropertyKind } from "../sim/business";
+import { BUSINESSES, type BusinessKind, LAND_PRICE } from "../sim/business";
 import { UPKEEP_PER_PLOT } from "../sim/economy";
 import { formatMoney } from "./format";
 import type { Sound } from "./sound";
 
-export type Tool = "select" | "track" | "station" | "signal" | "business" | "bulldoze" | "train";
+export type Tool = "select" | "track" | "station" | "signal" | "business" | "land" | "bulldoze" | "train";
 export type Selection =
   | { kind: "train"; id: number }
   | { kind: "station"; id: number }
@@ -36,8 +36,8 @@ export interface UiState {
   trainKind: TrainKind;
   /** Model chosen for new trains of each kind. */
   models: Record<TrainKind, ModelId>;
-  /** What the Business tool buys: a business, or land. */
-  businessKind: PropertyKind;
+  /** What the Business tool builds. */
+  businessKind: BusinessKind;
   speed: number;
   paused: boolean;
   selection: Selection;
@@ -59,7 +59,7 @@ const TAP_SLOP = 10;
 /** Radians two fingers must twist together to turn the map a quarter turn. */
 const TWIST_TURN = Math.PI / 4;
 
-export const TOOL_KEYS: Record<string, Tool> = { q: "select", t: "track", s: "station", g: "signal", b: "bulldoze", n: "train", h: "business" };
+export const TOOL_KEYS: Record<string, Tool> = { q: "select", t: "track", s: "station", g: "signal", b: "bulldoze", n: "train", h: "business", l: "land" };
 
 /** Orientations R cycles through: platform axis and, for a freight station, the side its yard is on. */
 export const STATION_TURNS: ReadonlyArray<{ axis: Axis; yard: Dir }> = [
@@ -80,7 +80,7 @@ export class Controller {
   /** Plots sold in this bulldozing drag, and what they fetched. */
   private plotsSold = 0;
   private landSold = 0;
-  /** A drag of the Business tool buying land: the last tile tried, the plots bought and their cost, and the last refusal. */
+  /** A drag of the Land tool: the last tile tried, the plots bought and their cost, and the last refusal. */
   private buying = false;
   private lastBought = -1;
   private boughtCount = 0;
@@ -308,19 +308,19 @@ export class Controller {
         if (reason) hint = reason;
         break;
       }
+      case "land": {
+        const price = formatMoney(world.price(LAND_PRICE));
+        hint = `Land ${price} a tile, ${formatMoney(world.price(UPKEEP_PER_PLOT))} a day to keep: drag across shaded land to buy plots. They are worth more as the town grows, and the town buys a plot from you when it builds there`;
+        if (!hover) break;
+        const tile = world.index(hover.x, hover.y);
+        preview = [tile];
+        const reason = world.checkPlot(hover.x, hover.y);
+        previewValid = reason === null;
+        hint = reason ?? `Land ${price} by ${world.businessStation([tile])!.name}`;
+        break;
+      }
       case "business": {
         const kind = this.ui.businessKind;
-        if (kind === "land") {
-          const price = formatMoney(world.price(LAND_PRICE));
-          hint = `Land ${price} a tile, ${formatMoney(world.price(UPKEEP_PER_PLOT))} a day to keep: drag across shaded land to buy plots. They are worth more as the town grows, and the town buys a plot from you when it builds there`;
-          if (!hover) break;
-          const tile = world.index(hover.x, hover.y);
-          preview = [tile];
-          const reason = world.checkPlot(hover.x, hover.y);
-          previewValid = reason === null;
-          hint = reason ?? `Land ${price} by ${world.businessStation([tile])!.name}`;
-          break;
-        }
         const type = BUSINESSES[kind];
         const price = formatMoney(world.price(type.price));
         hint = `${type.name} ${price}, ${formatMoney(world.price(type.upkeep))} an hour to keep: ${type.blurb.toLowerCase()}. Shaded land is near enough a station`;
@@ -346,7 +346,7 @@ export class Controller {
       preview,
       previewValid,
       showCatchments: this.ui.tool === "station",
-      showBusinessLand: this.ui.tool === "business",
+      showBusinessLand: this.ui.tool === "business" || this.ui.tool === "land",
       previewPath,
       previewLabel,
       selectedTrainId: sel?.kind === "train" ? sel.id : null,
@@ -395,13 +395,12 @@ export class Controller {
         this.placeSignal(tile);
         return;
       case "business":
-        if (this.ui.businessKind === "land") {
-          this.buying = true;
-          this.lastBought = -1;
-          this.buyAt(tile);
-        } else {
-          this.placeBusiness(tile);
-        }
+        this.placeBusiness(tile);
+        return;
+      case "land":
+        this.buying = true;
+        this.lastBought = -1;
+        this.buyAt(tile);
         return;
       case "bulldoze":
         this.bulldozing = true;
@@ -441,9 +440,8 @@ export class Controller {
   }
 
   private placeBusiness(tile: { x: number; y: number } | null): void {
-    const kind = this.ui.businessKind;
-    if (!tile || kind === "land") return;
-    const result = this.world.placeBusiness(tile.x, tile.y, kind);
+    if (!tile) return;
+    const result = this.world.placeBusiness(tile.x, tile.y, this.ui.businessKind);
     if (!result.ok) {
       this.refuse(result.reason);
       return;
@@ -604,7 +602,7 @@ export class Controller {
       }
       this.bulldozeAt(this.hover);
     }
-    if (this.ui.tool === "business" && this.ui.businessKind === "land" && (this.buying || far)) {
+    if (this.ui.tool === "land" && (this.buying || far)) {
       if (!this.buying) {
         this.buying = true;
         this.lastBought = -1;
@@ -635,8 +633,10 @@ export class Controller {
         this.placeSignal(tile);
         break;
       case "business":
-        if (this.ui.businessKind !== "land") this.placeBusiness(tile);
-        else if (!this.buying) this.buyAt(touch.tile);
+        this.placeBusiness(tile);
+        break;
+      case "land":
+        if (!this.buying) this.buyAt(touch.tile);
         break;
       case "train":
         this.placeTrain(tile);

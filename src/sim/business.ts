@@ -9,9 +9,6 @@ import type { Service } from "./economy";
 
 export type BusinessKind = "shop" | "hotel" | "office";
 
-/** What the Business tool can buy: a business, or a plot of land. */
-export type PropertyKind = BusinessKind | "land";
-
 /** List price of one plot of land, at the year's price level like everything else. */
 export const LAND_PRICE = 20_000;
 

@@ -10,6 +10,7 @@ export type IconName =
   | "bulldoze"
   | "signal"
   | "business"
+  | "land"
   | "train"
   | "undo"
   | "play"
@@ -29,6 +30,7 @@ const PATHS: Record<IconName, string[]> = {
   bulldoze: ["M4 7h16", "M9 7V4h6v3", "M6 7l1 13h10l1-13", "M10 11v6", "M14 11v6"],
   signal: ["M12 21v-5", "M9 3h6a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z", "M12 6.5h.01", "M12 11.5h.01"],
   business: ["M4 9l1.5-5h13L20 9", "M4 9h16v2a3 3 0 0 1-5.3 1.9A3 3 0 0 1 12 14a3 3 0 0 1-2.7-1.1A3 3 0 0 1 4 11z", "M5.5 13.5V20h13v-6.5", "M10 20v-4h4v4"],
+  land: ["M3 17l9-4.5 9 4.5-9 4.5z", "M12 17V3", "M12 3h6l-2 2.5 2 2.5h-6"],
   train: ["M7 3h10a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3z", "M4 10h16", "M8 14.5h.01", "M16 14.5h.01", "M8 18l-2 3", "M16 18l2 3"],
   undo: ["M9 14L4 9l5-5", "M4 9h11a5 5 0 0 1 0 10h-3"],
   play: ["M7 4l13 8-13 8z"],

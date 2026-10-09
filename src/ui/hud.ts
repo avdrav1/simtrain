@@ -45,7 +45,7 @@ import { Coach, type Target, type TourStop } from "./coach";
 import { Replay, hasGrowth } from "./replay";
 import { type LineReport, type LineSort, type Tone, compareLines, formatMinutes, lineReport, routeSummary, shortMinutes } from "./lines";
 import { MODELS, type ModelId, defaultModel, isModelId, modelSummary, modelsOf } from "../sim/models";
-import { BUSINESSES, BUSINESS_KINDS, type BusinessKind, LAND_PRICE, type PropertyKind } from "../sim/business";
+import { BUSINESSES, BUSINESS_KINDS, type BusinessKind, LAND_PRICE } from "../sim/business";
 import { type IconName, icon } from "./icons";
 import { type Series, chart, compact } from "./chart";
 import { Overview } from "./overview";
@@ -81,6 +81,7 @@ const TOOLS: Array<{ tool: Tool; label: string; key: string; icon: IconName }> =
   { tool: "bulldoze", label: "Bulldoze", key: "B", icon: "bulldoze" },
   { tool: "signal", label: "Signal", key: "G", icon: "signal" },
   { tool: "business", label: "Business", key: "H", icon: "business" },
+  { tool: "land", label: "Land", key: "L", icon: "land" },
   { tool: "train", label: "Train", key: "N", icon: "train" },
 ];
 const SPEEDS = [1, 2, 4, 8];
@@ -310,8 +311,8 @@ export class Hud {
     this.stationKindSelect.value = ui.stationKind;
     this.businessSelect = el(
       "select",
-      { title: "Kind of business", onchange: () => (ui.businessKind = this.businessSelect.value as PropertyKind) },
-      [...BUSINESS_KINDS, "land" as const].map((k) => el("option", { value: k })),
+      { title: "Kind of business", onchange: () => (ui.businessKind = this.businessSelect.value as BusinessKind) },
+      BUSINESS_KINDS.map((k) => el("option", { value: k })),
     );
     this.businessSelect.value = ui.businessKind;
     this.carsSelect = el(
@@ -907,6 +908,9 @@ export class Hud {
         more("Businesses", [
           "The Business tool buys a shop, hotel or office on open land near one of your passenger stations (shaded gold). They earn from the riders getting off there, cost upkeep every hour, and are worth more as the town grows. Sell one from its panel or by bulldozing it.",
         ]),
+        more("Land", [
+          `The Land tool buys plots of the same shaded land, ${price(LAND_PRICE)} a tile this year, for ${price(UPKEEP_PER_PLOT)} a day to keep: drag across several at once. A plot is worth more as its town grows and is well served. When the town builds on your plot it buys it from you at what it is worth, so land never holds a town back. Sell one from its panel or by bulldozing it.`,
+        ]),
         more("Bridges, tunnels and rough ground", [
           `Track crosses water on a bridge, straight from bank to bank, at ${price(COSTS.bridge)} a span this year. It can't turn or branch on the water. A drag across water bridges it unless going round nearby costs less. Some maps have a town on an island; Island town in New game… asks for one.`,
           `Mountains take a tunnel, straight through from open ground to open ground, at ${price(COSTS.tunnel)} a tile this year; a drag through a mountain tunnels unless going round nearby costs less. Nothing else can be built on a mountain.`,
@@ -1033,7 +1037,7 @@ export class Hud {
     });
   }
 
-  /** The first time Signal, Business or Train is picked, a card on what it is for. Shown once per browser. */
+  /** The first time Signal, Business, Land or Train is picked, a card on what it is for. Shown once per browser. */
   private firstUseTip(tool: Tool): void {
     const tips: Partial<Record<Tool, { title: string; text: string; target: () => HTMLElement[] }>> = {
       signal: {
@@ -1043,8 +1047,13 @@ export class Hud {
       },
       business: {
         title: "Businesses",
-        text: "Buy a shop, hotel or office on the gold-shaded land near one of your passenger stations. They earn from the riders getting off there, cost upkeep, and grow in value with the town. Undo takes one back if you change your mind. Pick Land to buy plots that you sell on as the town grows.",
+        text: "Buy a shop, hotel or office on the gold-shaded land near one of your passenger stations. They earn from the riders getting off there, cost upkeep, and grow in value with the town. Undo takes one back if you change your mind.",
         target: () => [this.businessSelect],
+      },
+      land: {
+        title: "Land",
+        text: `Drag across the gold-shaded land near your passenger stations to buy plots, ${formatMoney(this.world.price(LAND_PRICE))} a tile and ${formatMoney(this.world.price(UPKEEP_PER_PLOT))} a day to keep. A plot is worth more as its town grows and is well served; when the town builds on it, it buys it from you at what it is worth. Tap a plot to sell it, or bulldoze it.`,
+        target: () => [this.toolButtons.get("land")!],
       },
       train: {
         title: "Trains",
@@ -1740,10 +1749,6 @@ export class Hud {
     if (level !== this.pricedAt) {
       this.pricedAt = level;
       for (const option of this.businessSelect.options) {
-        if (option.value === "land") {
-          option.textContent = `Land ${formatMoney(this.world.price(LAND_PRICE))}`;
-          continue;
-        }
         const type = BUSINESSES[option.value as BusinessKind];
         option.textContent = `${type.name} ${formatMoney(this.world.price(type.price))}`;
       }
@@ -2640,7 +2645,7 @@ export class Hud {
     // The player's plots by town, and all of them together.
     const landSection: HTMLElement[] = [el("h3", {}, ["Your land"])];
     if (world.plots.length === 0) {
-      landSection.push(el("p", { className: "hint" }, ["None yet. Pick Land in the Business tool (H) and drag across the shaded land near your passenger stations."]));
+      landSection.push(el("p", { className: "hint" }, ["None yet. Pick the Land tool (L) and drag across the shaded land near your passenger stations."]));
     } else {
       const line = (townId: number | null) => {
         const tds = [el("td"), el("td"), el("td")] as const;
