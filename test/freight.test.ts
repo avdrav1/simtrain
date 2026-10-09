@@ -51,6 +51,18 @@ describe("factories", () => {
     expect(depot.stock.stone).toBe(0);
   });
 
+  it("share each hour's output between the yards collecting from them, and fill the others when one is full", () => {
+    const { world, quarry, pit } = freightLine();
+    const second = unwrap(world.placeStation(15, 6, "x", N));
+    expect(second.factoryId).toBe(quarry.id);
+    run(world, 60);
+    expect([pit.stock.stone, second.stock.stone]).toEqual([FACTORY_OUTPUT / 2, FACTORY_OUTPUT / 2]);
+    pit.stock.stone = STOCKPILE_CAPACITY - 2;
+    run(world, 60);
+    expect([pit.stock.stone, second.stock.stone]).toEqual([STOCKPILE_CAPACITY, FACTORY_OUTPUT / 2 + FACTORY_OUTPUT - 2]);
+    expect(quarry.lostToday).toBe(0);
+  });
+
   it("block track and platforms", () => {
     const { world } = freightLine();
     expect(world.checkTrack(World.trackPath(9, 3, 13, 3))).toBe("Cannot build over Hill Quarry");

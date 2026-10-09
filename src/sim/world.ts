@@ -3287,24 +3287,30 @@ export class World implements TrainWorld {
   // ---- freight ----
 
   /**
-   * One hour of factory output. It goes into the yards of the stations collecting from the factory,
-   * lowest id first; whatever does not fit is lost, and counted against the factory's day.
+   * One hour of factory output, shared evenly between the yards of the stations collecting from the
+   * factory that have room (tonnes that don't divide go to the lowest ids); a full yard's share goes
+   * to the others. Whatever fits nowhere is lost, and counted against the factory's day.
    */
   private produce(): void {
     for (const factory of this.factories) {
+      const cargo = factory.cargo;
       let output = factoryOutput(this, factory);
       factory.madeToday += output;
-      let collected = false;
-      for (const station of this.stations.values()) {
-        if (output === 0) break;
-        if (station.factoryId !== factory.id) continue;
-        collected = true;
-        const added = Math.min(output, STOCKPILE_CAPACITY - station.stock[factory.cargo]);
-        station.stock[factory.cargo] += added;
-        output -= added;
+      const yards = [...this.stations.values()].filter((s) => s.factoryId === factory.id);
+      let open = yards.filter((s) => s.stock[cargo] < STOCKPILE_CAPACITY);
+      while (output > 0 && open.length > 0) {
+        const share = Math.floor(output / open.length);
+        let extra = output % open.length;
+        for (const station of open) {
+          const added = Math.min(share + (extra > 0 ? 1 : 0), STOCKPILE_CAPACITY - station.stock[cargo]);
+          if (extra > 0) extra--;
+          station.stock[cargo] += added;
+          output -= added;
+        }
+        open = open.filter((s) => s.stock[cargo] < STOCKPILE_CAPACITY);
       }
       // With nowhere to put it, output isn't piling up unused: there is no line to keep up with.
-      if (collected) factory.lostToday += output;
+      if (yards.length > 0) factory.lostToday += output;
     }
   }
 
