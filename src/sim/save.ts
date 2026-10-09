@@ -83,6 +83,8 @@ const yearReport = z.object({
   tax: money,
   netWorth: money.nullable(),
   businessValue: money.nullable(),
+  // Missing from years closed before land.
+  landValue: money.nullable().default(null),
   population: count,
   populationBefore: count,
   riders: count,
@@ -124,6 +126,11 @@ const saveSchema = z.object({
         earnedYear: z.number().int().default(0),
       }),
     )
+    .default([]),
+  // Missing from games saved before land, along with the plots themselves.
+  nextPlotId: z.number().int().positive().default(1),
+  plots: z
+    .array(z.object({ id: z.number().int().positive(), tile, townId: z.number().int().positive(), boughtPopulation: count, paid: count }))
     .default([]),
   money: z.number().int().nullable(),
   loan: count,
@@ -348,6 +355,8 @@ export function serializeWorld(world: World): SaveData {
       earnedYesterday: b.earnedYesterday,
       earnedYear: b.earnedYear,
     })),
+    nextPlotId: world.nextPlotId,
+    plots: world.plots.map((p) => ({ ...p })),
     money: world.money,
     loan: world.loan,
     ledger: { today: { ...world.ledger.today }, yesterday: { ...world.ledger.yesterday } },
@@ -641,6 +650,26 @@ export function deserializeWorld(json: unknown): Result<World> {
     world.businesses.push({ ...b, tiles });
   }
   world.nextBusinessId = data.nextBusinessId;
+  for (const p of data.plots) {
+    if (p.tile >= world.width * world.height) return damaged("a plot is off the map");
+    if (!townExists(p.townId)) return damaged("a plot is in a missing town");
+    if (world.plots.some((o) => o.id === p.id) || p.id >= data.nextPlotId) return damaged("plot ids are mixed up");
+    const t = p.tile;
+    if (
+      world.plotOf[t] !== -1 ||
+      world.businessOf[t] !== -1 ||
+      world.buildingOf[t] !== -1 ||
+      world.factoryOf[t] !== -1 ||
+      world.stationOf[t] !== -1 ||
+      world.yardOf[t] !== -1 ||
+      world.track[t] !== 0
+    ) {
+      return damaged("a plot overlaps something else");
+    }
+    world.plotOf[t] = p.id;
+    world.plots.push({ ...p });
+  }
+  world.nextPlotId = data.nextPlotId;
   world.time = data.time;
   world.money = data.money;
   world.loan = data.loan;

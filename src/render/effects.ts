@@ -14,6 +14,7 @@ const MAX_FLOATS = 16;
 const TAKINGS_FILL = 0x9dff9d;
 const FIRST_FILL = 0xffd479;
 const LOST_FILL = 0xff8a80;
+const LAND_FILL = 0xf2b134;
 /** A station whose riders gave up this recently shows its crowd in red. */
 const LOST_SHOWS = 3_000;
 /** How long a town's new building or storey flickers, in real milliseconds. */
@@ -24,9 +25,10 @@ const SITE_COLOR = 0xffd479;
 
 interface Float {
   label: Text;
-  stationId: number;
-  kind: "earned" | "lost";
-  /** Dollars taken, or riders who gave up. */
+  /** Station id for takings and riders lost; tile for land sold. */
+  where: number;
+  kind: "earned" | "lost" | "land";
+  /** Dollars taken or land sold for, or riders who gave up. */
   amount: number;
   /** "First fare!" and the like for the game's first takings; null for any other. */
   first: string | null;
@@ -37,8 +39,8 @@ interface Float {
 
 /**
  * Brief things on the map, read from World.moments as they come: takings and riders giving up,
- * rising over their station, and a flicker where a town builds. Runs on real time, so it plays out
- * the same at any game speed.
+ * rising over their station, land a town bought rising from its tile, and a flicker where a town
+ * builds. Runs on real time, so it plays out the same at any game speed.
  */
 export class Effects {
   /** Rising labels over stations: takings, and riders lost. Above the trains and the map's names. */
@@ -75,9 +77,11 @@ export class Effects {
       } else if (m.kind === "lost") {
         this.lostAt.set(m.stationId, now);
         this.addFloat(m.stationId, "lost", m.riders, null, now);
-      } else {
+      } else if (m.kind === "built") {
         this.builds.push({ tile: m.tile, born: now });
         if (this.builds.length > MAX_SITES) this.builds.shift();
+      } else if (m.kind === "land") {
+        this.addFloat(m.tile, "land", m.amount, null, now);
       }
     }
     this.seen = this.world.nextMomentId - 1;
@@ -85,7 +89,7 @@ export class Effects {
     for (const f of this.pool) {
       if (!f.live) continue;
       const age = now - f.born;
-      const anchor = this.anchor(f.stationId);
+      const anchor = this.anchor(f);
       if (age >= FLOAT_LIFE || !anchor) {
         f.live = false;
         f.label.visible = false;
@@ -93,7 +97,7 @@ export class Effects {
       }
       const t = age / FLOAT_LIFE;
       f.label.visible = true;
-      // Worked out every frame, so a float stays over its station when the map turns.
+      // Worked out every frame, so a float stays over its place when the map turns.
       f.label.position.set(anchor.x, anchor.y - (30 + 40 * t) / zoom);
       f.label.scale.set(1 / zoom);
       f.label.alpha = 1 - t * t;
@@ -115,18 +119,19 @@ export class Effects {
     }
   }
 
-  /** The middle of a station's platform on screen, or null if it is gone. */
-  private anchor(stationId: number): { x: number; y: number } | null {
-    const station = this.world.stations.get(stationId);
+  /** Where a float rises from on screen: the middle of its station's platform, or its tile; null if its station is gone. */
+  private anchor(f: Float): { x: number; y: number } | null {
+    const w = this.world.width;
+    if (f.kind === "land") return toScreen((f.where % w) + 0.5, Math.floor(f.where / w) + 0.5);
+    const station = this.world.stations.get(f.where);
     if (!station) return null;
     const tile = station.tiles[Math.floor(station.tiles.length / 2)]!;
-    const w = this.world.width;
     return toScreen((tile % w) + 0.5, Math.floor(tile / w) + 0.5);
   }
 
-  private addFloat(stationId: number, kind: Float["kind"], amount: number, first: string | null, now: number): void {
-    if (!this.world.stations.has(stationId)) return;
-    const merging = this.pool.find((f) => f.live && f.stationId === stationId && f.kind === kind && now - f.born < FLOAT_MERGE);
+  private addFloat(where: number, kind: Float["kind"], amount: number, first: string | null, now: number): void {
+    if (kind !== "land" && !this.world.stations.has(where)) return;
+    const merging = this.pool.find((f) => f.live && f.where === where && f.kind === kind && now - f.born < FLOAT_MERGE);
     if (merging) {
       merging.amount += amount;
       this.setText(merging);
@@ -138,11 +143,11 @@ export class Effects {
       label.anchor.set(0.5, 1);
       label.visible = false;
       this.floats.addChild(label);
-      f = { label, stationId, kind, amount, first, born: now, live: true };
+      f = { label, where, kind, amount, first, born: now, live: true };
       this.pool.push(f);
     }
     f ??= this.pool.reduce((oldest, p) => (p.born < oldest.born ? p : oldest));
-    f.stationId = stationId;
+    f.where = where;
     f.kind = kind;
     f.amount = amount;
     f.first = first;
@@ -156,6 +161,12 @@ export class Effects {
       f.label.text = `${f.amount.toLocaleString("en-US")} gave up`;
       f.label.style.fontSize = 15;
       f.label.style.fill = LOST_FILL;
+      return;
+    }
+    if (f.kind === "land") {
+      f.label.text = `+$${f.amount.toLocaleString("en-US")}`;
+      f.label.style.fontSize = 15;
+      f.label.style.fill = LAND_FILL;
       return;
     }
     const money = `+$${f.amount.toLocaleString("en-US")}`;

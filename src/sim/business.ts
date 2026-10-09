@@ -9,6 +9,12 @@ import type { Service } from "./economy";
 
 export type BusinessKind = "shop" | "hotel" | "office";
 
+/** What the Business tool can buy: a business, or a plot of land. */
+export type PropertyKind = BusinessKind | "land";
+
+/** List price of one plot of land, at the year's price level like everything else. */
+export const LAND_PRICE = 20_000;
+
 export interface BusinessType {
   kind: BusinessKind;
   name: string;
@@ -102,10 +108,16 @@ export function hourlyIncome(kind: BusinessKind, arrivals: Arrivals | null, popu
 }
 
 /**
- * What a business would sell for: its price times the value of its land, which follows its town's
- * size since it was bought (0.6 at nothing, 1 the same, up to 1.6 at 2.5 times) and its service.
+ * What land bought for `price` would sell for: that price times its value, which follows its
+ * town's size since it was bought (0.6 at nothing, 1 the same, up to 1.6 at 2.5 times) and its
+ * service.
  */
-export function saleValue(kind: BusinessKind, populationNow: number, populationThen: number, service: Service): number {
+export function landValue(price: number, populationNow: number, populationThen: number, service: Service): number {
   const growth = Math.min(2.5, populationNow / Math.max(1, populationThen));
-  return Math.round(BUSINESSES[kind].price * (0.6 + 0.4 * growth) * SERVICE_VALUE[service]);
+  return Math.round(price * (0.6 + 0.4 * growth) * SERVICE_VALUE[service]);
+}
+
+/** What a business would sell for: its price times the value of its land (see landValue). */
+export function saleValue(kind: BusinessKind, populationNow: number, populationThen: number, service: Service): number {
+  return landValue(BUSINESSES[kind].price, populationNow, populationThen, service);
 }

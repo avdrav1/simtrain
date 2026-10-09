@@ -29,6 +29,7 @@ export interface Overlay {
   selectedTrainId: number | null;
   selectedStationId: number | null;
   selectedFactoryId: number | null;
+  selectedPlotId: number | null;
 }
 
 type Pt = { x: number; y: number };
@@ -69,6 +70,9 @@ const PREVIEW_BAD = 0xff4d4d;
 const PREVIEW_BRIDGE = 0xffb300;
 /** Open land where a business could go, shaded while the Business tool is on. */
 const BUSINESS_LAND = 0xf2b134;
+/** The player's plots of land: the business-land gold, with wooden stakes at the corners. */
+const PLOT_COLOR = 0xf2b134;
+const PLOT_STAKE = 0x7a5a3c;
 const GRASS = [0x6fae4f, 0x69a84b, 0x74b354];
 const WATER = [0x3b78c4, 0x3772bd, 0x407fcb];
 const FOREST_FLOOR = 0x4f8a3a;
@@ -179,6 +183,8 @@ export class Renderer {
   private readonly terrainLayer = new Container();
   private readonly stationLayer = new Graphics();
   private readonly trackLayer = new Graphics();
+  /** The player's plots of land, on the ground. */
+  private readonly plotLayer = new Graphics();
   /** Trees and houses. Tall things only hide what is behind them, so they sit above all flat layers. */
   /** Open land where a business could go, on the ground under trees and buildings; drawn every frame while the Business tool is on. */
   private readonly landLayer = new Graphics();
@@ -232,6 +238,7 @@ export class Renderer {
       this.terrainLayer,
       this.stationLayer,
       this.trackLayer,
+      this.plotLayer,
       this.landLayer,
       this.objectLayer,
       this.nightObjectLayer,
@@ -349,6 +356,7 @@ export class Renderer {
       this.drawObjects();
       this.drawStations(overlay.selectedStationId);
       this.drawTrack();
+      this.drawPlots();
       this.drawnVersion = this.world.version;
       this.drawnBuildings = this.world.buildingsVersion;
       this.selectionDirty = false;
@@ -391,7 +399,7 @@ export class Renderer {
   /** Shades the map for `light`, from 0 at night to 1 by day (see drawSky). */
   private shadeFor(light: number): void {
     const tint = skyTint(light);
-    for (const layer of [this.terrainLayer, this.stationLayer, this.trackLayer, this.objectLayer, this.materialLayer, this.crowdLayer, this.trainLayer]) {
+    for (const layer of [this.terrainLayer, this.stationLayer, this.trackLayer, this.plotLayer, this.objectLayer, this.materialLayer, this.crowdLayer, this.trainLayer]) {
       if (layer.tint !== tint) layer.tint = tint;
     }
     const dark = 1 - light;
@@ -795,6 +803,19 @@ export class Renderer {
     }
   }
 
+  /** Each plot: its tile inset a little, edged in gold, with a stake at each corner. */
+  private drawPlots(): void {
+    const g = this.plotLayer.clear();
+    for (const plot of this.world.plots) {
+      const corners = this.tileCorners(plot.tile);
+      const cx = corners.reduce((s, p) => s + p.x, 0) / corners.length;
+      const cy = corners.reduce((s, p) => s + p.y, 0) / corners.length;
+      const inset = corners.map((p) => ({ x: p.x + (cx - p.x) * 0.12, y: p.y + (cy - p.y) * 0.12 }));
+      g.poly(inset).fill({ color: PLOT_COLOR, alpha: 0.22 }).stroke({ width: 1.5, color: PLOT_COLOR, alpha: 0.9 });
+      for (const p of inset) g.moveTo(p.x, p.y).lineTo(p.x, p.y - 5).stroke({ width: 2, color: PLOT_STAKE });
+    }
+  }
+
   private drawTrack(): void {
     const g = this.trackLayer.clear();
     const { width, track } = this.world;
@@ -1014,6 +1035,8 @@ export class Renderer {
     // A selected factory shows its catchment even when the Station tool is not drawing them all.
     const selected = this.world.factories.find((f) => f.id === overlay.selectedFactoryId);
     if (selected && !selected.closed && !overlay.showCatchments) factoryCatchment(selected);
+    const plot = this.world.plots.find((p) => p.id === overlay.selectedPlotId);
+    if (plot) g.poly(this.tileCorners(plot.tile)).stroke({ width: 2, color: 0xffffff });
     if (overlay.hover !== null) {
       g.poly(this.tileCorners(overlay.hover)).stroke({ width: 1.5, color: 0xffffff, alpha: 0.8 });
     }

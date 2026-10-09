@@ -5,7 +5,8 @@ import { CAR_LENGTH, type TrainKind, pointBehindHead } from "../sim/train";
 import { type Axis, COSTS, ROUGH_GROUND, World } from "../sim/world";
 import { DISTRICT_RADIUS } from "../sim/growth";
 import { MODELS, type ModelId, modelSummary } from "../sim/models";
-import { BUSINESSES, type BusinessKind } from "../sim/business";
+import { BUSINESSES, LAND_PRICE, type PropertyKind } from "../sim/business";
+import { UPKEEP_PER_PLOT } from "../sim/economy";
 import { formatMoney } from "./format";
 import type { Sound } from "./sound";
 
@@ -16,6 +17,7 @@ export type Selection =
   | { kind: "factory"; id: number }
   | { kind: "town"; id: number }
   | { kind: "business"; id: number }
+  | { kind: "plot"; id: number }
   | { kind: "finances"; id: 0 }
   | { kind: "lines"; id: 0 }
   | { kind: "years"; id: 0 }
@@ -33,8 +35,8 @@ export interface UiState {
   trainKind: TrainKind;
   /** Model chosen for new trains of each kind. */
   models: Record<TrainKind, ModelId>;
-  /** What the Business tool builds. */
-  businessKind: BusinessKind;
+  /** What the Business tool buys: a business, or land. */
+  businessKind: PropertyKind;
   speed: number;
   paused: boolean;
   selection: Selection;
@@ -74,6 +76,15 @@ export class Controller {
   private lastBulldozed = -1;
   /** What the track taken up in this bulldozing drag has brought back. */
   private refunded = 0;
+  /** Plots sold in this bulldozing drag, and what they fetched. */
+  private plotsSold = 0;
+  private landSold = 0;
+  /** A drag of the Business tool buying land: the last tile tried, the plots bought and their cost, and the last refusal. */
+  private buying = false;
+  private lastBought = -1;
+  private boughtCount = 0;
+  private boughtCost = 0;
+  private buyRefusal: string | null = null;
   /** The Track tool's last route, for the drag and the state of the map it was planned on. */
   private planned: { key: string; path: Array<[number, number]> } | null = null;
   private pan: { x: number; y: number } | null = null;
@@ -297,12 +308,24 @@ export class Controller {
         break;
       }
       case "business": {
-        const type = BUSINESSES[this.ui.businessKind];
+        const kind = this.ui.businessKind;
+        if (kind === "land") {
+          const price = formatMoney(world.price(LAND_PRICE));
+          hint = `Land ${price} a tile, ${formatMoney(world.price(UPKEEP_PER_PLOT))} a day to keep: drag across shaded land to buy plots. They are worth more as the town grows, and the town buys a plot from you when it builds there`;
+          if (!hover) break;
+          const tile = world.index(hover.x, hover.y);
+          preview = [tile];
+          const reason = world.checkPlot(hover.x, hover.y);
+          previewValid = reason === null;
+          hint = reason ?? `Land ${price} by ${world.businessStation([tile])!.name}`;
+          break;
+        }
+        const type = BUSINESSES[kind];
         const price = formatMoney(world.price(type.price));
         hint = `${type.name} ${price}, ${formatMoney(world.price(type.upkeep))} an hour to keep: ${type.blurb.toLowerCase()}. Shaded land is near enough a station`;
         if (!hover) break;
-        preview = world.businessTiles(hover.x, hover.y, this.ui.businessKind) ?? [];
-        const reason = world.checkBusiness(hover.x, hover.y, this.ui.businessKind);
+        preview = world.businessTiles(hover.x, hover.y, kind) ?? [];
+        const reason = world.checkBusiness(hover.x, hover.y, kind);
         previewValid = reason === null;
         const station = world.businessStation(preview);
         if (reason) hint = reason;
@@ -310,7 +333,7 @@ export class Controller {
         break;
       }
       case "bulldoze":
-        hint = `Demolition is free. Track taken up gives back ${Math.round(COSTS.trackRefund * 100)}% of what it costs this year, but not what clearing woods or rough ground cost; stations give nothing back, and your businesses are sold for what they are worth`;
+        hint = `Demolition is free. Track taken up gives back ${Math.round(COSTS.trackRefund * 100)}% of what it costs this year, but not what clearing woods or rough ground cost; stations give nothing back, your businesses are sold for what they are worth, and your land is sold for what it is worth`;
         break;
       case "select":
         break;
@@ -328,6 +351,7 @@ export class Controller {
       selectedTrainId: sel?.kind === "train" ? sel.id : null,
       selectedStationId: sel?.kind === "station" ? sel.id : null,
       selectedFactoryId: sel?.kind === "factory" ? sel.id : null,
+      selectedPlotId: sel?.kind === "plot" ? sel.id : null,
     };
   }
 
@@ -370,7 +394,13 @@ export class Controller {
         this.placeSignal(tile);
         return;
       case "business":
-        this.placeBusiness(tile);
+        if (this.ui.businessKind === "land") {
+          this.buying = true;
+          this.lastBought = -1;
+          this.buyAt(tile);
+        } else {
+          this.placeBusiness(tile);
+        }
         return;
       case "bulldoze":
         this.bulldozing = true;
@@ -410,14 +440,46 @@ export class Controller {
   }
 
   private placeBusiness(tile: { x: number; y: number } | null): void {
-    if (!tile) return;
-    const result = this.world.placeBusiness(tile.x, tile.y, this.ui.businessKind);
+    const kind = this.ui.businessKind;
+    if (!tile || kind === "land") return;
+    const result = this.world.placeBusiness(tile.x, tile.y, kind);
     if (!result.ok) {
       this.refuse(result.reason);
       return;
     }
     this.say(`Bought a ${BUSINESSES[result.value.kind].name.toLowerCase()}: it earns from riders arriving by ${this.world.businessStation(result.value.tiles)?.name ?? "its station"}`);
     this.sound.play("station");
+  }
+
+  /** Buys the plot at `tile` during a Land drag, once per tile; refusals are kept to say at the end if nothing was bought. */
+  private buyAt(tile: { x: number; y: number } | null): void {
+    if (!tile) return;
+    const index = this.world.index(tile.x, tile.y);
+    if (index === this.lastBought) return;
+    this.lastBought = index;
+    if (this.world.plotOf[index] !== -1) return;
+    const result = this.world.buyPlot(tile.x, tile.y);
+    if (!result.ok) {
+      this.buyRefusal = result.reason;
+      return;
+    }
+    this.boughtCount++;
+    this.boughtCost += result.value.paid;
+  }
+
+  /** Ends a Land drag, saying what it bought, or why it bought nothing. */
+  private endBuying(): void {
+    if (!this.buying) return;
+    this.buying = false;
+    if (this.boughtCount > 0) {
+      this.say(`Bought ${this.boughtCount} plot${this.boughtCount === 1 ? "" : "s"} for ${formatMoney(this.boughtCost)}`);
+      this.sound.play("station");
+    } else if (this.buyRefusal) {
+      this.refuse(this.buyRefusal);
+    }
+    this.boughtCount = 0;
+    this.boughtCost = 0;
+    this.buyRefusal = null;
   }
 
   private placeStation(tile: { x: number; y: number } | null): void {
@@ -468,11 +530,16 @@ export class Controller {
     else if (result.value > 0 || this.world.money === null) this.sound.play("track", path.length);
   }
 
-  /** Ends a bulldozing drag, saying what the track it took up brought back. */
+  /** Ends a bulldozing drag, saying what the land sold and the track taken up brought back. */
   private endBulldoze(): void {
     this.bulldozing = false;
-    if (this.refunded > 0) this.say(`Took up track: ${formatMoney(this.refunded)} back`);
+    const parts: string[] = [];
+    if (this.plotsSold > 0) parts.push(`Sold ${this.plotsSold} plot${this.plotsSold === 1 ? "" : "s"} for ${formatMoney(this.landSold)}`);
+    if (this.refunded > 0) parts.push(`Took up track: ${formatMoney(this.refunded)} back`);
+    if (parts.length > 0) this.say(parts.join("; "));
     this.refunded = 0;
+    this.plotsSold = 0;
+    this.landSold = 0;
   }
 
   // ---- touch: one finger works the tool on release, two fingers pan, pinch-zoom and twist to turn ----
@@ -536,6 +603,14 @@ export class Controller {
       }
       this.bulldozeAt(this.hover);
     }
+    if (this.ui.tool === "business" && this.ui.businessKind === "land" && (this.buying || far)) {
+      if (!this.buying) {
+        this.buying = true;
+        this.lastBought = -1;
+        this.buyAt(touch.tile);
+      }
+      this.buyAt(this.hover);
+    }
   }
 
   private touchUp(e: PointerEvent): void {
@@ -559,7 +634,8 @@ export class Controller {
         this.placeSignal(tile);
         break;
       case "business":
-        this.placeBusiness(tile);
+        if (this.ui.businessKind !== "land") this.placeBusiness(tile);
+        else if (!this.buying) this.buyAt(touch.tile);
         break;
       case "train":
         this.placeTrain(tile);
@@ -569,6 +645,7 @@ export class Controller {
         break;
     }
     this.endBulldoze();
+    this.endBuying();
     // There is no hover without a finger down, so leave no cursor behind.
     this.hover = null;
   }
@@ -578,6 +655,7 @@ export class Controller {
     this.touch = null;
     this.trackStart = null;
     this.endBulldoze();
+    this.endBuying();
     this.hover = null;
   }
 
@@ -585,6 +663,7 @@ export class Controller {
     if (e.pointerType === "mouse") {
       this.pan = null;
       this.endBulldoze();
+      this.endBuying();
       this.trackStart = null;
       return;
     }
@@ -614,6 +693,7 @@ export class Controller {
     }
     this.hover = this.tileAt(e);
     if (this.bulldozing) this.bulldozeAt(this.hover);
+    if (this.buying) this.buyAt(this.hover);
   }
 
   private onUp(e: PointerEvent): void {
@@ -623,6 +703,7 @@ export class Controller {
     }
     this.pan = null;
     this.endBulldoze();
+    this.endBuying();
     if (e.button !== 0 || this.ui.tool !== "track" || !this.trackStart) return;
     this.finishTrack(this.tileAt(e) ?? this.hover);
   }
@@ -641,6 +722,11 @@ export class Controller {
       return;
     }
     if (result.value === "track" && before !== null) this.refunded += this.world.money! - before;
+    if (result.value === "plot" && before !== null) {
+      this.landSold += this.world.money! - before;
+      this.plotsSold++;
+    }
+    if (result.value === "plot" && this.ui.selection?.kind === "plot") this.select(null);
     if (result.value === "business" && business) {
       this.say(`Sold the ${BUSINESSES[business.kind].name.toLowerCase()}${value === null ? "" : ` for ${formatMoney(value)}`}`);
       this.sound.play("coin");
@@ -671,9 +757,12 @@ export class Controller {
     const factoryId = tile >= 0 ? this.world.factoryOf[tile]! : -1;
     const townId = tile >= 0 ? this.world.buildingOf[tile]! : -1;
     const businessId = tile >= 0 ? this.world.businessOf[tile]! : -1;
+    const plotId = tile >= 0 ? this.world.plotOf[tile]! : -1;
     this.select(
       businessId >= 0
         ? { kind: "business", id: businessId }
+        : plotId >= 0
+        ? { kind: "plot", id: plotId }
         : stationId >= 0
         ? { kind: "station", id: stationId }
         : factoryId >= 0

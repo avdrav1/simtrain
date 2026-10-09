@@ -31,6 +31,7 @@ import {
   SEATS_PER_CAR,
   SHRINK_AFTER,
   type Service,
+  UPKEEP_PER_PLOT,
   isRushHour,
   type YearReport,
   addLedger,
@@ -43,7 +44,7 @@ import { Coach, type Target, type TourStop } from "./coach";
 import { Replay, hasGrowth } from "./replay";
 import { type LineReport, type LineSort, type Tone, compareLines, formatMinutes, lineReport, routeSummary, shortMinutes } from "./lines";
 import { MODELS, type ModelId, defaultModel, isModelId, modelSummary, modelsOf } from "../sim/models";
-import { BUSINESSES, BUSINESS_KINDS, type BusinessKind } from "../sim/business";
+import { BUSINESSES, BUSINESS_KINDS, type BusinessKind, LAND_PRICE, type PropertyKind } from "../sim/business";
 import { type IconName, icon } from "./icons";
 import { type Series, chart } from "./chart";
 import { Overview } from "./overview";
@@ -304,8 +305,8 @@ export class Hud {
     this.stationKindSelect.value = ui.stationKind;
     this.businessSelect = el(
       "select",
-      { title: "Kind of business", onchange: () => (ui.businessKind = this.businessSelect.value as BusinessKind) },
-      BUSINESS_KINDS.map((k) => el("option", { value: k })),
+      { title: "Kind of business", onchange: () => (ui.businessKind = this.businessSelect.value as PropertyKind) },
+      [...BUSINESS_KINDS, "land" as const].map((k) => el("option", { value: k })),
     );
     this.businessSelect.value = ui.businessKind;
     this.carsSelect = el(
@@ -1035,7 +1036,7 @@ export class Hud {
       },
       business: {
         title: "Businesses",
-        text: "Buy a shop, hotel or office on the gold-shaded land near one of your passenger stations. They earn from the riders getting off there, cost upkeep, and grow in value with the town. Undo takes one back if you change your mind.",
+        text: "Buy a shop, hotel or office on the gold-shaded land near one of your passenger stations. They earn from the riders getting off there, cost upkeep, and grow in value with the town. Undo takes one back if you change your mind. Pick Land to buy plots that you sell on as the town grows.",
         target: () => [this.businessSelect],
       },
       train: {
@@ -1404,8 +1405,12 @@ export class Hud {
     ];
     if (report.netWorth !== null) {
       const change = previous?.netWorth != null ? report.netWorth - previous.netWorth : null;
+      const holdings = ["trains"];
+      if (report.businessValue) holdings.push(`businesses (${formatMoney(report.businessValue)})`);
+      if (report.landValue) holdings.push(`land (${formatMoney(report.landValue)})`);
+      const held = holdings.length === 1 ? holdings[0]! : `${holdings.slice(0, -1).join(", ")} and ${holdings.at(-1)!}`;
       facts.push(
-        `Net worth ${formatMoney(report.netWorth)}${change === null ? "" : `, ${change >= 0 ? "up" : "down"} ${formatMoney(Math.abs(change))} on last year`}: cash, plus what your trains${report.businessValue ? ` and businesses (${formatMoney(report.businessValue)})` : ""} would sell for, less the loan.`,
+        `Net worth ${formatMoney(report.netWorth)}${change === null ? "" : `, ${change >= 0 ? "up" : "down"} ${formatMoney(Math.abs(change))} on last year`}: cash, plus what your ${held} would sell for, less the loan.`,
       );
     }
     if (report.best) {
@@ -1728,6 +1733,10 @@ export class Hud {
     if (level !== this.pricedAt) {
       this.pricedAt = level;
       for (const option of this.businessSelect.options) {
+        if (option.value === "land") {
+          option.textContent = `Land ${formatMoney(this.world.price(LAND_PRICE))}`;
+          continue;
+        }
         const type = BUSINESSES[option.value as BusinessKind];
         option.textContent = `${type.name} ${formatMoney(this.world.price(type.price))}`;
       }
@@ -1974,6 +1983,7 @@ export class Hud {
     if (sel?.kind === "station" && !this.world.stations.has(sel.id)) this.controller.select(null);
     if (sel?.kind === "factory" && !this.world.factories.some((f) => f.id === sel.id)) this.controller.select(null);
     if (sel?.kind === "business" && !this.world.businesses.some((b) => b.id === sel.id)) this.controller.select(null);
+    if (sel?.kind === "plot" && !this.world.plots.some((p) => p.id === sel.id)) this.controller.select(null);
     if (sel?.kind === "finances" && this.world.money === null) this.controller.select(null);
     const current = this.ui.selection;
     const key = current ? `${current.kind}:${current.id}:${this.world.version}` : "";
@@ -1998,6 +2008,7 @@ export class Hud {
       if (current?.kind === "factory") this.buildFactoryPanel(current.id);
       if (current?.kind === "town") this.buildTownPanel(current.id);
       if (current?.kind === "business") this.buildBusinessPanel(current.id);
+      if (current?.kind === "plot") this.buildPlotPanel(current.id);
       if (current?.kind === "finances") this.buildFinancesPanel();
       if (current?.kind === "lines") this.buildLinesPanel();
       if (current?.kind === "years") this.buildYearsPanel();
@@ -2568,7 +2579,7 @@ export class Hud {
     const cells = rows.map(([label]) => [el("td", {}, [label]), el("td"), el("td"), el("td")] as const);
     const profit = [el("td", {}, ["Running profit"]), el("td"), el("td"), el("td")] as const;
     const tax = [el("td", {}, ["Tax on last year's profit"]), el("td"), el("td"), el("td")] as const;
-    const building = [el("td", {}, ["Building, trains and businesses"]), el("td"), el("td"), el("td")] as const;
+    const building = [el("td", {}, ["Building, trains, businesses and land"]), el("td"), el("td"), el("td")] as const;
     // This year's column: the closed days so far plus today.
     const thisYear = () => {
       const sum = { ...world.yearLedger };
@@ -2602,6 +2613,30 @@ export class Hud {
         el("table", { className: "ledger" }, [
           el("thead", {}, [el("tr", {}, [el("th"), el("th", {}, ["Today"]), el("th", {}, ["Yesterday"]), el("th", {}, ["This year"]), el("th", {}, ["Worth"])])]),
           el("tbody", {}, [...world.businesses.map((b) => line(b)), line(null)]),
+        ]),
+      );
+    }
+    // The player's plots by town, and all of them together.
+    const landSection: HTMLElement[] = [el("h3", {}, ["Your land"])];
+    if (world.plots.length === 0) {
+      landSection.push(el("p", { className: "hint" }, ["None yet. Pick Land in the Business tool (H) and drag across the shaded land near your passenger stations."]));
+    } else {
+      const line = (townId: number | null) => {
+        const tds = [el("td"), el("td"), el("td")] as const;
+        const label = townId === null ? "All land" : (world.towns.find((t) => t.id === townId)?.name ?? "?");
+        businessRows.push(() => {
+          const list = townId === null ? world.plots : world.plots.filter((p) => p.townId === townId);
+          tds[0].textContent = String(list.length);
+          money(tds[1], list.reduce((s, p) => s + p.paid, 0));
+          money(tds[2], list.reduce((s, p) => s + world.plotValue(p), 0));
+        });
+        return el("tr", { className: townId === null ? "total" : "" }, [el("td", {}, [label]), tds[0], tds[1], tds[2]]);
+      };
+      const towns = [...new Set(world.plots.map((p) => p.townId))];
+      landSection.push(
+        el("table", { className: "ledger" }, [
+          el("thead", {}, [el("tr", {}, [el("th"), el("th", {}, ["Plots"]), el("th", {}, ["Paid"]), el("th", {}, ["Worth"])])]),
+          el("tbody", {}, [...towns.map((id) => line(id)), line(null)]),
         ]),
       );
     }
@@ -2646,6 +2681,7 @@ export class Hud {
         ]),
       ]),
       ...businessSection,
+      ...landSection,
 
       el("p", { className: "hint" }, [
         `Trains cost money every hour they run; track and stations cost upkeep at midnight. ${world.unlimitedMoney ? "Unlimited money is on: nothing is refused and the company can't go bankrupt, however far into the red." : "Two midnights in a row in the red and the company is bankrupt."} Each game day is a month: at the end of December the year's books close and ${Math.round(world.taxRate() * 100)}% of a year's running profit is paid in tax.`,
@@ -3299,6 +3335,41 @@ export class Hud {
       value,
       el("p", { className: "hint" }, [
         `${type.blurb}. Busier stations pay more, and businesses of the same kind at one station share its riders. It is worth more as ${town?.name ?? "the town"} grows and is well served, less if it shrinks.`,
+      ]),
+      el("div", { className: "actions" }, [sell]),
+    );
+  }
+
+  private buildPlotPanel(id: number): void {
+    const world = this.world;
+    const plot = world.plots.find((p) => p.id === id);
+    if (!plot) return;
+    const town = world.towns.find((t) => t.id === plot.townId);
+    const name = town?.name ?? "the town";
+    const facts = el("p", { className: "meta" });
+    const sell = el("button", {
+      onclick: () => {
+        const result = world.sellPlot(plot.id);
+        if (!result.ok) {
+          this.controller.refuse(result.reason);
+          return;
+        }
+        this.controller.say(world.money === null ? "Sold the plot" : `Sold the plot for ${formatMoney(result.value)}`);
+        this.controller.sound.play("coin");
+        this.controller.select(null);
+      },
+    }, ["Sell"]);
+    this.live = () => {
+      facts.textContent =
+        world.money === null
+          ? "Building is free here, so land is worth nothing"
+          : `Bought for ${formatMoney(plot.paid)} · worth ${formatMoney(world.plotValue(plot))} now · ${formatMoney(world.price(UPKEEP_PER_PLOT))} a day to keep`;
+    };
+    this.panel.append(
+      el("h2", {}, [`Your land in ${name}`]),
+      facts,
+      el("p", { className: "hint" }, [
+        `Worth more as ${name} grows and is well served, less if it shrinks. When ${name} builds here it buys the plot from you at what it is worth then.`,
       ]),
       el("div", { className: "actions" }, [sell]),
     );

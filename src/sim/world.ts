@@ -33,6 +33,7 @@ import {
   commuteRiders,
   SHRINK_AFTER,
   SHRINK_EVERY,
+  UPKEEP_PER_PLOT,
   UPKEEP_PER_STATION,
   UPKEEP_PER_TRACK_TILE,
   UPKEEP_PER_BRIDGE_TILE,
@@ -96,7 +97,7 @@ import { type MapEvent, endEvents, factoryOutput, rollEvent, townRiderFactor } f
 import { type TownRequest, acceptRequest, offerRequest, recordDelivery, settleRequests } from "./requests";
 import { type Milestone, checkMilestones, seedMilestones } from "./milestones";
 import type { GrowthDay } from "./growthlog";
-import { type Arrivals, BUSINESSES, BUSINESS_REACH, type BusinessKind, hourlyIncome, saleValue } from "./business";
+import { type Arrivals, BUSINESSES, BUSINESS_REACH, type BusinessKind, LAND_PRICE, hourlyIncome, landValue, saleValue } from "./business";
 import { type RouteStep, findClearing, findRoute, flip } from "./route";
 import type { Terrain } from "./terrain";
 import { MINUTES_PER_DAY, YEAR_DAYS, dayName, minuteOfDay, nextDeparture, yearOf } from "./time";
@@ -362,6 +363,18 @@ export interface Business {
   earnedYear: number;
 }
 
+/** A plot of land the company owns: one open tile, held to sell on as its town grows. */
+export interface Plot {
+  id: number;
+  tile: number;
+  /** The town whose growth sets its value: the one its nearest passenger station of yours served when bought. */
+  townId: number;
+  /** That town's population when it was bought. */
+  boughtPopulation: number;
+  /** What it cost (0 where building is free). */
+  paid: number;
+}
+
 /** Riders who came to a station together, bound for town `to` (null: any other town, from older saves). */
 export interface WaitingGroup {
   count: number;
@@ -404,7 +417,8 @@ const NEWS_KEPT = 20;
 export type MomentInput =
   | { kind: "earned"; stationId: number; trainId: number; amount: number; freight: boolean; first: boolean }
   | { kind: "lost"; stationId: number; riders: number }
-  | { kind: "built"; tile: number };
+  | { kind: "built"; tile: number }
+  | { kind: "land"; tile: number; amount: number };
 /** Something the map shows for a moment. Not saved. */
 export type MapMoment = MomentInput & { id: number };
 
@@ -455,6 +469,8 @@ export class World implements TrainWorld {
   readonly yardOf: Int32Array;
   /** Business id per tile it covers, -1 when none. */
   readonly businessOf: Int32Array;
+  /** Plot id per tile, -1 when none. */
+  readonly plotOf: Int32Array;
   /** Storeys of the building on each tile, 0 where there is none. */
   readonly buildingLevel: Uint8Array;
   /** What each town building is for: an index into USES (0 home, 1 shop, 2 work); 0 where there is none. */
@@ -464,6 +480,7 @@ export class World implements TrainWorld {
   readonly factories: Factory[] = [];
   readonly trains: Train[] = [];
   readonly businesses: Business[] = [];
+  readonly plots: Plot[] = [];
   /** Tiles of the railway's main line; their track cannot be bulldozed, though it can be built onto. */
   readonly mainLine = new Set<number>();
   /** Tiles with a signal on them: straight pieces of the player's track. */
@@ -538,6 +555,7 @@ export class World implements TrainWorld {
   nextStationId = 1;
   nextTrainId = 1;
   nextBusinessId = 1;
+  nextPlotId = 1;
   nextRequestId = 1;
   nextEventId = 1;
 
@@ -552,6 +570,7 @@ export class World implements TrainWorld {
     this.factoryOf = new Int32Array(width * height).fill(-1);
     this.yardOf = new Int32Array(width * height).fill(-1);
     this.businessOf = new Int32Array(width * height).fill(-1);
+    this.plotOf = new Int32Array(width * height).fill(-1);
     this.buildingLevel = new Uint8Array(width * height);
     this.buildingUse = new Uint8Array(width * height);
   }
@@ -827,6 +846,7 @@ export class World implements TrainWorld {
     if (yardId >= 0) return `Cannot build over the yard of ${this.stations.get(yardId)?.name ?? "a station"}`;
     const business = this.businesses.find((b) => b.id === this.businessOf[tile]);
     if (business) return `Cannot build over your ${BUSINESSES[business.kind].name.toLowerCase()}; bulldoze it to sell it first`;
+    if (this.plotOf[tile]! >= 0) return "Cannot build on your land; bulldoze it to sell it first";
     return null;
   }
 
@@ -1009,6 +1029,80 @@ export class World implements TrainWorld {
     return ok(value);
   }
 
+  /** Why a plot of land can't be bought at (x, y), or null if it can. */
+  checkPlot(x: number, y: number): string | null {
+    const tile = this.index(x, y);
+    if (tile < 0) return "Land must be on the map";
+    if (!this.buildable(tile)) return `Cannot build on ${this.terrain[tile]}`;
+    if (this.plotOf[tile] !== -1) return "That land is yours already";
+    const reason = this.buildingReason(tile);
+    if (reason) return reason;
+    if (this.stationOf[tile] !== -1) return "A station is in the way";
+    if (this.track[tile] !== 0) return "Track is in the way";
+    const station = this.businessStation([tile]);
+    if (!station || station.townId === null) return `Land goes within ${BUSINESS_REACH} tiles of one of your passenger stations in a town`;
+    return this.unaffordable(this.price(LAND_PRICE));
+  }
+
+  /** Buys the plot of land at (x, y). Its woods stay until the town builds there. */
+  buyPlot(x: number, y: number): Result<Plot> {
+    const reason = this.checkPlot(x, y);
+    if (reason) return fail(reason);
+    const tile = this.index(x, y);
+    const town = this.towns.find((t) => t.id === this.businessStation([tile])!.townId)!;
+    const price = this.price(LAND_PRICE);
+    const plot: Plot = {
+      id: this.nextPlotId++,
+      tile,
+      townId: town.id,
+      boughtPopulation: this.population(town),
+      paid: this.money === null ? 0 : price,
+    };
+    this.plotOf[tile] = plot.id;
+    this.plots.push(plot);
+    this.spend(price);
+    this.version++;
+    this.remember({
+      label: "the plot",
+      cost: price,
+      gone: () => !this.plots.includes(plot),
+      check: () => null,
+      revert: () => {
+        this.plotOf[plot.tile] = -1;
+        this.plots.splice(this.plots.indexOf(plot), 1);
+      },
+    });
+    return ok(plot);
+  }
+
+  /** What a plot would sell for now: the land price at this year's prices, by how its town has grown and is served since. */
+  plotValue(plot: Plot): number {
+    const town = this.towns.find((t) => t.id === plot.townId);
+    if (!town) return this.price(LAND_PRICE * 0.6);
+    return this.price(landValue(LAND_PRICE, this.population(town), plot.boughtPopulation, serviceOf(town.rating)));
+  }
+
+  /** Sells a plot for its value. Returns what it fetched (nothing where there is no money). */
+  sellPlot(id: number): Result<number> {
+    const plot = this.plots.find((p) => p.id === id);
+    if (!plot) return fail("No such plot");
+    const value = this.money === null ? 0 : this.plotValue(plot);
+    this.plotOf[plot.tile] = -1;
+    this.plots.splice(this.plots.indexOf(plot), 1);
+    if (this.money !== null) {
+      this.money += value;
+      this.ledger.today.building -= value;
+    }
+    this.version++;
+    return ok(value);
+  }
+
+  /** A town building on the player's plot buys it first, at what it is worth. */
+  private townBuysPlot(plot: Plot): void {
+    const sold = this.sellPlot(plot.id);
+    if (sold.ok && sold.value > 0) this.moment({ kind: "land", tile: plot.tile, amount: sold.value });
+  }
+
   /**
    * On the hour: each business earns from its station's arrivals in the hour just gone (shared with
    * others of its kind there) and its town, less upkeep; then the stations start counting afresh.
@@ -1186,7 +1280,8 @@ export class World implements TrainWorld {
       this.buildingOf[t] === -1 &&
       this.factoryOf[t] === -1 &&
       this.yardOf[t] === -1 &&
-      this.businessOf[t] === -1
+      this.businessOf[t] === -1 &&
+      this.plotOf[t] === -1
     );
   }
 
@@ -1511,13 +1606,18 @@ export class World implements TrainWorld {
    * Removes a business (selling it), else the station on a tile or its yard (leaving its track), else
    * a signal, else the track, refunding COSTS.trackRefund of what each of its connections costs this year.
    */
-  bulldoze(x: number, y: number): Result<"station" | "signal" | "track" | "business" | "nothing"> {
+  bulldoze(x: number, y: number): Result<"station" | "signal" | "track" | "business" | "plot" | "nothing"> {
     const tile = this.index(x, y);
     if (tile < 0) return ok("nothing");
     const business = this.businesses.find((b) => b.id === this.businessOf[tile]);
     if (business) {
       const sold = this.sellBusiness(business.id);
       return sold.ok ? ok("business") : sold;
+    }
+    const plot = this.plots.find((p) => p.id === this.plotOf[tile]);
+    if (plot) {
+      const sold = this.sellPlot(plot.id);
+      return sold.ok ? ok("plot") : sold;
     }
     const station = this.stations.get(this.stationOf[tile]!) ?? this.stations.get(this.yardOf[tile]!);
     if (station) {
@@ -2885,7 +2985,8 @@ export class World implements TrainWorld {
             bridgeTiles * UPKEEP_PER_BRIDGE_TILE +
             tunnelTiles * UPKEEP_PER_TUNNEL_TILE +
             marshTiles * UPKEEP_MARSH_EXTRA +
-            stationUpkeep) *
+            stationUpkeep +
+            this.plots.length * UPKEEP_PER_PLOT) *
             this.mods().upkeep *
             level,
         ),
@@ -2998,6 +3099,7 @@ export class World implements TrainWorld {
       if (to > from && (!grew || to - from > grew.to - grew.from)) grew = { townId: town.id, name: town.name, from, to };
     }
     const businessValue = this.money === null ? null : this.businesses.reduce((sum, b) => sum + this.businessValue(b), 0);
+    const plotsValue = this.money === null ? null : this.plots.reduce((sum, p) => sum + this.plotValue(p), 0);
     const year = yearOf(at - 1);
     const targets = this.yearTargets?.year === year ? this.targetProgress().map(({ name, met }) => ({ name, met })) : [];
     this.years.push({
@@ -3007,6 +3109,7 @@ export class World implements TrainWorld {
       tax,
       netWorth: this.netWorth(),
       businessValue,
+      landValue: plotsValue,
       population: this.towns.reduce((sum, t) => sum + this.population(t), 0),
       populationBefore: this.towns.reduce((sum, t) => sum + (this.yearStartPopulation[t.id] ?? this.population(t)), 0),
       riders: this.trains.reduce((sum, t) => sum + t.year.riders, 0),
@@ -3050,12 +3153,13 @@ export class World implements TrainWorld {
     this.version++;
   }
 
-  /** Cash, plus what the businesses and trains would sell for, less the loan; null where there is no money. */
+  /** Cash, plus what the businesses, land and trains would sell for, less the loan; null where there is no money. */
   netWorth(): number | null {
     if (this.money === null) return null;
     const businesses = this.businesses.reduce((sum, b) => sum + this.businessValue(b), 0);
+    const land = this.plots.reduce((sum, p) => sum + this.plotValue(p), 0);
     const trains = this.trains.filter((t) => !t.railway).reduce((sum, t) => sum + this.trainResale(t.cars, t.model), 0);
-    return this.money + businesses + trains - this.loan;
+    return this.money + businesses + land + trains - this.loan;
   }
 
   /** Fares and freight pay taken since the game began. */
@@ -3309,6 +3413,8 @@ export class World implements TrainWorld {
     if (job.raise) {
       this.buildingLevel[job.tile]!++;
     } else {
+      const plot = this.plots.find((p) => p.id === this.plotOf[job.tile]);
+      if (plot) this.townBuysPlot(plot);
       this.buildingOf[job.tile] = town.id;
       this.buildingLevel[job.tile] = 1;
       this.buildingUse[job.tile] = USES.indexOf(job.use);
@@ -3346,9 +3452,9 @@ export class World implements TrainWorld {
     this.buildingsVersion++;
   }
 
-  /** Dry land with nothing built on it: where a town could put a new house, or the player a business. */
+  /** Dry land with nothing built on it and not the player's: where the player could put a business, or a factory could open. */
   isOpenLand(tile: number): boolean {
-    return this.isOpen(tile);
+    return this.isOpen(tile) && this.plotOf[tile] === -1;
   }
 
   /** Ground that can be built on: not water, and not mountain or marsh. */

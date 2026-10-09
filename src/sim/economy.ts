@@ -128,6 +128,8 @@ export const UPKEEP_PER_TUNNEL_TILE = 400;
 /** Charged at midnight on top of track's for each tile of the player's track over marsh. */
 export const UPKEEP_MARSH_EXTRA = 100;
 export const UPKEEP_PER_STATION = 2_000;
+/** Dollars a day, at midnight, for each plot of land the company holds. */
+export const UPKEEP_PER_PLOT = 200;
 
 /** Loans come in steps of this, up to the limit, and cost interest every midnight. */
 export const LOAN_STEP = 500_000;
@@ -275,6 +277,7 @@ export interface YearReport {
   /** Cash plus what the businesses and trains would sell for, less the loan. */
   netWorth: number | null;
   businessValue: number | null;
+  landValue: number | null;
   population: number;
   populationBefore: number;
   riders: number;
