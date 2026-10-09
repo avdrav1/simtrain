@@ -164,6 +164,9 @@ export interface GameActions {
   /** Turns the map's night shading on or off; returns whether it is now on. */
   toggleNight(): boolean;
   nightShading(): boolean;
+  /** Turns the seasons on the map on or off; returns whether they are now on. */
+  toggleSeasons(): boolean;
+  seasons(): boolean;
 }
 
 /** HTML toolbar, clock and the side panel for the selected train or station. */
@@ -410,6 +413,7 @@ export class Hud {
       ]),
       heading("Settings"),
       toggle("Night shading", "Darken the map at night, or keep it light all day", actions.nightShading(), () => actions.toggleNight()),
+      toggle("Seasons", "Snow in winter, blossom in spring and turning leaves in autumn, or summer all year", actions.seasons(), () => actions.toggleSeasons()),
       toggle("Overview map", "A small map of the whole world in the corner, to jump around it", Overview.wanted(world), () => this.overview.toggle()),
       this.muteItem,
       toggle("Share play statistics", "Send anonymous figures on how the game goes (no names, no saved games) to help improve it", telemetry.enabled, () => {
@@ -909,9 +913,10 @@ export class Hud {
         more("Map sizes and getting around", [
           "New game… offers Small, Normal, Large and Huge maps: from 3 towns to 12, with longer to link them up on a bigger map. Showcases come in every size too; on Large and Huge maps their towns are on separate lines of about four, meeting in towns where riders change. On a big map the overview in the corner shows all of it: tap or drag on it to look somewhere else, pick a town to go straight there, or press Whole map to zoom right out. It steps aside while a panel is open. Turn it on or off under Settings in the Game menu.",
         ]),
-        more("Undo, and night", [
+        more("Undo, night and seasons", [
           "Undo (or U) takes back the last thing you built, with all the money back, within two game hours and while it is unused.",
           "The map darkens through the evening and town windows light up; turn it off with Night shading in the Game menu.",
+          "Each month the land changes with the seasons: snow from December to February, blossom in April, turning leaves in autumn. Turn it off with Seasons in the Game menu to keep it summer.",
         ]),
         "The clock is stopped while this is open. You can build while paused.",
       ],

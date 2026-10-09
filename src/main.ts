@@ -196,10 +196,12 @@ const ui: UiState = {
 };
 const renderer = new Renderer(world);
 const NIGHT_KEY = "simtrain.nightShading";
+const SEASONS_KEY = "simtrain.seasons";
 try {
   renderer.nightShading = localStorage.getItem(NIGHT_KEY) !== "0";
+  renderer.seasons = localStorage.getItem(SEASONS_KEY) !== "0";
 } catch {
-  // Storage blocked: night shading stays on.
+  // Storage blocked: night shading and seasons stay on.
 }
 app.stage.addChild(renderer.camera);
 const controller = new Controller(world, renderer, ui, app.canvas, new Sound());
@@ -270,6 +272,16 @@ const hud = new Hud(world, ui, controller, {
     return renderer.nightShading;
   },
   nightShading: () => renderer.nightShading,
+  toggleSeasons: () => {
+    renderer.seasons = !renderer.seasons;
+    try {
+      localStorage.setItem(SEASONS_KEY, renderer.seasons ? "1" : "0");
+    } catch {
+      // Only a convenience: they are back on next time.
+    }
+    return renderer.seasons;
+  },
+  seasons: () => renderer.seasons,
   start: (query, replacing = true) => {
     if (replacing && !confirm("Start this scenario? The current game will be replaced.")) return;
     leaving = true;

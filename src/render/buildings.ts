@@ -2,6 +2,7 @@ import type { Graphics } from "pixi.js";
 import type { BuildingUse } from "../sim/growth";
 import { multiply } from "./daylight";
 import { project } from "./iso";
+import { type Season, snowCapped } from "./seasons";
 
 /**
  * Town buildings. Each one stays inside its own tile, so the renderer's back-to-front tile order
@@ -38,6 +39,8 @@ const LIT: Rgb[] = [0xffd87a, 0xffe6a3, 0xffc861];
  */
 let paint: (c: Rgb) => Rgb = (c) => c;
 let night = false;
+/** Roofs and the tops of blocks under the season's snow. */
+let roofing: (c: Rgb) => Rgb = (c) => c;
 
 /** Pixels per storey. */
 const STOREY = 9;
@@ -83,11 +86,12 @@ interface Box {
 function block(g: Graphics, b: Box, lo: number, hi: number, wall: Rgb, top: Rgb): void {
   g.poly([...at(b.x0, b.y1, lo), ...at(b.x1, b.y1, lo), ...at(b.x1, b.y1, hi), ...at(b.x0, b.y1, hi)]).fill(paint(wall));
   g.poly([...at(b.x1, b.y1, lo), ...at(b.x1, b.y0, lo), ...at(b.x1, b.y0, hi), ...at(b.x1, b.y1, hi)]).fill(paint(shade(wall, 0.8)));
-  g.poly([...at(b.x0, b.y0, hi), ...at(b.x1, b.y0, hi), ...at(b.x1, b.y1, hi), ...at(b.x0, b.y1, hi)]).fill(paint(top));
+  g.poly([...at(b.x0, b.y0, hi), ...at(b.x1, b.y0, hi), ...at(b.x1, b.y1, hi), ...at(b.x0, b.y1, hi)]).fill(paint(roofing(top)));
 }
 
 /** A pitched roof on `box` at height `h`, its ridge `rise` pixels higher and running along x or y. */
-function gable(g: Graphics, b: Box, h: number, rise: number, alongX: boolean, roof: Rgb, wall: Rgb): void {
+function gable(g: Graphics, b: Box, h: number, rise: number, alongX: boolean, pitch: Rgb, wall: Rgb): void {
+  const roof = roofing(pitch);
   if (alongX) {
     const ym = (b.y0 + b.y1) / 2;
     // The far slope first, then the near one over it, then the gable end on the shaded wall.
@@ -162,14 +166,15 @@ function windowHash(v: number): number {
 }
 
 /**
- * Draws the building on `tile`, at view tile (x, y): a home by its height, a shop, or a workplace.
- * With `nightTint`, its colours are darkened by that tint and most of its windows are lit, for the
- * map's night drawing.
+ * Draws the building on `tile`, at view tile (x, y): a home by its height, a shop, or a workplace,
+ * its roofs under the season's snow. With `nightTint`, its colours are darkened by that tint and
+ * most of its windows are lit, for the map's night drawing.
  */
-export function drawBuilding(g: Graphics, x: number, y: number, tile: number, level: number, use: BuildingUse, nightTint?: Rgb): void {
+export function drawBuilding(g: Graphics, x: number, y: number, tile: number, level: number, use: BuildingUse, season: Season, nightTint?: Rgb): void {
   const pick = hasher(tile);
   night = nightTint !== undefined;
   paint = nightTint === undefined ? (c) => c : (c) => multiply(c, nightTint);
+  roofing = (c) => snowCapped(c, season);
   try {
     if (use === "shop") return shopfront(g, x, y, level, pick);
     if (use === "work") return workplace(g, x, y, level, pick);
@@ -186,6 +191,7 @@ export function drawBuilding(g: Graphics, x: number, y: number, tile: number, le
   } finally {
     night = false;
     paint = (c) => c;
+    roofing = (c) => c;
   }
 }
 
@@ -336,9 +342,10 @@ const SIGN: Record<"shop" | "hotel" | "office", Rgb> = { shop: 0xe94f3d, hotel: 
  * panel. Drawn with the night colours and lit windows when `nightTint` is given, like the town's
  * buildings.
  */
-export function drawBusiness(g: Graphics, x: number, y: number, kind: "shop" | "hotel" | "office", nightTint?: Rgb): void {
+export function drawBusiness(g: Graphics, x: number, y: number, kind: "shop" | "hotel" | "office", season: Season, nightTint?: Rgb): void {
   night = nightTint !== undefined;
   paint = nightTint === undefined ? (c) => c : (c) => multiply(c, nightTint);
+  roofing = (c) => snowCapped(c, season);
   try {
     if (kind === "shop") shop(g, x, y);
     else if (kind === "hotel") hotel(g, x, y);
@@ -346,6 +353,7 @@ export function drawBusiness(g: Graphics, x: number, y: number, kind: "shop" | "
   } finally {
     night = false;
     paint = (c) => c;
+    roofing = (c) => c;
   }
 }
 

@@ -8,6 +8,7 @@ import { type Service, serviceOf } from "../sim/economy";
 import { drawBuilding, drawBusiness } from "./buildings";
 import { BUSINESSES, BUSINESS_REACH } from "../sim/business";
 import { NIGHT_TINT, daylight, multiply, skyTint } from "./daylight";
+import { BARE, type Leaves, type Season, iced, seasonAt, seasonal, snowCapped } from "./seasons";
 import { minuteOfDay } from "../sim/time";
 import { USES } from "../sim/growth";
 import { fromView, project, setView, toScreen, toView, viewBox, viewDir, viewTurns } from "./iso";
@@ -85,8 +86,8 @@ const MARSH_GROUND = [0x5d7a4c, 0x587546];
 const REED = 0x8a8f4e;
 const PORTAL = 0x2a2622;
 const PORTAL_RIM = 0x9b9284;
-const TREE = 0x2e6128;
-const TREE_LIGHT = 0x3f7a34;
+/** Evergreen firs, the same all year; broadleaf trees take their colours from the season. */
+const FIR: Leaves = [0x2e6128, 0x3f7a34];
 const BALLAST = 0x8c8174;
 const BRIDGE_DECK = 0x7a5a3c;
 const BRIDGE_EDGE = 0x55402b;
@@ -197,6 +198,10 @@ export class Renderer {
   private readonly nightFade = new AlphaFilter();
   /** Whether the map darkens at night; the Game menu turns it off. */
   nightShading = true;
+  /** Whether the land changes through the year; Settings turns it off, leaving it summer. */
+  seasons = true;
+  /** The season the static layers were last drawn for. */
+  private season: Season = seasonAt(0, false);
   /** Stockpiled materials; redrawn every frame because stock changes without World.version moving. */
   private readonly materialLayer = new Graphics();
   private readonly overlayLayer = new Graphics();
@@ -333,6 +338,12 @@ export class Renderer {
   }
 
   render(overlay: Overlay): void {
+    const season = seasonAt(this.world.time, this.seasons);
+    if (season.month !== this.season.month) {
+      // A new month: the ground and everything on it take its colours.
+      this.season = season;
+      this.invalidate();
+    }
     if (this.drawnVersion !== this.world.version) {
       this.drawGround();
       this.drawObjects();
@@ -445,7 +456,7 @@ export class Renderer {
   private drawGround(): void {
     const { width, terrain } = this.world;
     for (const c of this.chunks) {
-      let sig = 0x811c9dc5;
+      let sig = 0x811c9dc5 ^ (this.season.month + 2);
       for (let y = c.y0; y < c.y1; y++) {
         for (let x = c.x0; x < c.x1; x++) sig = Math.imul(sig ^ TERRAIN_CODE[terrain[y * width + x]!]!, 16777619);
       }
@@ -459,18 +470,22 @@ export class Renderer {
           const kind = terrain[tile];
           const color =
             kind === "water"
-              ? WATER[n % 3]!
-              : kind === "forest"
-                ? FOREST_FLOOR
-                : kind === "hill"
-                  ? HILL_GROUND[n % 3]!
-                  : kind === "mountain"
-                    ? MOUNTAIN_GROUND
-                    : kind === "rock"
-                      ? ROCK_GROUND[n % 2]!
-                      : kind === "marsh"
-                        ? MARSH_GROUND[n % 2]!
-                        : GRASS[n % 3]!;
+              ? iced(WATER[n % 3]!, this.season)
+              : seasonal(
+                  kind === "forest"
+                    ? FOREST_FLOOR
+                    : kind === "hill"
+                      ? HILL_GROUND[n % 3]!
+                      : kind === "mountain"
+                        ? MOUNTAIN_GROUND
+                        : kind === "rock"
+                          ? ROCK_GROUND[n % 2]!
+                          : kind === "marsh"
+                            ? MARSH_GROUND[n % 2]!
+                            : GRASS[n % 3]!,
+                  this.season,
+                  n,
+                );
           g.poly(this.tileCorners(tile)).fill(color);
         }
       }
@@ -481,7 +496,7 @@ export class Renderer {
   drawObjects(): void {
     const { width, terrain, buildingOf, buildingLevel, buildingUse, businessOf, factoryOf } = this.world;
     for (const c of this.chunks) {
-      let sig = 0x811c9dc5;
+      let sig = 0x811c9dc5 ^ (this.season.month + 2);
       for (let y = c.y0; y < c.y1; y++) {
         for (let x = c.x0; x < c.x1; x++) {
           const t = y * width + x;
@@ -529,11 +544,11 @@ export class Renderer {
           // Drawn once, at its nearest tile, so it overlaps everything behind its whole footprint.
           const size = BUSINESSES[business.kind].size;
           const b = viewBox(business.x, business.y, business.x + size, business.y + size);
-          if (vx === b.x1 - 1 && vy === b.y1 - 1) drawBusiness(objects, b.x0, b.y0, business.kind, nightTint);
+          if (vx === b.x1 - 1 && vy === b.y1 - 1) drawBusiness(objects, b.x0, b.y0, business.kind, this.season, nightTint);
           continue;
         }
         if (this.world.buildingOf[tile]! >= 0) {
-          drawBuilding(objects, vx, vy, tile, this.world.buildingLevel[tile]!, USES[this.world.buildingUse[tile]!]!, nightTint);
+          drawBuilding(objects, vx, vy, tile, this.world.buildingLevel[tile]!, USES[this.world.buildingUse[tile]!]!, this.season, nightTint);
           continue;
         }
         const factory = this.world.factories[this.world.factoryOf[tile]! - 1];
@@ -551,7 +566,7 @@ export class Renderer {
         // Hill, rock and marsh keep their ground colour under track and stations, but nothing that would hide them.
         if ((ground === "hill" || ground === "rock" || ground === "marsh") && this.occupied(tile)) continue;
         if (ground === "hill") {
-          drawMound(objects, x, y, tileNoise(tile), paint);
+          drawMound(objects, x, y, tileNoise(tile), (c) => paint(seasonal(c, this.season, tileNoise(tile))));
           continue;
         }
         if (ground === "rock") {
@@ -559,20 +574,36 @@ export class Renderer {
           continue;
         }
         if (ground === "marsh") {
-          drawReeds(objects, x, y, tileNoise(tile), paint);
+          drawReeds(objects, x, y, tileNoise(tile), (c) => paint(seasonal(c, this.season, tileNoise(tile))));
           continue;
         }
         if (ground !== "forest") continue;
         const n = tileNoise(tile);
-        for (const [ox, oy] of [
-          [0.3, 0.35],
-          [0.7, 0.4],
-          [0.45, 0.72],
-        ] as const) {
+        const { leaves, blossom } = this.season;
+        for (const [i, [ox, oy]] of (
+          [
+            [0.3, 0.35],
+            [0.7, 0.4],
+            [0.45, 0.72],
+          ] as const
+        ).entries()) {
           const base = toScreen(x + ox + ((n % 7) - 3) * 0.02, y + oy);
           const h = 14 + (n % 5);
-          objects.poly([base.x - 6, base.y, base.x + 6, base.y, base.x, base.y - h]).fill(paint(TREE));
-          objects.poly([base.x, base.y, base.x + 6, base.y, base.x, base.y - h]).fill(paint(TREE_LIGHT));
+          // Two trees in five are broadleaf, which turn with the seasons; the rest are evergreen firs.
+          const pick = (n * (i + 3) + i) % 5;
+          const tone: Leaves = pick >= 2 ? FIR : blossom && pick === 0 ? blossom : leaves[(n + i) % leaves.length]!;
+          const [dark, light] = tone;
+          // Bare branches make a slimmer tree than leaves do.
+          const half = tone === BARE ? 4 : 6;
+          objects.poly([base.x - half, base.y, base.x + half, base.y, base.x, base.y - h]).fill(paint(dark));
+          objects.poly([base.x, base.y, base.x + half, base.y, base.x, base.y - h]).fill(paint(light));
+          if (this.season.snow < 0.4) continue;
+          // Snow on the top of the tree.
+          const top = { x: base.x, y: base.y - h };
+          const edge = (dx: number) => ({ x: top.x + dx * half * 0.4, y: top.y + h * 0.4 });
+          const [l, r] = [edge(-1), edge(1)];
+          objects.poly([l.x, l.y, r.x, r.y, top.x, top.y]).fill(paint(snowCapped(dark, this.season)));
+          objects.poly([top.x, l.y, r.x, r.y, top.x, top.y]).fill(paint(snowCapped(light, this.season)));
         }
       }
     }
@@ -617,8 +648,8 @@ export class Renderer {
     g.poly([north.x, north.y, west.x, west.y, apex.x, apex.y]).fill(paint(MOUNTAIN_DARK));
     g.poly([west.x, west.y, south.x, south.y, apex.x, apex.y]).fill(paint(MOUNTAIN_DARK));
     g.poly([south.x, south.y, east.x, east.y, apex.x, apex.y]).fill(paint(MOUNTAIN_LIGHT));
-    if (h > 34) {
-      const cap = (p: { x: number; y: number }) => ({ x: apex.x + (p.x - apex.x) * 0.3, y: apex.y + (p.y - apex.y) * 0.3 });
+    if (h > this.season.capFrom) {
+      const cap = (p: { x: number; y: number }) => ({ x: apex.x + (p.x - apex.x) * this.season.cap, y: apex.y + (p.y - apex.y) * this.season.cap });
       const [cw, cs, ce] = [cap(west), cap(south), cap(east)];
       g.poly([cw.x, cw.y, cs.x, cs.y, apex.x, apex.y]).fill(paint(SNOW_SHADE));
       g.poly([cs.x, cs.y, ce.x, ce.y, apex.x, apex.y]).fill(paint(SNOW));
@@ -662,7 +693,7 @@ export class Renderer {
     this.drawBox(g, factory.x + inset, factory.y + inset, factory.x + FACTORY_SIZE - inset, factory.y + FACTORY_SIZE - inset, 0, height, [
       paint(closed ? CLOSED_WALL_LIGHT : FACTORY_WALL_LIGHT),
       paint(closed ? CLOSED_WALL_DARK : FACTORY_WALL_DARK),
-      paint(FACTORY_ROOF),
+      paint(snowCapped(FACTORY_ROOF, this.season)),
     ]);
     if (closed) return;
     // The back corner in view space, back in grid space to draw it.
