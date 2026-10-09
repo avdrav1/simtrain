@@ -29,6 +29,7 @@ import {
   PRICE_LEVEL_START,
   STATION_UPGRADES,
   SEATS_PER_CAR,
+  RESIDENT_DRIFT,
   SHRINK_AFTER,
   type Service,
   UPKEEP_PER_PLOT,
@@ -46,7 +47,7 @@ import { type LineReport, type LineSort, type Tone, compareLines, formatMinutes,
 import { MODELS, type ModelId, defaultModel, isModelId, modelSummary, modelsOf } from "../sim/models";
 import { BUSINESSES, BUSINESS_KINDS, type BusinessKind, LAND_PRICE, type PropertyKind } from "../sim/business";
 import { type IconName, icon } from "./icons";
-import { type Series, chart } from "./chart";
+import { type Series, chart, compact } from "./chart";
 import { Overview } from "./overview";
 import { ageYears, reliability, wearFactor } from "../sim/wear";
 import { CARDS, HEAT_TARGETS, KIND_LABEL, RUN_TARGETS_NEEDED, RUN_YEARS, combosOf } from "../sim/cards";
@@ -194,6 +195,10 @@ export class Hud {
   private modelsFor = "";
   private readonly clock: HTMLSpanElement;
   private readonly funds: HTMLButtonElement;
+  /** The region's people, with how they changed in the last hour; its figure, so it is only rewritten on a change. */
+  private readonly peopleChip: HTMLButtonElement;
+  private readonly peopleCount: HTMLSpanElement;
+  private peopleShown = "";
   private readonly goalChip: HTMLButtonElement;
   private readonly hint: HTMLDivElement;
   private readonly message: HTMLDivElement;
@@ -355,13 +360,15 @@ export class Hud {
       title: "Cash in hand: tap for your finances",
       onclick: () => controller.select({ kind: "finances", id: 0 }),
     });
+    this.peopleCount = el("span", { className: "label" });
+    this.peopleChip = el("button", { className: "people", onclick: () => controller.select({ kind: "population", id: 0 }) }, [icon("people"), this.peopleCount]);
     this.goalChip = el("button", {
       className: "goal",
       title: "Towns connected, and time left before the deadline: tap to show or hide the goal checklist",
       onclick: () => this.foldGuide(!this.guideFolded),
     });
     time.append(this.clock);
-    company.append(this.funds, this.goalChip);
+    company.append(this.peopleChip, this.funds, this.goalChip);
 
     const fileInput = (this.fileInput = el("input", {
       type: "file",
@@ -1767,6 +1774,19 @@ export class Hud {
       ? "Unlimited money (cheat): nothing is refused and you can't go bankrupt. Tap for your finances"
       : "Cash in hand: tap for your finances";
     this.funds.classList.toggle("red", money !== null && money < 0 && !unlimited);
+    const people = this.world.towns.reduce((sum, t) => sum + this.world.population(t), 0);
+    const hours = this.world.populationHours;
+    const shown = `${people}:${hours.at(-1)?.hour}`;
+    if (shown !== this.peopleShown) {
+      this.peopleShown = shown;
+      const [before, after] = hours.slice(-2);
+      const lastHour = before && after ? Object.values(after.population).reduce((s, n) => s + n, 0) - Object.values(before.population).reduce((s, n) => s + n, 0) : 0;
+      this.peopleCount.textContent = `${people.toLocaleString("en-US")}${lastHour > 0 ? " ↑" : lastHour < 0 ? " ↓" : ""}`;
+      this.peopleChip.classList.toggle("up", lastHour > 0);
+      this.peopleChip.classList.toggle("down", lastHour < 0);
+      const change = lastHour === 0 ? "no change" : `${lastHour > 0 ? "+" : "−"}${Math.abs(lastHour).toLocaleString("en-US")}`;
+      this.peopleChip.title = `${people.toLocaleString("en-US")} people in ${this.world.towns.length} towns, ${change} in the last hour: tap for every town's`;
+    }
     this.moneySounds();
     if (this.ui.speed !== this.seenSpeed) {
       this.seenSpeed = this.ui.speed;
@@ -2000,7 +2020,7 @@ export class Hud {
       this.live = null;
       this.panel.hidden = current === null;
       // Reports are read rather than used with the map: they get a wide sheet.
-      const wide = current !== null && ["finances", "lines", "years", "history", "milestones"].includes(current.kind);
+      const wide = current !== null && ["finances", "lines", "population", "years", "history", "milestones"].includes(current.kind);
       this.panel.classList.toggle("wide", wide);
       this.root.classList.toggle("sheet-open", wide);
       if (current?.kind === "train") this.buildTrainPanel(current.id);
@@ -2011,6 +2031,7 @@ export class Hud {
       if (current?.kind === "plot") this.buildPlotPanel(current.id);
       if (current?.kind === "finances") this.buildFinancesPanel();
       if (current?.kind === "lines") this.buildLinesPanel();
+      if (current?.kind === "population") this.buildPopulationPanel();
       if (current?.kind === "years") this.buildYearsPanel();
       if (current?.kind === "history") this.buildHistoryPanel();
       if (current?.kind === "milestones") this.buildMilestonesPanel();
@@ -2698,11 +2719,12 @@ export class Hud {
   }
 
   /** Every line at a glance: what it carried, how full and how long riders waited, what it made, and a verdict. */
-  /** Finances, Lines, Years, History and Milestones: one Reports panel, a tab for each. */
-  private reportTabs(current: "finances" | "lines" | "years" | "history" | "milestones"): HTMLElement {
+  /** Finances, Lines, Population, Years, History and Milestones: one Reports panel, a tab for each. */
+  private reportTabs(current: "finances" | "lines" | "population" | "years" | "history" | "milestones"): HTMLElement {
     const tabs: Array<[typeof current, string]> = [
       ...(this.world.money === null ? [] : ([["finances", "Finances"]] as Array<[typeof current, string]>)),
       ["lines", "Lines"],
+      ["population", "Population"],
       ["years", "Years"],
       ["history", "History"],
       ["milestones", "Milestones"],
@@ -2784,20 +2806,6 @@ export class Hud {
           }),
       },
       {
-        id: "towns",
-        label: "Towns",
-        make: (days) =>
-          chart({
-            labels: labels(days),
-            format: (n) => `${Math.round(n).toLocaleString("en-US")} people`,
-            series: world.towns.map((t, i) => ({
-              name: t.name,
-              colour: PALETTE[i % PALETTE.length]!,
-              values: days.map((d) => d.population[t.id] ?? null),
-            })),
-          }),
-      },
-      {
         id: "lines",
         label: "By line",
         make: (days) => {
@@ -2839,29 +2847,203 @@ export class Hud {
       body.replaceChildren(made);
       legend.textContent = `${days.length === 1 ? "1 day" : `${days.length} days`}: ${dayName(days[0]!.day)} to ${dayName(days.at(-1)!.day)}. Tap the chart for a day's numbers.`;
     };
-    const strip = (id: string, items: Array<{ id: string; label: string }>, current: string, choose: (id: string) => void) => {
-      const buttons = items.map((item) =>
-        el("button", {
-          className: item.id === current ? "tab active" : "tab",
-          onclick: () => {
-            this.panelTabs.set(id, item.id);
-            buttons.forEach((b) => b.classList.toggle("active", b === buttons[items.indexOf(item)]));
-            choose(item.id);
-            draw();
-          },
-        }, [item.label]),
-      );
-      return el("div", { className: "tabs small", role: "tablist" }, buttons);
-    };
     this.panel.append(
-      strip("history.chart", kinds, kind.id, (id) => (kind = kinds.find((k) => k.id === id)!)),
+      this.chartStrip("history.chart", kinds, kind.id, (id) => ((kind = kinds.find((k) => k.id === id)!), draw())),
       body,
       el("div", { className: "chart-foot" }, [
         legend,
-        strip("history.range", [{ id: "year", label: "Last 12 days" }, { id: "all", label: "All" }], range, (id) => (range = id)),
+        this.chartStrip("history.range", [{ id: "year", label: "Last 12 days" }, { id: "all", label: "All" }], range, (id) => ((range = id), draw())),
       ]),
     );
     draw();
+  }
+
+  /** A row of small tabs over a chart; the pick is remembered under `key` while the game is open. */
+  private chartStrip(key: string, items: Array<{ id: string; label: string }>, current: string, choose: (id: string) => void): HTMLElement {
+    const buttons = items.map((item) =>
+      el("button", {
+        className: item.id === current ? "tab active" : "tab",
+        onclick: () => {
+          this.panelTabs.set(key, item.id);
+          buttons.forEach((b, i) => b.classList.toggle("active", items[i] === item));
+          choose(item.id);
+        },
+      }, [item.label]),
+    );
+    return el("div", { className: "tabs small", role: "tablist" }, buttons);
+  }
+
+  /**
+   * Reports → Population: the region's people and every town's, live, with where each is heading and
+   * how it has moved, and a chart of the region or each town by the hour (last two days) or by the day.
+   */
+  private buildPopulationPanel(): void {
+    const world = this.world;
+    this.panel.append(el("h2", {}, ["Reports"]), this.reportTabs("population"));
+    const people = (n: number) => n.toLocaleString("en-US");
+    const change = (n: number) => (n > 0 ? `+${people(n)}` : n < 0 ? `−${people(-n)}` : "0");
+    const tone = (n: number) => (n > 0 ? "good" : n < 0 ? "bad" : "");
+    const colour = new Map(world.towns.map((t, i) => [t.id, PALETTE[i % PALETTE.length]!]));
+
+    // The region at a glance.
+    const tile = (label: string) => {
+      const value = el("div", { className: "value" });
+      const sub = el("div", { className: "sub" });
+      return { value, sub, element: el("div", { className: "tile" }, [el("div", { className: "label" }, [label]), value, sub]) };
+    };
+    const tiles = { people: tile("People"), homes: tile("Homes"), heading: tile("Heading for"), year: tile("This year") };
+
+    // Every town, biggest first, then the region's total.
+    const rows = [...[...world.towns].sort((a, b) => world.population(b) - world.population(a)), null].map((town) => {
+      const c = { people: el("td"), homes: el("td"), full: el("td"), heading: el("td"), month: el("td"), year: el("td"), moved: el("td") };
+      if (!town) return { town, c, row: el("tr", { className: "total" }, [el("td", {}, ["Region"]), ...Object.values(c)]) };
+      const swatch = el("span", { className: "swatch" });
+      swatch.style.background = colour.get(town.id)!;
+      const row = el(
+        "tr",
+        {
+          className: "line-row",
+          onclick: () => {
+            this.controller.centerOn(town.x + 0.5, town.y + 0.5);
+            this.controller.select({ kind: "town", id: town.id });
+          },
+        },
+        [el("td", {}, [el("div", { className: "line-name" }, [swatch, ` ${town.name}`])]), ...Object.values(c)],
+      );
+      return { town, c, row };
+    });
+    const heads = ["Town", "People", "Homes", "Lived in", "Heading for", "This month", "This year", "Last night"].map((h) => el("th", {}, [h]));
+
+    // The chart: the region or each town, by the hour or the day.
+    let view = this.panelTabs.get("population.view") ?? "region";
+    let range = this.panelTabs.get("population.range") ?? "hours";
+    const body = el("div", { className: "chart-body" });
+    const legend = el("div", { className: "chart-note" });
+    const draw = () => {
+      const hourly = range === "hours";
+      const points = hourly
+        ? world.populationHours.map((h) => ({ label: formatDateTime(h.hour * 60), population: h.population }))
+        : (range === "year" ? world.history.slice(-YEAR_DAYS) : world.history).map((d) => ({ label: dayName(d.day), population: d.population }));
+      if (points.length === 0) {
+        body.replaceChildren(
+          el("p", { className: "hint" }, [hourly ? "Hourly figures start at the top of the next hour." : "Daily figures start after the first midnight: come back tomorrow."]),
+        );
+        legend.textContent = "";
+        return;
+      }
+      // The region on one chart; each town on a scale of its own, biggest first, so a village's changes show beside a city's.
+      const plots: Array<{ head: HTMLElement | null; series: Series }> =
+        view === "region"
+          ? [{ head: null, series: { name: "Region", colour: "var(--accent-strong)", values: points.map((p) => Object.values(p.population).reduce((sum, n) => sum + n, 0)) } }]
+          : rows.flatMap(({ town }) => {
+              if (!town) return [];
+              const values = points.map((p) => p.population[town.id] ?? null);
+              const seen = values.filter((v): v is number => v !== null);
+              const moved = seen.length > 1 ? seen.at(-1)! - seen[0]! : 0;
+              const swatch = el("span", { className: "swatch" });
+              swatch.style.background = colour.get(town.id)!;
+              const head = el("h3", {}, [swatch, ` ${town.name} `, el("span", { className: tone(moved) }, [change(moved)])]);
+              return [{ head, series: { name: town.name, colour: colour.get(town.id)!, values } }];
+            });
+      const made = plots.map(({ head, series }) => {
+        const drawn = chart({
+          labels: points.map((p) => p.label),
+          format: (n) => `${people(Math.round(n))} people`,
+          short: (n) => (Math.abs(n) >= 100_000 ? compact(n) : people(n)),
+          fromZero: false,
+          whole: true,
+          series: [series],
+        });
+        return head ? el("div", { className: "town-chart" }, [head, drawn]) : drawn;
+      });
+      body.replaceChildren(view === "region" ? made[0]! : el("div", { className: "town-charts" }, made));
+      const count = points.length === 1 ? `1 ${hourly ? "hour" : "day"}` : `${points.length} ${hourly ? "hours" : "days"}`;
+      legend.textContent = `${count}: ${points[0]!.label} to ${points.at(-1)!.label}. Tap the chart for ${hourly ? "an hour's" : "a day's"} numbers.`;
+    };
+
+    let drawnFor = "";
+    let last = -1;
+    this.live = () => {
+      // A new hour or day redraws the chart; the figures refresh twice a second.
+      const drawn = `${world.populationHours.at(-1)?.hour}:${world.history.at(-1)?.day}`;
+      if (drawn !== drawnFor) {
+        drawnFor = drawn;
+        draw();
+      }
+      const now = performance.now();
+      if (now - last < 500) return;
+      last = now;
+      const routes = world.routes();
+      const commutes = world.commutes(routes);
+      // The month counts from its midnight; in a game's first month, from its start.
+      const midnight = world.history.at(-1);
+      const monthStart = midnight && midnight.day === Math.floor(world.time / MINUTES_PER_DAY) ? midnight.population : world.yearStartPopulation;
+      const sum = { people: 0, homes: 0, heading: 0, month: 0, year: 0, moved: 0 };
+      const fill = (c: (typeof rows)[number]["c"], f: Omit<typeof sum, "moved">, moved: string) => {
+        c.people.textContent = people(f.people);
+        c.homes.textContent = people(f.homes);
+        c.full.textContent = `${f.homes > 0 ? Math.round((f.people / f.homes) * 100) : 0}%`;
+        c.heading.textContent = `${people(f.heading)} ${f.heading > f.people ? "↑" : f.heading < f.people ? "↓" : "="}`;
+        c.heading.className = tone(f.heading - f.people);
+        c.heading.title = f.heading > f.people ? "Moving in" : f.heading < f.people ? "Moving out" : "Settled";
+        c.month.textContent = change(f.month);
+        c.month.className = tone(f.month);
+        c.year.textContent = change(f.year);
+        c.year.className = tone(f.year);
+        c.moved.textContent = moved;
+      };
+      for (const { town, c } of rows) {
+        if (!town) {
+          fill(c, sum, sum.moved === 0 ? "–" : `${people(sum.moved)} moved`);
+          continue;
+        }
+        const pop = world.population(town);
+        const homes = world.capacity(town);
+        const f = {
+          people: pop,
+          homes,
+          heading: Math.round(world.occupancyGoal(town, routes, commutes) * homes),
+          month: pop - (monthStart[town.id] ?? pop),
+          year: pop - (world.yearStartPopulation[town.id] ?? pop),
+        };
+        fill(c, f, town.movedIn + town.movedOut === 0 ? "–" : `+${people(town.movedIn)} −${people(town.movedOut)}`);
+        sum.people += f.people;
+        sum.homes += f.homes;
+        sum.heading += f.heading;
+        sum.month += f.month;
+        sum.year += f.year;
+        sum.moved += town.movedIn;
+      }
+      tiles.people.value.textContent = people(sum.people);
+      tiles.people.sub.textContent = `${change(sum.month)} this month, in ${world.towns.length} towns`;
+      tiles.homes.value.textContent = people(sum.homes);
+      tiles.homes.sub.textContent = `${sum.homes > 0 ? Math.round((sum.people / sum.homes) * 100) : 0}% lived in`;
+      tiles.heading.value.textContent = people(sum.heading);
+      tiles.heading.value.className = `value ${tone(sum.heading - sum.people)}`;
+      tiles.heading.sub.textContent = sum.heading > sum.people ? "moving in" : sum.heading < sum.people ? "moving out" : "settled";
+      tiles.year.value.textContent = change(sum.year);
+      tiles.year.value.className = `value ${tone(sum.year)}`;
+      tiles.year.sub.textContent = `from ${people(sum.people - sum.year)} in January`;
+    };
+
+    this.panel.append(
+      el("div", { className: "tiles region" }, Object.values(tiles).map((t) => t.element)),
+      this.chartStrip("population.view", [{ id: "region", label: "Region" }, { id: "towns", label: "Each town" }], view, (id) => ((view = id), draw())),
+      body,
+      el("div", { className: "chart-foot" }, [
+        legend,
+        this.chartStrip(
+          "population.range",
+          [{ id: "hours", label: "Last 48 hours" }, { id: "year", label: "Last 12 days" }, { id: "all", label: "All" }],
+          range,
+          (id) => ((range = id), draw()),
+        ),
+      ]),
+      el("table", { className: "lines population" }, [el("thead", {}, [el("tr", {}, heads)]), el("tbody", {}, rows.map((r) => r.row))]),
+      el("p", { className: "hint" }, [
+        `Heading for: how many would live in each town at today's service, links to other towns and work within reach. Every hour a town closes ${RESIDENT_DRIFT * 100}% of the gap; at midnight people move to linked towns heading higher (Last night: in and out). New homes, built from delivered materials, make room for more. Tap a town to look at it.`,
+      ]),
+    );
   }
 
   private buildYearsPanel(): void {
@@ -3273,6 +3455,7 @@ export class Hud {
           ? "No passenger station yet: build one inside the outline round the town and its people start taking trains."
           : `Riders head for the towns your trains link this one to, more to big, near ones, and commuters in the rush hours (07:00–09:00, 17:00–19:00). They give up after waiting ${PATIENCE / 60} hours: run more trains, or longer ones, to keep up.`,
       ]),
+      el("button", { className: "link", onclick: () => this.controller.select({ kind: "population", id: 0 }) }, ["Every town's people, hour by hour →"]),
     );
   }
 

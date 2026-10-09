@@ -1,19 +1,19 @@
 /**
- * A small line or bar chart drawn as SVG, for the History tab: tidy axis ticks, a zero line when values
- * go below it, and a readout of the day under the finger or pointer.
+ * A small line or bar chart drawn as SVG, for the History and Population tabs: tidy axis ticks, a zero
+ * line when values go below it, and a readout of the point under the finger or pointer.
  */
 
 export interface Series {
   name: string;
   /** Any CSS colour, including design tokens such as `var(--good)`. */
   colour: string;
-  /** One value a day, null where there is none. */
+  /** One value a point (a day or an hour), null where there is none. */
   values: Array<number | null>;
 }
 
 export interface ChartOptions {
   series: Series[];
-  /** One label a day, shown in the readout. */
+  /** One label a point, shown in the readout. */
   labels: string[];
   /** Full values in the readout. */
   format: (n: number) => string;
@@ -21,6 +21,10 @@ export interface ChartOptions {
   short?: (n: number) => string;
   /** Bars instead of lines (first series only): green above zero, red below. */
   bars?: boolean;
+  /** Whether the axis reaches down (or up) to zero; without it, it spans only the values, so small changes show. Default true. */
+  fromZero?: boolean;
+  /** Values are whole numbers (people): no ticks between them. */
+  whole?: boolean;
 }
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -37,12 +41,12 @@ function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string,
   return node;
 }
 
-/** Round, evenly spaced ticks covering lo..hi: steps of 1, 2 or 5 times a power of ten. */
-export function ticks(lo: number, hi: number, most = 4): number[] {
+/** Round, evenly spaced ticks covering lo..hi: steps of 1, 2 or 5 times a power of ten, and at least `minStep`. */
+export function ticks(lo: number, hi: number, most = 4, minStep = 0): number[] {
   if (hi === lo) hi = lo + 1;
   const raw = (hi - lo) / most;
   const mag = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw)!;
+  const step = Math.max(minStep, [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw)!);
   const out: number[] = [];
   for (let v = Math.floor(lo / step) * step; v <= hi + step * 1e-9; v += step) out.push(Math.round(v / step) * step);
   if (out.at(-1)! < hi) out.push(out.at(-1)! + step);
@@ -59,13 +63,13 @@ export function compact(n: number): string {
 }
 
 export function chart(options: ChartOptions): HTMLElement {
-  const { series, labels, format, bars = false } = options;
+  const { series, labels, format, bars = false, fromZero = true, whole = false } = options;
   const short = options.short ?? compact;
   const n = labels.length;
   const all = series.flatMap((s) => s.values).filter((v): v is number => v !== null);
-  const lo = Math.min(0, ...all);
-  const hi = Math.max(0, ...all);
-  const marks = ticks(lo, hi);
+  const lo = fromZero || all.length === 0 ? Math.min(0, ...all) : Math.min(...all);
+  const hi = fromZero || all.length === 0 ? Math.max(0, ...all) : Math.max(...all);
+  const marks = ticks(lo, hi, 4, whole ? 1 : 0);
   const min = marks[0]!;
   const max = marks.at(-1)!;
   const plotW = W - LEFT - RIGHT;
