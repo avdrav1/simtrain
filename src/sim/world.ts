@@ -91,6 +91,8 @@ import {
   distanceToFactory,
   emptyStock,
   factoryCargo,
+  factoryLevelFor,
+  nextFactoryLevel,
   storeyCargo,
 } from "./industry";
 import { MODELS, type ModelId, defaultModel, isModelId } from "./models";
@@ -755,7 +757,7 @@ export class World implements TrainWorld {
         tiles.push(tile);
       }
     }
-    const factory: Factory = { id: this.factories.length + 1, name, cargo: factoryCargo(name), x, y, tiles, closed: false };
+    const factory: Factory = { id: this.factories.length + 1, name, cargo: factoryCargo(name), x, y, tiles, closed: false, level: 1, madeToday: 0, lostToday: 0, lossDays: 0 };
     for (const tile of tiles) {
       this.factoryOf[tile] = factory.id;
       if (this.terrain[tile] === "forest") this.terrain[tile] = "grass";
@@ -776,6 +778,24 @@ export class World implements TrainWorld {
       }
     }
     return best?.factory;
+  }
+
+  /**
+   * Towns your freight trains take a factory's output to: a train with a Load stop at a yard
+   * collecting from it and an Unload stop at a freight station serving the town. Its level grows toward
+   * how many there are (see nextFactoryLevel).
+   */
+  factoryTowns(factory: Factory): Town[] {
+    const reached = new Set<number>();
+    for (const train of this.trains) {
+      if (train.railway || train.kind !== "freight") continue;
+      if (!train.stops.some((s) => s.freight === "load" && this.stations.get(s.stationId)?.factoryId === factory.id)) continue;
+      for (const stop of train.stops) {
+        const townId = stop.freight === "unload" ? this.stations.get(stop.stationId)?.townId : null;
+        if (townId != null) reached.add(townId);
+      }
+    }
+    return this.towns.filter((t) => reached.has(t.id));
   }
 
   /** Whether a freight station could go somewhere within the catchment of a factory at (x, y), clear of its footprint. */
@@ -2944,6 +2964,7 @@ export class World implements TrainWorld {
       town.lostToday = 0;
     }
     this.migrate();
+    this.levelFactories();
     const lines: Record<number, number> = {};
     let riders = 0;
     let tonnes = 0;
@@ -3267,18 +3288,42 @@ export class World implements TrainWorld {
 
   /**
    * One hour of factory output. It goes into the yards of the stations collecting from the factory,
-   * lowest id first; whatever does not fit is lost.
+   * lowest id first; whatever does not fit is lost, and counted against the factory's day.
    */
   private produce(): void {
     for (const factory of this.factories) {
       let output = factoryOutput(this, factory);
+      factory.madeToday += output;
+      let collected = false;
       for (const station of this.stations.values()) {
         if (output === 0) break;
         if (station.factoryId !== factory.id) continue;
+        collected = true;
         const added = Math.min(output, STOCKPILE_CAPACITY - station.stock[factory.cargo]);
         station.stock[factory.cargo] += added;
         output -= added;
       }
+      // With nowhere to put it, output isn't piling up unused: there is no line to keep up with.
+      if (collected) factory.lostToday += output;
+    }
+  }
+
+  /** At midnight each working factory grows toward the towns its freight reaches, or cuts back (see nextFactoryLevel). */
+  private levelFactories(): void {
+    for (const factory of this.factories) {
+      if (factory.closed) continue;
+      const was = factory.level;
+      const towns = this.factoryTowns(factory).length;
+      const next = nextFactoryLevel(factory, towns);
+      factory.level = next.level;
+      factory.lossDays = next.lossDays;
+      factory.madeToday = 0;
+      factory.lostToday = 0;
+      if (factory.level === was) continue;
+      this.version++;
+      const rate = `${factoryOutput(this, factory)} t of ${factory.cargo} an hour`;
+      if (factory.level > was) this.announce(`${factory.name} expands to supply ${towns} towns: ${rate}`, "good");
+      else this.announce(`${factory.name} cuts back to ${rate}: ${was > factoryLevelFor(towns) ? "its trains reach fewer towns" : "its output was piling up unused"}`, "bad");
     }
   }
 

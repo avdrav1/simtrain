@@ -1,6 +1,6 @@
 import type { Dir } from "../sim/dir";
 import { BUILD_INTERVAL } from "../sim/growth";
-import { FACTORY_OUTPUT, OFF_MAP_MINUTES, STOCKPILE_CAPACITY } from "../sim/industry";
+import { FACTORY_LOSS_SHARE, FACTORY_MAX_LEVEL, FACTORY_OUTPUT, FACTORY_SHRINK_DAYS, OFF_MAP_MINUTES, STOCKPILE_CAPACITY, factoryLevelFor } from "../sim/industry";
 import { MINUTES_PER_DAY, MONTHS, YEAR_DAYS, dayName, departuresEvery, formatClock, formatDateTime, minuteOfDay, parseDepartures, yearOf } from "../sim/time";
 import { type FreightAction, MAX_CARS, type Train, type TrainKind, cargoCapacity } from "../sim/train";
 import {
@@ -880,7 +880,7 @@ export class Hud {
           : "Click to build and to select; drag to lay track. Right-drag or the arrow keys move the map, the wheel zooms, and , and . (or the ↺ ↻ buttons in the corner) turn it a quarter turn to see it from another side. Each tool's key is shown on its button.",
         more("Stations and towns", [
           "A town counts as connected once one of your trains runs between it and another town. A station serves a town when it is within the outlined area around it (shown while the Station tool is selected).",
-          `Stations are for passengers or freight. Freight stations have a yard where materials stockpile: Timber, from sawmills and timber yards, and Stone, from quarries, brickworks and cement works. Factories make ${FACTORY_OUTPUT} t an hour into any freight station within their orange outline. A freight train carries one of the two at a time to a town's freight station, and the town uses them straight away: Timber for new houses and their first two storeys, Stone for anything taller. Stone stands in for Timber when a town has none, but nothing stands in for Stone: a town on Timber alone stops at two storeys. The main line brings both, by turns.`,
+          `Stations are for passengers or freight. Freight stations have a yard where materials stockpile: Timber, from sawmills and timber yards, and Stone, from quarries, brickworks and cement works. Factories make ${FACTORY_OUTPUT} t an hour into any freight station within their orange outline, and more as they grow: a level for each town your freight trains take their output to, up to ${FACTORY_MAX_LEVEL} levels (${FACTORY_OUTPUT * FACTORY_MAX_LEVEL} t an hour), as long as their yards keep being emptied. A freight train carries one of the two at a time to a town's freight station, and the town uses them straight away: Timber for new houses and their first two storeys, Stone for anything taller. Stone stands in for Timber when a town has none, but nothing stands in for Stone: a town on Timber alone stops at two storeys. The main line brings both, by turns.`,
         ]),
         more("The main line", [
           `The main line runs off the map at both ends and belongs to the railway. Its ${railway?.name ?? "Main Line"} train brings materials in from off the map and unloads them at ${depot?.name ?? "its depot"}, from where they go on to any freight station of yours within ${INTERCHANGE_REACH} tiles of it: an interchange, outlined in blue while the Station tool is selected. Your trains can't run on the main line or call at its stations; your track can cross it, straight across, but can't join it.`,
@@ -3568,6 +3568,8 @@ export class Hud {
     if (!factory) return;
     const yards = [...this.world.stations.values()].filter((s) => s.factoryId === id);
     const status = el("div", { className: "status" });
+    const size = el("p", { className: "meta" });
+    const outlook = el("p", { className: "hint" });
     this.live = () => {
       const event = this.world.events.find((e) => e.factoryId === id);
       status.textContent = factory.closed
@@ -3579,10 +3581,26 @@ export class Hud {
             : yards.every((s) => s.stock[factory.cargo] >= STOCKPILE_CAPACITY)
               ? "Yard full: output is lost until a freight train loads"
               : `Producing ${factoryOutput(this.world, factory)} t of ${factory.cargo} an hour${event?.kind === "boom" ? `: double shifts until the end of ${dayName(Math.round(event.until / MINUTES_PER_DAY))}` : ""}`;
+      const towns = this.world.factoryTowns(factory);
+      const target = factoryLevelFor(towns.length);
+      size.hidden = outlook.hidden = factory.closed;
+      size.textContent = `Level ${factory.level} of ${FACTORY_MAX_LEVEL} · ${towns.length === 0 ? "no town supplied yet" : `supplies ${towns.map((t) => t.name).join(", ")}`}`;
+      outlook.textContent =
+        factory.level > target
+          ? `Cuts back to level ${factory.level - 1} at midnight: it is bigger than the ${towns.length === 1 ? "town" : "towns"} its trains supply.`
+          : factory.lossDays > 0
+            ? `Output is piling up unused (${factory.lossDays} ${factory.lossDays === 1 ? "day" : "days"} in a row): run more or longer freight trains from it${factory.level > 1 ? `, or it cuts back after ${FACTORY_SHRINK_DAYS}` : ""}.`
+            : factory.level < target
+              ? `Grows to level ${factory.level + 1} at midnight if no more than ${FACTORY_LOSS_SHARE * 100}% of the day's output is lost: keep its yards emptied.`
+              : factory.level === FACTORY_MAX_LEVEL
+                ? "At its biggest."
+                : `Each town your freight trains take its ${factory.cargo} to lets it grow a level, up to ${FACTORY_MAX_LEVEL}: a train that loads here and unloads at the town's freight station.`;
     };
     this.panel.append(
       el("h2", {}, [factory.name]),
       status,
+      size,
+      outlook,
       el("h3", {}, ["Delivers to"]),
       yards.length
         ? el(

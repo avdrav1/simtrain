@@ -4,7 +4,7 @@ import { DIRS, E, S, bit, edgesOf, opposite } from "./dir";
 import { STATION_UPGRADES, emptyLedger, emptyTrainDay, emptyTrainYear } from "./economy";
 import { MAX_LEVEL, USES } from "./growth";
 import { MODELS, defaultModel, isModelId } from "./models";
-import { STOCKPILE_CAPACITY } from "./industry";
+import { FACTORY_MAX_LEVEL, STOCKPILE_CAPACITY } from "./industry";
 import type { RouteStep, Seg } from "./route";
 import type { Terrain } from "./terrain";
 import { MAX_CARS, type Train, cargoCapacity } from "./train";
@@ -240,6 +240,11 @@ const saveSchema = z.object({
       x: z.number().int().nonnegative(),
       y: z.number().int().nonnegative(),
       closed: z.boolean().default(false),
+      // Missing from games saved before factories grew: they start at level 1, with a fresh day.
+      level: z.number().int().min(1).max(FACTORY_MAX_LEVEL).default(1),
+      madeToday: count.default(0),
+      lostToday: count.default(0),
+      lossDays: count.default(0),
     }),
   ),
   goal: z
@@ -403,7 +408,17 @@ export function serializeWorld(world: World): SaveData {
       movedOut: t.movedOut,
       uses: t.buildings.map((b) => USES[world.buildingUse[b]!]!),
     })),
-    factories: world.factories.map((f) => ({ id: f.id, name: f.name, x: f.x, y: f.y, closed: f.closed })),
+    factories: world.factories.map((f) => ({
+      id: f.id,
+      name: f.name,
+      x: f.x,
+      y: f.y,
+      closed: f.closed,
+      level: f.level,
+      madeToday: f.madeToday,
+      lostToday: f.lostToday,
+      lossDays: f.lossDays,
+    })),
     goal: world.goal ? { ...world.goal, connected: [...world.goal.connected] } : null,
     stations: [...world.stations.values()].map((s) => ({
       id: s.id,
@@ -524,7 +539,7 @@ export function deserializeWorld(json: unknown): Result<World> {
   for (const [i, f] of data.factories.entries()) {
     if (f.id !== i + 1) return damaged("factory ids out of order");
     try {
-      world.addFactory(f.name, f.x, f.y).closed = f.closed;
+      Object.assign(world.addFactory(f.name, f.x, f.y), { closed: f.closed, level: f.level, madeToday: f.madeToday, lostToday: f.lostToday, lossDays: f.lossDays });
     } catch {
       return damaged(`${f.name} is not on clear ground`);
     }

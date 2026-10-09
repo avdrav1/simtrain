@@ -520,7 +520,8 @@ export class Renderer {
           sig = Math.imul(sig ^ (buildingOf[t]! >= 0 ? (buildingLevel[t]! + 1) * 4 + buildingUse[t]! : 0), 16777619);
           sig = Math.imul(sig ^ businessOf[t]!, 16777619);
           sig = Math.imul(sig ^ factoryOf[t]!, 16777619);
-          sig = Math.imul(sig ^ (this.world.factories[factoryOf[t]! - 1]?.closed ? 1 : 0), 16777619);
+          const factory = this.world.factories[factoryOf[t]! - 1];
+          sig = Math.imul(sig ^ (factory ? (factory.closed ? 0 : factory.level) : 0), 16777619);
           sig = Math.imul(sig ^ (this.occupied(t) ? 1 : 0), 16777619);
         }
       }
@@ -701,10 +702,10 @@ export class Renderer {
     g.poly([a.x, a.y, b.x, b.y, b.x, b.y - rise + 3, (a.x + b.x) / 2, (a.y + b.y) / 2 - rise, a.x, a.y - rise + 3]).fill(paint(PORTAL));
   }
 
-  /** A brick shed over the whole footprint, with a chimney rising from its back corner as the view shows it. */
+  /** A brick shed over the whole footprint, taller at each level, with a chimney a level along its back edge as the view shows it. */
   private drawFactory(g: Graphics, factory: Factory, paint: (c: number) => number): void {
     const inset = 0.12;
-    const height = 16;
+    const height = 16 + 5 * (factory.level - 1);
     const closed = factory.closed;
     this.drawBox(g, factory.x + inset, factory.y + inset, factory.x + FACTORY_SIZE - inset, factory.y + FACTORY_SIZE - inset, 0, height, [
       paint(closed ? CLOSED_WALL_LIGHT : FACTORY_WALL_LIGHT),
@@ -712,15 +713,17 @@ export class Renderer {
       paint(snowCapped(FACTORY_ROOF, this.season)),
     ]);
     if (closed) return;
-    // The back corner in view space, back in grid space to draw it.
+    // Along the back edge in view space, back in grid space to draw them.
     const v = viewBox(factory.x, factory.y, factory.x + FACTORY_SIZE, factory.y + FACTORY_SIZE);
-    const a = fromView(v.x0 + inset + 0.15, v.y0 + inset + 0.15);
-    const b = fromView(v.x0 + inset + 0.45, v.y0 + inset + 0.45);
-    this.drawBox(g, Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y), height, 22, [
-      paint(CHIMNEY_LIGHT),
-      paint(CHIMNEY_DARK),
-      paint(CHIMNEY_TOP),
-    ]);
+    for (let i = 0; i < factory.level; i++) {
+      const a = fromView(v.x0 + inset + 0.15 + 0.4 * i, v.y0 + inset + 0.15);
+      const b = fromView(v.x0 + inset + 0.45 + 0.4 * i, v.y0 + inset + 0.45);
+      this.drawBox(g, Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y), height, 22, [
+        paint(CHIMNEY_LIGHT),
+        paint(CHIMNEY_DARK),
+        paint(CHIMNEY_TOP),
+      ]);
+    }
   }
 
   private drawStations(selectedId: number | null): void {
@@ -737,7 +740,8 @@ export class Renderer {
         style: { fontFamily: LABEL_FONT, fontSize: 14, fontWeight: "700", fill: FACTORY_OUTLINE, stroke: { color: 0x1b1f24, width: 5 } },
       });
       label.anchor.set(0.5, 1);
-      label.position.set(anchor.x, anchor.y - 50);
+      // Above the shed, which stands taller at each level.
+      label.position.set(anchor.x, anchor.y - 50 - 5 * (factory.level - 1));
       this.labelLayer.addChild(label);
       this.stationLabels.push(label);
     }

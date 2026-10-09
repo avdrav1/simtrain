@@ -49,11 +49,11 @@ const OPENING_REACH = 10;
 const OPENING_TRIES = 200;
 const EDGE_MARGIN = 5;
 
-/** Tonnes a factory makes this hour: none closed or stopped, double while booming, scaled by the run's cards. */
+/** Tonnes a factory makes this hour: by its level, none closed or stopped, double while booming, scaled by the run's cards. */
 export function factoryOutput(world: World, factory: Factory): number {
   if (factory.closed) return 0;
   const event = world.events.find((e) => e.factoryId === factory.id);
-  const base = event?.kind === "strike" ? 0 : event?.kind === "boom" ? FACTORY_OUTPUT * BOOM_OUTPUT : FACTORY_OUTPUT;
+  const base = event?.kind === "strike" ? 0 : FACTORY_OUTPUT * factory.level * (event?.kind === "boom" ? BOOM_OUTPUT : 1);
   return Math.round(base * world.mods().output);
 }
 
@@ -165,7 +165,7 @@ function happenings(world: World, at: number, rng: () => number): Happening[] {
       run() {
         const factory = pickOf(working);
         start("boom", null, factory.id);
-        world.announce(`${factory.name} works double shifts: ${FACTORY_OUTPUT * BOOM_OUTPUT} t an hour for ${EVENT_DAYS.boom} months`, "good");
+        world.announce(`${factory.name} works double shifts: ${factoryOutput(world, factory)} t an hour for ${EVENT_DAYS.boom} months`, "good");
       },
     });
     out.push({
