@@ -18,6 +18,7 @@ export type Selection =
   | { kind: "business"; id: number }
   | { kind: "finances"; id: 0 }
   | { kind: "lines"; id: 0 }
+  | { kind: "population"; id: 0 }
   | { kind: "years"; id: 0 }
   | { kind: "history"; id: 0 }
   | { kind: "milestones"; id: 0 }

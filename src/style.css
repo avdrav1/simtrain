@@ -1853,6 +1853,55 @@ button.primary:hover {
   color: var(--text-dim);
 }
 
+/* ---- Reports → Population ---- */
+
+.tiles.region {
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+}
+
+.panel table.population th:not(:first-child),
+.panel table.population td:not(:first-child) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel table.population td.good {
+  color: var(--good);
+}
+
+.panel table.population td.bad {
+  color: var(--bad);
+}
+
+.panel table.population tr.total td {
+  font-weight: 700;
+  border-top: 2px solid var(--border-strong);
+}
+
+.town-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 4px 16px;
+}
+
+.town-chart h3 {
+  margin: 6px 0 0;
+  font-size: 13px;
+}
+
+.town-chart h3 .swatch {
+  display: inline-block;
+  vertical-align: -2px;
+}
+
+.town-chart h3 .good {
+  color: var(--good);
+}
+
+.town-chart h3 .bad {
+  color: var(--bad);
+}
+
 /* ---- Reports → History charts ---- */
 
 .tabs.small .tab {

@@ -54,6 +54,8 @@ import {
   type YearReport,
   type DaySnapshot,
   HISTORY_DAYS,
+  type HourSnapshot,
+  POPULATION_HOURS,
   type YearTargets,
   addLedger,
   emptyTrainYear,
@@ -494,6 +496,8 @@ export class World implements TrainWorld {
   years: YearReport[] = [];
   /** The last HISTORY_DAYS days' numbers, oldest first, for the charts. */
   history: DaySnapshot[] = [];
+  /** Each town's people at the top of each of the last POPULATION_HOURS hours, oldest first, for the Population chart. */
+  populationHours: HourSnapshot[] = [];
   /** This year's targets, once the goal is behind the company (or from the start in a showcase with money). */
   yearTargets: YearTargets | null = null;
   /** Each town's people when this year began, by town id, to measure its growth over the year. */
@@ -2304,6 +2308,8 @@ export class World implements TrainWorld {
       this.produce();
       this.closeHour(hour * 60);
       if ((hour * 60) % MINUTES_PER_DAY === 0) this.closeDay(hour * 60);
+      this.populationHours.push({ hour, population: Object.fromEntries(this.towns.map((t) => [t.id, this.population(t)])) });
+      if (this.populationHours.length > POPULATION_HOURS) this.populationHours.splice(0, this.populationHours.length - POPULATION_HOURS);
     }
     for (let q = Math.floor(before / BUILD_INTERVAL) + 1; q <= Math.floor(this.time / BUILD_INTERVAL); q++) {
       this.growTowns(q);

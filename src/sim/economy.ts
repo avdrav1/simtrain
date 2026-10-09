@@ -305,6 +305,17 @@ export interface DaySnapshot {
 /** Days of history kept for the charts: ten years. */
 export const HISTORY_DAYS = 120;
 
+/** Each town's people at the top of an hour, after that hour's changes (and at midnight, the night's moves). */
+export interface HourSnapshot {
+  /** Game hours since 00:00 on day 1. */
+  hour: number;
+  /** Each town's people, by town id. */
+  population: Record<number, number>;
+}
+
+/** Hours of population kept for the hourly chart: two days. */
+export const POPULATION_HOURS = 48;
+
 /** What the company aims for in a year once the goal is behind it (see World.targetProgress). */
 export interface YearTargets {
   year: number;

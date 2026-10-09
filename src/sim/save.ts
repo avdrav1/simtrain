@@ -75,6 +75,10 @@ const daySnapshot = z.object({
   population: z.record(z.string(), count),
   lines: z.record(z.string(), z.number()),
 });
+const hourSnapshot = z.object({
+  hour: count,
+  population: z.record(z.string(), count),
+});
 
 const yearReport = z.object({
   year: z.number().int().positive(),
@@ -133,6 +137,8 @@ const saveSchema = z.object({
   years: z.array(yearReport).default([]),
   // Missing from games saved before the charts: their history starts from where they are.
   history: z.array(daySnapshot).default([]),
+  // Missing from games saved before the hourly population chart: it starts from the next hour.
+  populationHours: z.array(hourSnapshot).default([]),
   yearTargets: z.object({ year: z.number().int().positive(), netWorth: money, riders: count }).nullable().default(null),
   yearStartPopulation: z.record(z.string(), count).default({}),
   // Missing from games saved before the campaign: they aren't campaign maps.
@@ -354,6 +360,7 @@ export function serializeWorld(world: World): SaveData {
     yearLedger: { ...world.yearLedger },
     years: structuredClone(world.years),
     history: structuredClone(world.history),
+    populationHours: structuredClone(world.populationHours),
     yearTargets: world.yearTargets ? { ...world.yearTargets } : null,
     yearStartPopulation: Object.fromEntries(Object.entries(world.yearStartPopulation).map(([k, v]) => [k, v])),
     campaign: world.campaign ? { ...world.campaign } : null,
@@ -651,6 +658,10 @@ export function deserializeWorld(json: unknown): Result<World> {
     ...d,
     population: Object.fromEntries(Object.entries(d.population).map(([k, v]) => [Number(k), v])),
     lines: Object.fromEntries(Object.entries(d.lines).map(([k, v]) => [Number(k), v])),
+  }));
+  world.populationHours = data.populationHours.map((h) => ({
+    hour: h.hour,
+    population: Object.fromEntries(Object.entries(h.population).map(([k, v]) => [Number(k), v])),
   }));
   world.yearTargets = data.yearTargets ? { ...data.yearTargets } : null;
   world.yearStartPopulation = {};

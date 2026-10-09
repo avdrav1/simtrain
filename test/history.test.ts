@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HISTORY_DAYS, operatingProfit } from "../src/sim/economy";
+import { HISTORY_DAYS, POPULATION_HOURS, operatingProfit } from "../src/sim/economy";
 import { deserializeWorld, serializeWorld } from "../src/sim/save";
 import { MINUTES_PER_DAY } from "../src/sim/time";
 import { World } from "../src/sim/world";
@@ -67,5 +67,27 @@ describe("daily history", () => {
     expect(unwrap(deserializeWorld(data)).history).toEqual(world.history);
     delete data.history;
     expect(unwrap(deserializeWorld(data)).history).toEqual([]);
+  });
+});
+
+describe("hourly population", () => {
+  it("keeps each town's people at the top of every hour, midnight's moves included, for the last two days", () => {
+    const { world } = railway();
+    runTo(world, 3 * MINUTES_PER_DAY);
+    const hours = world.populationHours;
+    expect(hours).toHaveLength(POPULATION_HOURS);
+    expect(hours.map((h) => h.hour)).toEqual(Array.from({ length: POPULATION_HOURS }, (_, i) => 3 * 24 - POPULATION_HOURS + 1 + i));
+    expect(hours.at(-1)!.population).toEqual(Object.fromEntries(world.towns.map((t) => [t.id, t.residents])));
+    // The midnight figure is the one the day's history keeps, taken after people moved.
+    expect(hours.find((h) => h.hour === 2 * 24)!.population).toEqual(world.history.find((d) => d.day === 2)!.population);
+  });
+
+  it("saves the hours, and older saves start with none", () => {
+    const { world } = railway();
+    runTo(world, MINUTES_PER_DAY / 2);
+    const data = JSON.parse(JSON.stringify(serializeWorld(world)));
+    expect(unwrap(deserializeWorld(data)).populationHours).toEqual(world.populationHours);
+    delete data.populationHours;
+    expect(unwrap(deserializeWorld(data)).populationHours).toEqual([]);
   });
 });
