@@ -6,6 +6,7 @@ import { type FreightAction, MAX_CARS, type Train, type TrainKind, cargoCapacity
 import {
   COSTS,
   type GoalStatus,
+  INTERCHANGE_REACH,
   NAME_MAX,
   ROUGH_GROUND,
   type Station,
@@ -873,7 +874,7 @@ export class Hud {
           `Stations are for passengers or freight. Freight stations have a yard where materials stockpile: Timber, from sawmills and timber yards, and Stone, from quarries, brickworks and cement works. Factories make ${FACTORY_OUTPUT} t an hour into any freight station within their orange outline. A freight train carries one of the two at a time to a town's freight station, and the town uses them straight away: Timber for new houses and their first two storeys, Stone for anything taller. Stone stands in for Timber when a town has none, but nothing stands in for Stone: a town on Timber alone stops at two storeys. The main line brings both, by turns.`,
         ]),
         more("The main line", [
-          `The main line runs off the map at both ends and belongs to the railway. Its ${railway?.name ?? "Main Line"} train brings materials in from off the map and unloads them at ${depot?.name ?? "its depot"}, from where they go on to any freight station of yours within 3 tiles of it: an interchange, outlined in blue while the Station tool is selected. Your trains can't run on the main line or call at its stations; your track can cross it, straight across, but can't join it.`,
+          `The main line runs off the map at both ends and belongs to the railway. Its ${railway?.name ?? "Main Line"} train brings materials in from off the map and unloads them at ${depot?.name ?? "its depot"}, from where they go on to any freight station of yours within ${INTERCHANGE_REACH} tiles of it: an interchange, outlined in blue while the Station tool is selected. Your trains can't run on the main line or call at its stations; your track can cross it, straight across, but can't join it.`,
         ]),
         more("Passengers and service", [
           `People in a town with a passenger station set out by train every hour, more from bigger towns: commuters riding to work in the morning rush (07:00–09:00) and home in the evening (17:00–19:00), when the clock turns amber, and fewer at night. Each wants a particular town your trains go to, more often big, near ones, and only boards a train heading there. They give up after ${PATIENCE / 60} hours if none comes. A Local seats ${SEATS_PER_CAR} a car; riders pay a fare by the distance when they reach their town. Big towns send fewer riders per head than small ones. Tap a station to see who is waiting for where. Shops and workplaces in the middle of town, your offices, shops and hotels, and factories all offer jobs; people from towns without enough work ride your trains to them.`,
@@ -3249,7 +3250,7 @@ export class Hud {
         el("p", { className: "hint" }, [
           out.length
             ? "Its materials go on to "
-            : "Build a freight station within 3 tiles of it (outlined in blue while the Station tool is selected) and its materials go on there.",
+            : `Build a freight station within ${INTERCHANGE_REACH} tiles of it (outlined in blue while the Station tool is selected) and its materials go on there.`,
           ...out.flatMap((s, i) => [i === 0 ? "" : i === out.length - 1 ? " and " : ", ", link(s)]),
           out.length ? "." : "",
         ]),

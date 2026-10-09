@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { E, N, S, W } from "../src/sim/dir";
 import { FACTORY_OUTPUT, OFF_MAP_MINUTES, STOCKPILE_CAPACITY } from "../src/sim/industry";
 import { type Train, WAGON_CAPACITY } from "../src/sim/train";
-import { World } from "../src/sim/world";
+import { INTERCHANGE_REACH, World } from "../src/sim/world";
 
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
   if (!result.ok) throw new Error(result.reason);
@@ -288,8 +288,8 @@ describe("the depot's interchange", () => {
     const interchange = unwrap(world.placeStation(18, 9, "x", S));
     expect(interchange.name).toBe("Main Line Interchange");
     expect(world.interchangesOf(depot).map((s) => s.id)).toEqual([interchange.id]);
-    // One row further out is out of reach.
-    const far = unwrap(world.placeStation(18, 12, "x", N));
+    // Past the depot's reach, a station isn't an interchange.
+    const far = unwrap(world.placeStation(18, 6 + INTERCHANGE_REACH + 1, "x", N));
     expect(world.depotNear(far.tiles)).toBeUndefined();
     const train = unwrap(
       world.addRailwayTrain(depot.id, 2, "Main Line", [

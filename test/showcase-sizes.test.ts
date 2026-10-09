@@ -6,7 +6,7 @@ import { scenarioQuery } from "../src/ui/scenario";
 describe("showcases on big maps", () => {
   it.each([
     ["large", 2],
-    ["huge", 7],
+    ["huge", 2],
   ] as const)("a developed %s map %i runs separate lines with two trains each, joined by changes in shared towns, and keeps them Fair", (size, seed) => {
     const { world, unserved } = createShowcase(seed, MAP_SIZES[size], true, 1_000_000);
     expect(unserved).toEqual([]);

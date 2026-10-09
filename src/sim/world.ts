@@ -131,8 +131,11 @@ import {
 /** Steps along its route a train looks, through junctions and crossings, for single track it must wait to enter. */
 const LINE_LOOK_AHEAD = 3;
 
-/** A freight station with a platform tile within this many tiles of a depot's platform takes its materials. */
-export const INTERCHANGE_REACH = 3;
+/**
+ * A freight station with a platform tile within this many tiles of a depot's platform takes its
+ * materials: a wider reach than a town's (CATCHMENT) or a factory's (FACTORY_CATCHMENT).
+ */
+export const INTERCHANGE_REACH = 6;
 
 const MAIN_LINE_TRACK = "The main line belongs to the railway: your track can only cross it, straight across";
 const MAIN_LINE_STATION = "The main line belongs to the railway: build your stations off it";
@@ -153,8 +156,15 @@ export function yardSides(axis: Axis): [Dir, Dir] {
 export const STATION_LENGTH = 3;
 /** A station serves a town when any platform tile is within this many tiles (Chebyshev) of its centre. */
 export const CATCHMENT = 4;
+/**
+ * Generated towns keep their centres at least this many tiles (Chebyshev) clear of the reach of a
+ * factory or a depot: about as far as an average town grows, so a town doesn't grow into either.
+ */
+const TOWN_CLEARANCE = 8;
 /** Factories keep this far (Chebyshev) from town centres, so no station both serves a town and collects from a factory. */
-export const FACTORY_TOWN_GAP = CATCHMENT + FACTORY_CATCHMENT + 3;
+export const FACTORY_TOWN_GAP = FACTORY_CATCHMENT + TOWN_CLEARANCE;
+/** Depots keep this far (Chebyshev) from town centres, so no interchange also serves a town. */
+export const DEPOT_TOWN_GAP = INTERCHANGE_REACH + TOWN_CLEARANCE;
 
 /** Construction list prices, in whole dollars: what they cost is these at the year's price level (World.price). */
 export const COSTS = {

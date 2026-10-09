@@ -3,7 +3,8 @@ import { N, opposite } from "../src/sim/dir";
 import { buildReferenceNetwork, createScenario, DEFAULT_SCENARIO } from "../src/sim/scenario";
 import type { Terrain } from "../src/sim/terrain";
 import { MINUTES_PER_DAY } from "../src/sim/time";
-import { COSTS, World, yardSides } from "../src/sim/world";
+import { COSTS, DEPOT_TOWN_GAP, FACTORY_TOWN_GAP, World, yardSides } from "../src/sim/world";
+import { distanceToFactory } from "../src/sim/industry";
 
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
   if (!result.ok) throw new Error(result.reason);
@@ -203,6 +204,13 @@ describe("generated scenarios", () => {
     expect(depot.kind).toBe("freight");
     expect(depot.yard).toHaveLength(3);
     expect(depot.tiles.every((t) => world.mainLine.has(t))).toBe(true);
+    // Towns stand well clear of where stations take from the depot or a factory.
+    for (const town of world.towns) {
+      for (const t of depot.tiles) {
+        expect(Math.max(Math.abs((t % world.width) - town.x), Math.abs(Math.floor(t / world.width) - town.y))).toBeGreaterThanOrEqual(DEPOT_TOWN_GAP);
+      }
+      for (const f of world.factories) expect(distanceToFactory(f.x, f.y, town.x, town.y)).toBeGreaterThanOrEqual(FACTORY_TOWN_GAP);
+    }
     // There is room beside it for an interchange of the player's.
     let interchange = false;
     for (const t of depot.tiles) {

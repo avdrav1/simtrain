@@ -10,6 +10,7 @@ import { MAX_CARS, TRAIN_SPEED } from "./train";
 import {
   type Axis,
   CATCHMENT,
+  DEPOT_TOWN_GAP,
   FACTORY_TOWN_GAP,
   INTERCHANGE_REACH,
   type Result,
@@ -314,9 +315,10 @@ function built<T>(result: Result<T>): T {
 }
 
 /**
- * The railway's service on the main line, as in A-Train: a depot on a straight stretch nearest the
- * towns, and the Main Line freight train, which comes in from each end in turn and unloads at the
- * depot. False if the line has no straight stretch for the depot.
+ * The railway's service on the main line, as in A-Train: a depot on a straight stretch as near the
+ * middle of the towns as it can be while keeping DEPOT_TOWN_GAP from every town, and the Main Line
+ * freight train, which comes in from each end in turn and unloads at the depot. False if the line
+ * has no straight stretch far enough from the towns for the depot.
  */
 function startMainLineService(world: World, line: MainLine): boolean {
   const cx = world.towns.reduce((sum, t) => sum + t.x, 0) / world.towns.length;
@@ -331,6 +333,12 @@ function startMainLineService(world: World, line: MainLine): boolean {
     if (!axis) continue;
     const dist = Math.hypot(x - cx, y - cy);
     if (best && dist >= best.dist) continue;
+    const platform = world.stationTiles(x, y, axis);
+    if (!platform) continue;
+    const tooNear = world.towns.some((t) =>
+      platform.some((p) => Math.max(Math.abs((p % world.width) - t.x), Math.abs(Math.floor(p / world.width) - t.y)) < DEPOT_TOWN_GAP),
+    );
+    if (tooNear) continue;
     // The player collects from the depot at an interchange beside it, so there must be room for one.
     const yard = yardSides(axis).find((d) => world.checkStation(x, y, axis, d, true) === null && hasInterchangeSite(world, x, y, axis, d));
     if (yard === undefined) continue;
@@ -338,7 +346,8 @@ function startMainLineService(world: World, line: MainLine): boolean {
   }
   if (!best) return false;
   const depot = built(world.placeStation(best.x, best.y, best.axis, best.yard, true));
-  if (depot.townId === null) built(world.renameStation(depot.id, "Main Line Depot"));
+  // Too far from every town to serve one, so it is named for the line.
+  built(world.renameStation(depot.id, "Main Line Depot"));
   const [a, b] = line.exits;
   built(
     world.addRailwayTrain(a.id, MAX_CARS, "Main Line", [
