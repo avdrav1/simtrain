@@ -12,6 +12,7 @@ import {
   type Station,
   type StopInput,
   TRAIN_COLORS,
+  type Town,
   type World,
 } from "../sim/world";
 import { COACH_RIDERS, eventTitle, eventUntil, factoryOutput } from "../sim/events";
@@ -19,6 +20,8 @@ import { CONTRACT_FORFEIT, inBusiness, requestProgress, requestTerms, requestTit
 import { type Controller, STATION_TURNS, type Tool, type UiState } from "./controller";
 import { formatMoney } from "./format";
 import {
+  FREIGHT_BASE,
+  FREIGHT_PER_TILE,
   LOAN_INTEREST_PER_DAY,
   LOAN_LIMIT,
   LOAN_STEP,
@@ -40,8 +43,8 @@ import {
   priceLevel,
   serviceOf,
 } from "../sim/economy";
-import { MAP_SIZES, type MapSize, SHOWCASE_FUNDS, buildFirstLine } from "../sim/scenario";
-import { Coach, type Target, type TourStop } from "./coach";
+import { MAP_SIZES, type MapSize, SHOWCASE_FUNDS, buildFirstLine, cheapestLink } from "../sim/scenario";
+import { Coach, SPOT_RADIUS, type Target, type TourStop } from "./coach";
 import { Replay, hasGrowth } from "./replay";
 import { type LineReport, type LineSort, type Tone, compareLines, formatMinutes, lineReport, routeSummary, shortMinutes } from "./lines";
 import { MODELS, type ModelId, defaultModel, isModelId, modelSummary, modelsOf } from "../sim/models";
@@ -219,6 +222,10 @@ export class Hud {
   private doneSteps: Set<string> | null = null;
   /** The checklist as last worked out, for the in-play pointer. */
   private obj: Objectives | null = null;
+  /** The checklist's cheapest link, worked out once per set of served towns (pricing routes is too slow for every frame). */
+  private linkFor: { key: string; pair: [Town, Town] | null } | null = null;
+  /** The pointer text a hidden map spot was last revealed for: each target is revealed once, so it never fights the player's own panning. */
+  private revealedFor = "";
   /** The current step's button in the checklist, and the open train's "+ Add stop". */
   private stepButton: HTMLButtonElement | null = null;
   private addStopButton: HTMLButtonElement | null = null;
@@ -892,7 +899,7 @@ export class Hud {
         ]),
         more("Money", [
           `${goal ? `You have ${formatMoney(goal.startingFunds)}: about enough for a first line and a train, so the fares have to pay for the rest. ` : ""} This year track costs ${price(COSTS.track)} a tile (+${price(COSTS.clearing)} to clear woods; bridges ${price(COSTS.bridge)} a span), passenger stations ${price(COSTS.station)}, freight stations ${price(COSTS.freightStation)}, a 1-car train ${formatMoney(this.world.trainPrice(1))}. Drag track from one end to the other and it takes the cheapest way between them. Removing a train refunds half what a new one costs; bulldozing track gives back half what it costs this year, and demolishing a station gives nothing back.`,
-          `Running a 1-car train costs ${formatMoney(this.world.runningPrice(1, "local"))} an hour this year, more for longer ones; track and stations cost upkeep every midnight. Towns pay for the materials you deliver. Borrow from Finances (tap your money) if you need to. Two midnights in a row in the red and the company is bankrupt.`,
+          `Running a 1-car train costs ${formatMoney(this.world.runningPrice(1, "local"))} an hour this year, more for longer ones; track and stations cost upkeep every midnight. Towns pay for the materials you deliver: ${formatMoney(FREIGHT_BASE)} a tonne plus ${formatMoney(FREIGHT_PER_TILE)} a tonne for each tile from where it was loaded, so longer freight lines pay more. Borrow from Finances (tap your money) if you need to. Two midnights in a row in the red and the company is bankrupt.`,
           `Prices rise every January. In Year 1 everything you pay (building, trains, upgrades, businesses, running costs and upkeep) costs ${Math.round(PRICE_LEVEL_START * 100)}% of full price, then ${Math.round(PRICE_LEVEL_PER_YEAR * 100)}% of full price more each year: full price in Year 6, and at most ${Math.round(PRICE_LEVEL_MAX * 100)}%. Fares, freight pay and contract bonuses stay the same, so lines that pay early on need bigger towns to keep paying. Prices this year: ${level}% of full price.`,
         ]),
         more("Wear and overhauls", [
@@ -959,7 +966,7 @@ export class Hud {
             : `Link ${list} by rail before the end of ${dayName(goal.deadlineDay)}. The checklist on the left shows what to do next; the tour is in the Game menu.${this.world.campaign ? "" : " For a run of maps that get harder, try Campaign in Game → New game…."}`,
       target: () => null,
     };
-    const town = this.world.towns[0];
+    const town = this.nextTown([]) ?? this.world.towns[0];
     const tools = [...this.toolButtons.values()];
     const checklist: TourStop = {
       title: "Your checklist",
@@ -1116,8 +1123,26 @@ export class Hud {
     }
   }
 
-  /** The town to build in next: the one nearest a town already served, or nearest the middle of the screen. */
-  private nextTown(served: number[]) {
+  /**
+   * The town to build in next: of the pair of towns cheapest to link by track, the one nearer the middle of the screen, or,
+   * with a town served, the town cheapest to link to it. When no link can be priced, the town nearest a town already served,
+   * or nearest the middle of the screen.
+   */
+  private nextTown(served: number[]): Town | undefined {
+    const key = served.slice().sort().join(",");
+    if (this.linkFor?.key !== key) {
+      const from = playerStations(this.world).find((s) => s.townId !== null && served.includes(s.townId)) ?? null;
+      this.linkFor = { key, pair: cheapestLink(this.world, from, new Set(served)) };
+    }
+    const pair = this.linkFor.pair;
+    if (pair) {
+      if (served.length > 0) return pair[1];
+      const off = (t: Town) => {
+        const p = this.controller.screenPoint(t.x, t.y);
+        return Math.hypot(p.x - innerWidth / 2, p.y - innerHeight / 2);
+      };
+      return off(pair[0]) <= off(pair[1]) ? pair[0] : pair[1];
+    }
     const from = this.world.towns.filter((t) => served.includes(t.id));
     const open = this.world.towns.filter((t) => !served.includes(t.id));
     const middle = from.length > 0 ? null : { x: innerWidth / 2, y: innerHeight / 2 };
@@ -1950,7 +1975,31 @@ export class Hud {
     this.syncGuide();
     this.overview.update();
     this.root.classList.toggle("panel-open", !this.panel.hidden);
-    this.coach.update(this.pointer());
+    const hint = this.pointer();
+    this.coach.update(this.revealPointer(hint) ? this.pointer() : hint);
+  }
+
+  /**
+   * Pans the map once when the pointer's spot on it sits under the checklist or a panel, so the player can see where to tap.
+   * Whether it panned: the pointer then needs working out afresh.
+   */
+  private revealPointer(hint: { target: Target; text: string } | null): boolean {
+    if (!hint || Array.isArray(hint.target) || hint.text === this.revealedFor) return false;
+    this.revealedFor = hint.text;
+    const p = hint.target;
+    const r = SPOT_RADIUS + 16;
+    const covers = [this.guide, this.panel].filter((e) => !e.hidden && e.getBoundingClientRect().width > 0).map((e) => e.getBoundingClientRect());
+    const b = covers.find((c) => p.x > c.left - r && p.x < c.right + r && p.y > c.top - r && p.y < c.bottom + r);
+    if (!b) return false;
+    const shifts = [
+      { dx: b.right + r - p.x, dy: 0 },
+      { dx: b.left - r - p.x, dy: 0 },
+      { dx: 0, dy: b.bottom + r - p.y },
+    ].filter(({ dx, dy }) => p.x + dx >= r && p.x + dx <= innerWidth - r && p.y + dy >= r && p.y + dy <= innerHeight - r);
+    const shift = shifts.sort((m, n) => Math.abs(m.dx) + Math.abs(m.dy) - (Math.abs(n.dx) + Math.abs(n.dy)))[0];
+    if (!shift) return false;
+    this.controller.panBy(shift.dx, shift.dy);
+    return true;
   }
 
   /** "March, Year 1: +$12,400 · 340 riders · 2 towns growing", for a few seconds after midnight. */

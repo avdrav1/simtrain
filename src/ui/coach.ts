@@ -20,7 +20,7 @@ const GAP = 14;
 /** Padding round a highlighted element. */
 const PAD = 6;
 /** Radius of the highlight round a point on the map. */
-const SPOT_RADIUS = 56;
+export const SPOT_RADIUS = 56;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, children: Array<Node | string> = []) {
   const node = document.createElement(tag);

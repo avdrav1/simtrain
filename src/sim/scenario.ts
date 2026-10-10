@@ -698,6 +698,63 @@ function joinStations(world: World, a: Station, b: Station, separate: boolean): 
   return { ok: false, reason: `cannot reach ${b.name}` };
 }
 
+/** Towns considered for each town when no station is built yet: its nearest few. */
+const LINK_CANDIDATES = 2;
+
+/**
+ * What the Track tool would charge to join `to` by track: from the nearer-priced end of `from`'s platform (a route
+ * can't start on its middle tile), or from the station site in `fromTown` nearest `to`, to the site in `to` nearest
+ * the start. Null when either town has no free site or there is no route.
+ */
+function linkCost(world: World, fromTown: Town, to: Town, from: Station | null): number | null {
+  const xy = (t: number) => ({ x: t % world.width, y: Math.floor(t / world.width) });
+  const start = from ? xy(from.tiles[1]!) : stationSite(world, fromTown, to, sideOfMainLine(world, world.index(fromTown.x, fromTown.y)), true);
+  if (!start) return null;
+  const end = stationSite(world, to, start, sideOfMainLine(world, world.index(to.x, to.y)), true);
+  if (!end) return null;
+  const starts = from ? [xy(from.tiles[0]!), xy(from.tiles.at(-1)!)] : [start];
+  let best: number | null = null;
+  for (const s of starts) {
+    const path = world.planTrack(s.x, s.y, end.x, end.y);
+    if (path) best = Math.min(best ?? Infinity, world.trackCost(path));
+  }
+  return best;
+}
+
+/**
+ * The towns the goal checklist should point at next. With no station built (`from` null): the pair, among
+ * each town and its LINK_CANDIDATES nearest others, whose linking track costs least. With `from` built:
+ * `from`'s town and the town not in `served` cheapest to link to it. Null when nothing can be priced.
+ */
+export function cheapestLink(world: World, from: Station | null, served: ReadonlySet<number>): [Town, Town] | null {
+  const gap = ([a, b]: [Town, Town]) => Math.hypot(a.x - b.x, a.y - b.y);
+  let candidates: Array<[Town, Town]>;
+  if (from === null) {
+    const pairs = new Map<string, [Town, Town]>();
+    for (const a of world.towns) {
+      const nearest = world.towns
+        .filter((b) => b !== a)
+        .sort((p, q) => gap([a, p]) - gap([a, q]))
+        .slice(0, LINK_CANDIDATES);
+      for (const b of nearest) {
+        const key = a.id < b.id ? `${a.id},${b.id}` : `${b.id},${a.id}`;
+        if (!pairs.has(key)) pairs.set(key, [a, b]);
+      }
+    }
+    candidates = [...pairs.values()];
+  } else {
+    const fromTown = world.towns.find((t) => t.id === from.townId);
+    if (!fromTown) return null;
+    candidates = world.towns.filter((t) => t !== fromTown && !served.has(t.id)).map((t): [Town, Town] => [fromTown, t]);
+  }
+  const priced = candidates.flatMap((pair) => {
+    const cost = linkCost(world, pair[0], pair[1], from);
+    return cost === null ? [] : [{ pair, cost }];
+  });
+  priced.sort((p, q) => p.cost - q.cost || gap(p.pair) - gap(q.pair));
+  return priced[0]?.pair ?? null;
+}
+
 /** Town pairs the first-line helper tries, nearest first. */
 const FIRST_LINE_PAIRS = 3;
 

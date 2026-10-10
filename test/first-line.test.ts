@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { buildFirstLine, createScenario } from "../src/sim/scenario";
+import { buildFirstLine, cheapestLink, createScenario } from "../src/sim/scenario";
+import type { Terrain } from "../src/sim/terrain";
 import { MINUTES_PER_DAY } from "../src/sim/time";
-import type { MapMoment, World } from "../src/sim/world";
+import { type MapMoment, World } from "../src/sim/world";
 
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
   if (!result.ok) throw new Error(result.reason);
@@ -59,5 +60,21 @@ describe("Build my first line for me", () => {
     const world = createScenario(23);
     unwrap(buildFirstLine(world));
     expect(playerTrains(world)).toHaveLength(1);
+  });
+});
+
+describe("the checklist's pointer", () => {
+  it("points at the cheapest link, not the nearest town", () => {
+    // Mountains down x 10–11 cut Ashby off from Brook, 11 tiles east; Crest, 13 tiles south, is over open ground.
+    const terrain: Terrain[] = Array.from({ length: 30 * 30 }, (_, i) => (i % 30 === 10 || i % 30 === 11 ? "mountain" : "grass"));
+    const world = new World(30, 30, terrain);
+    world.money = 10_000_000;
+    const a = world.addTown("Ashby", 5, 5, [world.index(5, 5)]);
+    world.addTown("Brook", 16, 5, [world.index(16, 5)]);
+    const c = world.addTown("Crest", 5, 18, [world.index(5, 18)]);
+    expect(cheapestLink(world, null, new Set())!.map((t) => t.id).sort()).toEqual([a.id, c.id].sort());
+    const s = unwrap(world.placeStation(6, 8, "x"));
+    expect(s.townId).toBe(a.id);
+    expect(cheapestLink(world, s, new Set([a.id]))![1].id).toBe(c.id);
   });
 });

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { S } from "../src/sim/dir";
+import { N, S } from "../src/sim/dir";
 import {
-  FREIGHT_PAY_PER_TONNE,
   LOAN_LIMIT,
   LOAN_STEP,
   PATIENCE,
@@ -12,9 +11,11 @@ import {
   UPKEEP_PER_STATION,
   UPKEEP_PER_TRACK_TILE,
   fare,
+  freightPay,
   runningCost,
   serviceOf,
 } from "../src/sim/economy";
+import { deserializeWorld, serializeWorld } from "../src/sim/save";
 import { MINUTES_PER_DAY } from "../src/sim/time";
 import { World } from "../src/sim/world";
 
@@ -166,7 +167,32 @@ describe("money", () => {
     train.cargo = 20;
     unwrap(world.setTimetable(train.id, [{ stationId: yard.id, dwell: 5, departures: [], freight: "unload" }]));
     run(world, 2);
-    expect(world.ledger.today.freight).toBe(20 * FREIGHT_PAY_PER_TONNE);
+    // Set aboard directly, the load has no station it came from: it pays the flat part only.
+    expect(world.ledger.today.freight).toBe(20 * freightPay(0));
+  });
+
+  it("pays for freight by the distance from where it was loaded, and keeps that through a save", () => {
+    const world = new World(40, 16);
+    world.addTown("Westby", 4, 6, [world.index(4, 6)]);
+    unwrap(world.layTrack(World.trackPath(2, 10, 36, 10)));
+    const drop = unwrap(world.placeStation(4, 10, "x", N));
+    const pick = unwrap(world.placeStation(34, 10, "x", S));
+    pick.stock = { timber: 200, stone: 200 };
+    world.money = 1_000_000;
+    const train = unwrap(world.addTrain(pick.id, 1, "freight"));
+    unwrap(
+      world.setTimetable(train.id, [
+        { stationId: pick.id, dwell: 1, departures: [], freight: "load" },
+        { stationId: drop.id, dwell: 1, departures: [], freight: "unload" },
+      ]),
+    );
+    for (let m = 0; train.cargo === 0 && m < 6 * 60; m += 0.25) world.step(0.25);
+    expect(train.cargoFrom).toBe(pick.id);
+    const data = JSON.parse(JSON.stringify(serializeWorld(world)));
+    expect(unwrap(deserializeWorld(data)).trains[0]!.cargoFrom).toBe(pick.id);
+    for (let m = 0; train.stats.today.delivered === 0 && m < 6 * 60; m += 0.25) world.step(0.25);
+    // The platforms' middles, (34,10) and (4,10), are 30 tiles apart.
+    expect(world.ledger.today.freight).toBe(train.stats.today.delivered * freightPay(30));
   });
 
   it("costs and pays nothing where building is free", () => {

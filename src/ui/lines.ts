@@ -72,6 +72,10 @@ function judge(train: Train, r: Omit<LineReport, "health">, time: number, stuck:
       return { tone: "warn", label: "Long waits", advice: "Riders wait a long time between trains: a shorter line, or more lines, means more frequent trains." };
     }
   }
+  // Money, load and delivery verdicts wait until it has run its whole timetable once: before that they only measure a part.
+  if (train.stats.today.trips + train.stats.yesterday.trips === 0) {
+    return { tone: "idle", label: "First run", advice: "Its verdict comes once it has run its whole timetable." };
+  }
   if (r.profit !== null && r.profit < 0) {
     return {
       tone: "warn",

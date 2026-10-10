@@ -133,6 +133,8 @@ const CUBE_SLOTS: ReadonlyArray<readonly [number, number]> = [
 /** Pixels above a platform's centre that its name sits, clear of a full stockpile behind it. */
 const STATION_LABEL_RISE = 50;
 const TOWN_OUTLINE = 0xfff2c4;
+/** The dark edge under every catchment outline, so cream, orange and blue read on snow, grass and sand alike. */
+const OUTLINE_SHADOW = 0x1b1f24;
 const FACTORY_OUTLINE = 0xffb562;
 const DEPOT_OUTLINE = 0x9ecbff;
 /** Figures a full platform shows: the crowd fills the platform as it fills up. */
@@ -1013,8 +1015,13 @@ export class Renderer {
         .stroke({ width: 1.5, color, alpha: 0.9 });
     }
     this.drawGhostTrack(g, overlay);
+    // Never thinner on screen than at zoom 1, so outlines stay readable zoomed out.
+    const zoom = this.camera.scale.x || 1;
+    const px = 1 / Math.min(1, zoom);
     const outline = (x0: number, y0: number, x1: number, y1: number, color: number) => {
-      g.poly([toScreen(x0, y0), toScreen(x1, y0), toScreen(x1, y1), toScreen(x0, y1)]).stroke({ width: 2, color, alpha: 0.7 });
+      const corners = [toScreen(x0, y0), toScreen(x1, y0), toScreen(x1, y1), toScreen(x0, y1)];
+      g.poly(corners).stroke({ width: 5 * px, color: OUTLINE_SHADOW, alpha: 0.45 });
+      g.poly(corners).stroke({ width: 2.5 * px, color, alpha: 0.95 });
     };
     const factoryCatchment = (f: Factory) => {
       const reach = FACTORY_CATCHMENT;

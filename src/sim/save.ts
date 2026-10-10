@@ -290,6 +290,8 @@ const saveSchema = z.object({
       cargo: tonnes,
       // Missing from games saved with one cargo: what they carried counts as Timber.
       cargoKind: z.enum(["timber", "stone"]).nullable().optional(),
+      // Missing from games saved before freight paid by distance: their load pays the flat part only.
+      cargoFrom: z.number().int().positive().nullable().default(null),
       passengers: z.array(
         z.object({
           count,
@@ -444,6 +446,7 @@ export function serializeWorld(world: World): SaveData {
       model: t.model,
       cargo: t.cargo,
       cargoKind: t.cargoKind,
+      cargoFrom: t.cargoFrom,
       passengers: t.passengers.map((g) => ({ ...g })),
       stats: structuredClone(t.stats),
       year: { ...t.year },
@@ -632,6 +635,7 @@ export function deserializeWorld(json: unknown): Result<World> {
       model,
       cargo: t.cargo,
       cargoKind: t.cargoKind ?? (t.cargo > 0 ? "timber" : null),
+      cargoFrom: t.cargoFrom,
       passengers: t.passengers.map((g) => ({ ...g })),
       stats: structuredClone(t.stats),
       year: { ...t.year },

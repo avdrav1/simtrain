@@ -129,6 +129,12 @@ export class Controller {
     this.renderer.camera.position.set(this.canvas.clientWidth / 2 - p.x * s, this.canvas.clientHeight / 2 - p.y * s);
   }
 
+  /** Moves the view by (dx, dy) screen pixels, as far as keepInView allows. */
+  panBy(dx: number, dy: number): void {
+    this.renderer.camera.position.set(this.renderer.camera.x + dx, this.renderer.camera.y + dy);
+    this.keepInView();
+  }
+
   /** The corners of the screen, in grid coordinates (may lie off the map): what the overview outlines. */
   viewCorners(): Array<{ x: number; y: number }> {
     const w = this.canvas.clientWidth;
@@ -260,13 +266,22 @@ export class Controller {
         const bridge = preview.some((t) => world.terrain[t] === "water");
         const tunnel = preview.some((t) => world.terrain[t] === "mountain");
         const rough = preview.filter((t) => ROUGH_GROUND[world.terrain[t]!] !== undefined).length;
+        let names = "";
+        if (reason === null && cost > 0) {
+          const joined = new Set<string>();
+          for (const [x, y] of [path[0]!, path.at(-1)!]) {
+            const s = world.stations.get(world.stationOf[world.index(x, y)]!);
+            if (s && s.kind !== "exit") joined.add(s.name);
+          }
+          if (joined.size > 0) names = `, joining ${[...joined].join(" and ")}`;
+        }
         hint =
           reason ??
           (cost === 0
             ? "Already built"
             : `${path.length} tiles: ${formatMoney(cost)}${bridge ? `, bridging the water at ${formatMoney(world.price(COSTS.bridge))} a span` : ""}${
                 tunnel ? `, tunnelling through the mountain at ${formatMoney(world.price(COSTS.tunnel))} a tile` : ""
-              }${rough > 0 ? `, with ${rough} tile${rough > 1 ? "s" : ""} of hill, rock or marsh costing extra` : ""}`);
+              }${rough > 0 ? `, with ${rough} tile${rough > 1 ? "s" : ""} of hill, rock or marsh costing extra` : ""}${names}`);
         break;
       }
       case "station": {
@@ -508,11 +523,18 @@ export class Controller {
     this.say(`${result.value.name} placed — add stops to its timetable`);
   }
 
-  /** The track a drag from `start` to `end` lays: the cheapest route, or, with none nearby, the plain one along x then y, so the refusal says what is in the way. */
+  /**
+   * The track a drag from `start` to `end` lays: the cheapest route, or, with none nearby, the plain one along x then y, so the
+   * refusal says what is in the way. An end released just beside a platform end runs onto that platform, so it joins it rather
+   * than stopping one tile short.
+   */
   private dragPath(start: { x: number; y: number }, end: { x: number; y: number }): Array<[number, number]> {
     const key = `${start.x},${start.y},${end.x},${end.y},${this.world.version},${this.world.buildingsVersion}`;
     if (this.planned?.key !== key) {
-      const path = this.world.planTrack(start.x, start.y, end.x, end.y) ?? World.trackPath(start.x, start.y, end.x, end.y);
+      const a = this.world.platformEndNear(start.x, start.y) ?? start;
+      const b = this.world.platformEndNear(end.x, end.y) ?? end;
+      const snapped = a.x !== b.x || a.y !== b.y ? this.world.planTrack(a.x, a.y, b.x, b.y) : null;
+      const path = snapped ?? this.world.planTrack(start.x, start.y, end.x, end.y) ?? World.trackPath(start.x, start.y, end.x, end.y);
       this.planned = { key, path };
     }
     return this.planned.path;

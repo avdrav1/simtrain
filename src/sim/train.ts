@@ -45,6 +45,8 @@ export interface Train {
   cargo: number;
   /** What it is carrying, one cargo at a time; null while empty. */
   cargoKind: Cargo | null;
+  /** The station the load aboard was last topped up at, for freight pay by distance; null while empty or unknown. */
+  cargoFrom: number | null;
   /** What kind of train it is to run: speed, size of its cars and its costs (see models.ts). */
   model: ModelId;
   /** Riders aboard, by the station they boarded at; always empty on freight trains. */
@@ -332,6 +334,7 @@ export function createTrainAt(
     model,
     cargo: 0,
     cargoKind: null,
+    cargoFrom: null,
     passengers: [],
     stats: { today: emptyTrainDay(), yesterday: emptyTrainDay() },
     year: emptyTrainYear(),

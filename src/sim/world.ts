@@ -1,6 +1,6 @@
 import { type Dir, DIRS, E, N, S, W, bit, dirBetween, dx, dy, edgesOf, opposite } from "./dir";
 import {
-  FREIGHT_PAY_PER_TONNE,
+  freightPay,
   LOAN_INTEREST_PER_DAY,
   LOAN_LIMIT,
   LOAN_STEP,
@@ -1177,6 +1177,34 @@ export class World implements TrainWorld {
       path.push([x, y]);
     }
     return path;
+  }
+
+  /**
+   * The platform end a Track drag ending at (x, y) should join: an end tile (tiles[0] or tiles.at(-1)) of a
+   * station that isn't an exit or on the main line, within one tile (Chebyshev) of (x, y), the nearest by
+   * straight-line distance (ties: lower tile index). Null when (x, y) is off the map, has track, is a station
+   * tile, or no platform end is that close.
+   */
+  platformEndNear(x: number, y: number): { x: number; y: number } | null {
+    const t = this.index(x, y);
+    if (t < 0 || this.track[t] !== 0 || this.stationOf[t] !== -1) return null;
+    let best = -1;
+    let bestScore = Infinity;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        const n = this.index(x + dx, y + dy);
+        if (n < 0) continue;
+        const s = this.stations.get(this.stationOf[n]!);
+        if (!s || s.kind === "exit" || this.onMainLine(s) || (n !== s.tiles[0] && n !== s.tiles.at(-1))) continue;
+        const score = Math.hypot(dx, dy);
+        if (score < bestScore || (score === bestScore && n < best)) {
+          best = n;
+          bestScore = score;
+        }
+      }
+    }
+    return best < 0 ? null : { x: best % this.width, y: Math.floor(best / this.width) };
   }
 
   /**
@@ -3344,7 +3372,10 @@ export class World implements TrainWorld {
         // One cargo at a time: more of what it carries, or, empty, whichever the yard holds most of.
         const kind: Cargo = train.cargo > 0 && train.cargoKind ? train.cargoKind : station.stock.stone > station.stock.timber ? "stone" : "timber";
         const moved = Math.min(station.stock[kind], cargoCapacity(train) - train.cargo);
-        if (moved > 0) train.cargoKind = kind;
+        if (moved > 0) {
+          train.cargoKind = kind;
+          train.cargoFrom = station.id;
+        }
         station.stock[kind] -= moved;
         train.cargo += moved;
         train.stats.today.loaded += moved;
@@ -3352,14 +3383,20 @@ export class World implements TrainWorld {
       } else if (stop.freight === "unload") {
         const kind = train.cargoKind ?? "timber";
         const moved = Math.min(train.cargo, STOCKPILE_CAPACITY - station.stock[kind]);
+        // Paid by how far the load aboard came: its origin is forgotten once the train is empty.
+        const from = train.cargoFrom === null ? undefined : this.stations.get(train.cargoFrom);
+        const distance = from ? this.stationDistance(from, station) : 0;
         train.cargo -= moved;
         station.stock[kind] += moved;
-        if (train.cargo === 0 && !train.railway) train.cargoKind = null;
+        if (train.cargo === 0 && !train.railway) {
+          train.cargoKind = null;
+          train.cargoFrom = null;
+        }
         train.stats.today.delivered += moved;
         if (moved > 0) tally(train.stats.today, station.id).off += moved;
         // Towns pay for what the player's trains bring them.
         if (!train.railway && station.townId !== null) {
-          const paid = this.earn("freight", moved * Math.round(FREIGHT_PAY_PER_TONNE * this.mods().freight));
+          const paid = this.earn("freight", moved * Math.round(freightPay(distance) * this.mods().freight));
           train.stats.today.earned += paid;
           if (paid > 0) this.moment({ kind: "earned", stationId: station.id, trainId: train.id, amount: paid, freight: true, first: this.takings() === paid });
           if (moved > 0) recordDelivery(this, station.townId, kind, moved);

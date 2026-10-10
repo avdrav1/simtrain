@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { E, bit } from "../src/sim/dir";
 import { createScenario } from "../src/sim/scenario";
 import type { Terrain } from "../src/sim/terrain";
 import { World } from "../src/sim/world";
@@ -31,6 +32,18 @@ describe("the Track tool's route", () => {
     const path = plan(world, 5, 6, 25, 6);
     expect(path).not.toContainEqual([15, 6]);
     expect(world.trackCost(path)).toBe(22 * world.price(5_000));
+  });
+
+  it("joins a platform end when the drag stops beside it", () => {
+    const world = map();
+    unwrap(world.placeStation(11, 6, "x"));
+    expect(world.platformEndNear(12, 7)).toEqual({ x: 12, y: 6 });
+    expect(world.platformEndNear(13, 6)).toEqual({ x: 12, y: 6 });
+    expect(world.platformEndNear(12, 8)).toBeNull();
+    expect(world.platformEndNear(11, 6)).toBeNull();
+    const e = world.platformEndNear(12, 7)!;
+    unwrap(world.layTrack(world.planTrack(20, 9, e.x, e.y)!));
+    expect(world.track[world.index(12, 6)]! & bit(E)).toBeTruthy();
   });
 
   it("goes round a pond when that is cheaper than bridging it, and bridges a river it can't go round", () => {

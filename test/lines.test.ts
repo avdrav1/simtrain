@@ -80,6 +80,14 @@ describe("a line's day", () => {
     expect(lineReport(world, idle, "today").health.label).toBe("No route");
   });
 
+  it("holds its verdict until the train has run its whole timetable", () => {
+    const { world, train } = line();
+    run(world, 5);
+    expect(lineReport(world, train, "today").health.label).toBe("First run");
+    run(world, 3 * 60);
+    expect(lineReport(world, train, "today").health.label).not.toBe("First run");
+  });
+
   it("measures a freight train's load where it loads, not where it drops", () => {
     const world = new World(40, 16);
     world.addTown("Westby", 4, 6, [world.index(4, 6)]);

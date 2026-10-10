@@ -74,11 +74,15 @@ const MONTHLY: ReadonlyArray<Omit<Season, "month">> = [
   { hue: WINTER, turn: 0.3, snow: 0.45, ice: 0.15, leaves: [BARE], blossom: null, capFrom: 28, cap: 0.45 },
 ];
 
+/** A new game opens in January: its first winter wears the thaw's look, so towns read clearly while the player finds their feet. */
+const MILD_FIRST_DAYS = 2;
+
 /** The season at game time `time`, or the summer look when `on` is false. */
 export function seasonAt(time: number, on: boolean): Season {
   if (!on) return { month: -1, ...MONTHLY[5]! };
-  const month = Math.floor(time / MINUTES_PER_DAY) % YEAR_DAYS;
-  return { month, ...MONTHLY[month]! };
+  const day = Math.floor(time / MINUTES_PER_DAY);
+  const month = day % YEAR_DAYS;
+  return { month, ...(day < MILD_FIRST_DAYS ? MONTHLY[2]! : MONTHLY[month]!) };
 }
 
 /** `a` blended towards `b` by `t` (0–1), channel by channel. */

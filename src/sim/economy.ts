@@ -116,8 +116,6 @@ export const SEATS_PER_CAR = MODELS.local.perCar;
 /** A fare is a flat part plus a part per tile, straight line, between the two stations. */
 export const FARE_BASE = 40;
 export const FARE_PER_TILE = 3.2;
-/** Paid per tonne of materials a train of the player's unloads at a town's freight station. */
-export const FREIGHT_PAY_PER_TONNE = 400;
 
 /** Charged at midnight for each tile of the player's track and each of the player's stations. */
 export const UPKEEP_PER_TRACK_TILE = 100;
@@ -177,6 +175,14 @@ export function serviceOf(rating: number | null): Service {
 /** The fare for one rider between stations `distance` tiles apart. */
 export function fare(distance: number): number {
   return Math.round(FARE_BASE + FARE_PER_TILE * distance);
+}
+
+/** Freight pay per tonne is a flat part plus a part per tile, straight line, between where it was loaded and where a town takes it. */
+export const FREIGHT_BASE = 60;
+export const FREIGHT_PER_TILE = 8;
+/** What a town pays for a tonne carried `distance` tiles. */
+export function freightPay(distance: number): number {
+  return Math.round(FREIGHT_BASE + FREIGHT_PER_TILE * distance);
 }
 
 /** Hourly cost of running a train of `cars` cars of `model` (a Local or Hauler unless said). */

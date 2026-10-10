@@ -107,7 +107,7 @@ export function objectives(world: World): Objectives {
     {
       id: "second",
       title: "Build a station in a second town",
-      detail: "A short hop is cheapest: pick a town near the first one.",
+      detail: "The pointer shows the town cheapest to link to the first one by track.",
       done: started || servedTowns.size >= 2,
       action: { label: "Station tool", do: { kind: "tool", tool: "station", stationKind: "passenger" } },
     },
