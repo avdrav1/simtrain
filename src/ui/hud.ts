@@ -1680,9 +1680,9 @@ export class Hud {
     } else {
       lines.push(
         run.reason === "bankrupt"
-          ? `The company went bankrupt in Year ${year}.`
+          ? `The company went bankrupt in ${this.world.startYear + year - 1}, year ${year} of the run.`
           : run.reason === "targets"
-            ? `Year ${year} closed with fewer than ${RUN_TARGETS_NEEDED} of its three targets met.`
+            ? `${this.world.startYear + year - 1} closed with fewer than ${RUN_TARGETS_NEEDED} of its three targets met.`
             : "The towns weren't all linked in time.",
       );
     }
@@ -2065,7 +2065,7 @@ export class Hud {
     return true;
   }
 
-  /** "March, Year 1: +$12,400 · 340 riders · 2 towns growing", for a few seconds after midnight. */
+  /** "March 1875: +$12,400 · 340 riders · 2 towns growing", for a few seconds after midnight. */
   private showDaySummary(day: DaySnapshot): void {
     const parts: Array<string | Node> = [];
     if (this.world.money !== null) {
