@@ -111,6 +111,8 @@ const saveSchema = z.object({
   mainLine: z.array(tile),
   // Missing from games saved before signals.
   signals: z.array(tile).default([]),
+  // Tiles of iron rail, with the day each was laid.
+  ironRails: z.array(z.tuple([tile, z.number().int()])),
   time: minutes,
   startYear: z.number().int().min(FIRST_START_YEAR).max(LAST_START_YEAR),
   nextStationId: z.number().int().positive(),
@@ -353,6 +355,7 @@ export function serializeWorld(world: World): SaveData {
     track: Array.from(world.track, (m) => m.toString(16)).join(""),
     mainLine: [...world.mainLine].sort((a, b) => a - b),
     signals: [...world.signals].sort((a, b) => a - b),
+    ironRails: [...world.ironRails].sort((a, b) => a[0] - b[0]),
     time: world.time,
     startYear: world.startYear,
     nextStationId: world.nextStationId,
@@ -666,6 +669,8 @@ export function deserializeWorld(json: unknown): Result<World> {
   for (const t of data.mainLine) world.mainLine.add(t);
   if (!data.signals.every((t) => inMap(t) && world.track[t] !== 0 && world.stationOf[t] === -1)) return damaged("a signal is off the track");
   for (const t of data.signals) world.signals.add(t);
+  if (!data.ironRails.every(([t]) => inMap(t) && world.track[t] !== 0)) return damaged("iron rails are off the track");
+  for (const [t, laid] of data.ironRails) world.ironRails.set(t, laid);
   if (data.goal && !data.goal.connected.every((id) => townExists(id))) return damaged("goal names a missing town");
   for (const b of data.businesses) {
     const tiles = world.businessTiles(b.x, b.y, b.kind);

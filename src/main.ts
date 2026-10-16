@@ -190,6 +190,7 @@ const ui: UiState = {
   cars: 1,
   trainKind: "passenger",
   models: { passenger: world.defaultModel("passenger"), freight: world.defaultModel("freight") },
+  rail: "steel",
   businessKind: "shop",
   speed: 1,
   paused: false,

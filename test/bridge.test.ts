@@ -24,7 +24,7 @@ describe("bridges", () => {
     const world = river();
     const path = World.trackPath(10, 5, 20, 5);
     // 10 connections: 4 over the water's edge or across it, 6 on land.
-    const price = 4 * world.price(COSTS.bridge) + 6 * world.price(COSTS.track);
+    const price = 4 * world.connectionPrice("bridge", world.defaultRail()) + 6 * world.connectionPrice("track", world.defaultRail());
     expect(world.trackCost(path)).toBe(price);
     const before = world.money!;
     unwrap(world.layTrack(path));

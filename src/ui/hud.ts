@@ -5,10 +5,12 @@ import { ERAS, MINUTES_PER_DAY, MONTHS, YEAR_DAYS, dayOfDate, departuresEvery, f
 import { type FreightAction, MAX_CARS, type Train, type TrainKind, cargoCapacity } from "../sim/train";
 import {
   COSTS,
+  IRON_RAIL_LIFE_DAYS,
   type GoalStatus,
   INTERCHANGE_REACH,
   NAME_MAX,
   ROUGH_GROUND,
+  type RailKind,
   type Station,
   type StopInput,
   TRAIN_COLORS,
@@ -190,6 +192,8 @@ export class Hud {
   /** Turns the next station: its platform direction and, for freight, the side of its yard. */
   private readonly turnButton: HTMLButtonElement;
   private readonly stationKindSelect: HTMLSelectElement;
+  /** Iron or steel rails for the Track tool, while both are on sale. */
+  private readonly railSelect: HTMLSelectElement;
   private readonly businessSelect: HTMLSelectElement;
   private readonly carsSelect: HTMLSelectElement;
   private readonly kindSelect: HTMLSelectElement;
@@ -315,6 +319,12 @@ export class Hud {
       [el("option", { value: "passenger" }, ["Passenger station"]), el("option", { value: "freight" }, ["Freight station"])],
     );
     this.stationKindSelect.value = ui.stationKind;
+    this.railSelect = el(
+      "select",
+      { title: "Rails to lay", onchange: () => (ui.rail = this.railSelect.value as RailKind) },
+      [el("option", { value: "iron" }), el("option", { value: "steel" })],
+    );
+    this.railSelect.value = ui.rail;
     this.businessSelect = el(
       "select",
       { title: "Kind of business", onchange: () => (ui.businessKind = this.businessSelect.value as BusinessKind) },
@@ -340,6 +350,7 @@ export class Hud {
     // The tool's own choices sit in a bar of their own under the toolbar, so the toolbar keeps to one row on an iPad.
     this.toolOptions = el("div", { className: "toolbar tool-options" }, [
       this.stationKindSelect,
+      this.railSelect,
       this.businessSelect,
       this.turnButton,
       this.kindSelect,
@@ -897,7 +908,8 @@ export class Hud {
           "Each town has a service rating. Good service lets it grow at full pace with materials, fair at half pace, and poor not at all; poor service for long and it starts to shrink. Tap a town's houses to see how it is doing. Not every home is lived in: good service and trains to more towns fill a town up, poor service empties it.",
         ]),
         more("Money", [
-          `${goal ? `You have ${formatMoney(goal.startingFunds)}: about enough for a first line and a train, so the fares have to pay for the rest. ` : ""} This year track costs ${price(COSTS.track)} a tile (+${price(COSTS.clearing)} to clear woods; bridges ${price(COSTS.bridge)} a span), passenger stations ${price(COSTS.station)}, freight stations ${price(COSTS.freightStation)}, a 1-car train ${formatMoney(this.world.trainPrice(1))}. Drag track from one end to the other and it takes the cheapest way between them. Removing a train refunds half what a new one costs; bulldozing track gives back half what it costs this year, and demolishing a station gives nothing back.`,
+          `${goal ? `You have ${formatMoney(goal.startingFunds)}: about enough for a first line and a train, so the fares have to pay for the rest. ` : ""} This year track costs ${formatMoney(this.world.connectionPrice("track", this.world.defaultRail()))} a tile with ${this.world.defaultRail()} rails (+${price(COSTS.clearing)} to clear woods; ${this.world.bridgeMetal()} bridges ${formatMoney(this.world.connectionPrice("bridge", this.world.defaultRail()))} a span), passenger stations ${price(COSTS.station)}, freight stations ${price(COSTS.freightStation)}, a 1-car train ${formatMoney(this.world.trainPrice(1))}. Drag track from one end to the other and it takes the cheapest way between them. Removing a train refunds half what a new one costs; bulldozing track gives back half what it costs this year, and demolishing a station gives nothing back.`,
+          `Rails are bought at that year's market price a ton. Until 1867 they are wrought iron, which wears out: after ${IRON_RAIL_LIFE_DAYS / 12} years iron track is relaid at midnight, in steel once steel is made, and you pay for the new rails. Steel rails go on sale in January 1867 at about twice iron's price but last; iron rails stop being made in January 1884, by when steel costs less. Bridges are iron, costing twice the upkeep, until the Eads Bridge opens in July 1874; from then they are built of steel.`,
           `Running a 1-car train costs ${formatMoney(this.world.runningPrice(1, "american"))} an hour this year, more for longer ones; track and stations cost upkeep every midnight. Towns pay for the materials you deliver: ${formatMoney(FREIGHT_BASE)} a tonne plus ${formatMoney(FREIGHT_PER_TILE)} a tonne for each tile from where it was loaded, so longer freight lines pay more. Borrow from Finances (tap your money) if you need to. Two midnights in a row in the red and the company is bankrupt.`,
           `Prices follow the historical market: every January the price level moves with the wholesale price index of that year, so everything you pay (building, trains, upgrades, businesses, running costs and upkeep) costs ${level}% of list in ${this.world.calendarYear()}. Prices fell for most of the century after the Civil War, so later years build cheaper. Fares, freight pay and contract bonuses stay the same.`,
         ]),
@@ -918,7 +930,7 @@ export class Hud {
           `The Land tool buys plots of the same shaded land, ${price(LAND_PRICE)} a tile this year, for ${price(UPKEEP_PER_PLOT)} a day to keep: drag across several at once. A plot is worth more as its town grows and is well served. When the town builds on your plot it buys it from you at what it is worth, so land never holds a town back. Sell one from its panel or by bulldozing it.`,
         ]),
         more("Bridges, tunnels and rough ground", [
-          `Track crosses water on a bridge, straight from bank to bank, at ${price(COSTS.bridge)} a span this year. It can't turn or branch on the water. A drag across water bridges it unless going round nearby costs less. Some maps have a town on an island; Island town in New game… asks for one.`,
+          `Track crosses water on a bridge, straight from bank to bank, at ${formatMoney(this.world.connectionPrice("bridge", this.world.defaultRail()))} a span this year. It can't turn or branch on the water. A drag across water bridges it unless going round nearby costs less. Some maps have a town on an island; Island town in New game… asks for one.`,
           `Mountains take a tunnel, straight through from open ground to open ground, at ${price(COSTS.tunnel)} a tile this year; a drag through a mountain tunnels unless going round nearby costs less. Nothing else can be built on a mountain.`,
           `Hills (light green mounds), rocky ground (grey stones) and marsh (dark, with reeds) cost extra to lay track over: ${price(ROUGH_GROUND.hill!)}, ${price(ROUGH_GROUND.rock!)} and ${price(ROUGH_GROUND.marsh!)} a tile this year. Marsh also costs more to keep, and towns won't build on it.`,
         ]),
@@ -1063,7 +1075,7 @@ export class Hud {
       },
       train: {
         title: "Trains",
-        text: "Choose passenger or freight, the model and the number of cars here, then tap a station. Bigger and faster models cost more to buy and to run; new ones go on sale as the year goes on.",
+        text: "Choose passenger or freight, the model and the number of cars here, then tap a station. Bigger and faster models cost more to buy and to run; new ones go on sale in the month they were first built.",
         target: () => [this.kindSelect, this.modelSelect, this.carsSelect],
       },
     };
@@ -1164,7 +1176,7 @@ export class Hud {
     this.showScenario({ saved, problem });
   }
 
-  /** "Map 3: Across the water · March, Year 1 · 2 of 5 towns linked · $1,250,000": the game on the map, in a line. */
+  /** "Map 3: Across the water · March 1869 · 2 of 5 towns linked · $1,250,000": the game on the map, in a line. */
   private gameSummary(): string {
     const world = this.world;
     const kind = this.mapName() ?? (world.run ? "Run" : world.goal ? "Game" : "Showcase");
@@ -1794,7 +1806,17 @@ export class Hud {
     this.kindSelect.hidden = this.ui.tool !== "train";
     this.modelSelect.hidden = this.ui.tool !== "train";
     if (this.ui.tool === "train") this.syncModels();
-    this.toolOptions.hidden = !["station", "train", "business"].includes(this.ui.tool);
+    // A choice of rails only while iron and steel are both made.
+    const railChoice = this.ui.tool === "track" && this.world.railsOnSale().length > 1;
+    this.railSelect.hidden = !railChoice;
+    if (railChoice) {
+      for (const option of this.railSelect.options) {
+        const text = `${option.value === "iron" ? "Iron" : "Steel"} rails $${this.world.railPrice(option.value as RailKind).toFixed(2)}/t`;
+        if (option.textContent !== text) option.textContent = text;
+      }
+      if (this.railSelect.value !== this.ui.rail) this.railSelect.value = this.ui.rail;
+    }
+    this.toolOptions.hidden = !(["station", "train", "business"].includes(this.ui.tool) || railChoice);
     if (this.ui.tool !== this.lastTool) {
       this.lastTool = this.ui.tool;
       this.firstUseTip(this.ui.tool);

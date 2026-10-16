@@ -36,10 +36,10 @@ describe("spending", () => {
     const world = new World(20, 10, terrain);
     world.money = 1_000_000;
     unwrap(world.layTrack(World.trackPath(0, 0, 9, 0)));
-    expect(world.money).toBe(1_000_000 - 9 * world.price(COSTS.track) - world.price(COSTS.clearing));
+    expect(world.money).toBe(1_000_000 - 9 * world.connectionPrice("track", world.defaultRail()) - world.price(COSTS.clearing));
     // Re-laying over existing track and extending by two tiles pays only for the extension.
     unwrap(world.layTrack(World.trackPath(0, 0, 11, 0)));
-    expect(world.money).toBe(1_000_000 - 11 * world.price(COSTS.track) - world.price(COSTS.clearing));
+    expect(world.money).toBe(1_000_000 - 11 * world.connectionPrice("track", world.defaultRail()) - world.price(COSTS.clearing));
   });
 
   it("gives back half this year's price of each connection of the track bulldozed, but not the clearing", () => {
@@ -49,8 +49,8 @@ describe("spending", () => {
     const world = new World(20, 10, terrain);
     world.money = 1_000_000;
     unwrap(world.layTrack(World.trackPath(0, 0, 9, 0)));
-    const track = world.price(COSTS.track) * COSTS.trackRefund;
-    const bridge = world.price(COSTS.bridge) * COSTS.trackRefund;
+    const track = world.connectionPrice("track", world.defaultRail()) * COSTS.trackRefund;
+    const bridge = world.connectionPrice("bridge", world.defaultRail()) * COSTS.trackRefund;
     const cases: Array<[number, number]> = [
       // The cleared tile: two connections, nothing back for the woods.
       [5, 2 * track],
@@ -68,10 +68,10 @@ describe("spending", () => {
 
   it("refuses anything you cannot afford and changes nothing", () => {
     const world = new World(20, 10);
-    world.money = world.price(COSTS.track) * 3;
+    world.money = world.connectionPrice("track", world.defaultRail()) * 3;
     const result = world.layTrack(World.trackPath(0, 0, 4, 0));
     expect(result.ok).toBe(false);
-    expect(world.money).toBe(world.price(COSTS.track) * 3);
+    expect(world.money).toBe(world.connectionPrice("track", world.defaultRail()) * 3);
     expect([...world.track].every((m) => m === 0)).toBe(true);
     expect(world.placeStation(5, 5, "x").ok).toBe(false);
   });

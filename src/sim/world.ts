@@ -62,7 +62,7 @@ import {
   emptyTrainYear,
   operatingProfit,
 } from "./economy";
-import { type HistDate, TECH, priceLevel } from "./history";
+import { type HistDate, IRON_RAILS_OFF_SALE, STEEL_BRIDGES, STEEL_RAILS_ON_SALE, TECH, ironRailPrice, priceLevel, steelRailPrice } from "./history";
 import {
   BUILD_INTERVAL,
   DISTRICT_RADIUS,
@@ -173,8 +173,6 @@ export const DEPOT_TOWN_GAP = INTERCHANGE_REACH + TOWN_CLEARANCE;
 
 /** Construction list prices, in whole dollars: what they cost is these at the year's price level (World.price). */
 export const COSTS = {
-  /** Per new tile-to-tile connection; re-laying existing track is free. */
-  track: 5_000,
   /** Per wooded tile cleared to make way for track. */
   clearing: 2_000,
   station: 50_000,
@@ -185,11 +183,28 @@ export const COSTS = {
   /** Share of the price of track, bridge or tunnel returned when it is bulldozed (clearing and rough ground aren't). */
   trackRefund: 0.5,
   signal: 10_000,
-  /** Per new connection onto or across a water tile: a span of bridge, instead of track's price. */
-  bridge: 40_000,
   /** Per new connection into or through a mountain tile: a length of tunnel, instead of track's price. */
   tunnel: 60_000,
 } as const;
+
+/**
+ * A new tile-to-tile connection of track costs grading and ties at the year's price level, and the
+ * rails at that year's market price a ton; re-laying existing track is free.
+ */
+export const TRACK_WORK = 2_000;
+export const RAIL_TONNES = 20;
+/** A new connection onto or across a water tile, a span of bridge: the work at the year's prices, and the metal at its market price. */
+export const BRIDGE_WORK = 25_000;
+export const BRIDGE_METAL_TONNES = 100;
+/** Iron rails wear out after this many days (years of months) and are relaid at midnight. */
+export const IRON_RAIL_LIFE_DAYS = 36;
+/** An iron bridge costs this many times a steel one's upkeep. */
+export const IRON_BRIDGE_UPKEEP = 2;
+/** What the Track tool's route search weighs each new connection at: the old fixed prices, so routes come out as they always did. */
+export const ROUTE_WEIGHT = { track: 5_000, bridge: 40_000 } as const;
+
+/** What rails are made of: wrought iron, or Bessemer steel from 1867. */
+export type RailKind = "iron" | "steel";
 
 /** Extra per tile of track laid over rough ground: a cutting through a hill, rock blasted, marsh drained. */
 export const ROUGH_GROUND: Partial<Record<Terrain, number>> = { hill: 4_000, rock: 3_000, marsh: 3_000 };
@@ -489,6 +504,8 @@ export class World implements TrainWorld {
   readonly mainLine = new Set<number>();
   /** Tiles with a signal on them: straight pieces of the player's track. */
   readonly signals = new Set<number>();
+  /** Tiles of the player's track laid with iron rails (or an iron bridge), by the day they were laid; railed tiles not in it are steel. */
+  readonly ironRails = new Map<number, number>();
   /**
    * Blocks a train has been given a clear signal into and not yet passed through, by block: the
    * train's id. Not saved; a loaded game hands them out afresh.
@@ -949,7 +966,7 @@ export class World implements TrainWorld {
    * a tile whose track would change.
    */
   private tileRestorer(tiles: readonly number[]): { snapshot(): void; check(): string | null; restore(): void } {
-    const before = tiles.map((t) => ({ t, mask: this.track[t]!, ground: this.terrain[t]! }));
+    const before = tiles.map((t) => ({ t, mask: this.track[t]!, ground: this.terrain[t]!, iron: this.ironRails.get(t) }));
     let after: Array<{ mask: number; station: number }> = [];
     return {
       snapshot: () => (after = tiles.map((t) => ({ mask: this.track[t]!, station: this.stationOf[t]! }))),
@@ -964,9 +981,11 @@ export class World implements TrainWorld {
         return null;
       },
       restore: () => {
-        for (const { t, mask, ground } of before) {
+        for (const { t, mask, ground, iron } of before) {
           this.track[t] = mask;
           this.terrain[t] = ground;
+          if (iron === undefined) this.ironRails.delete(t);
+          else this.ironRails.set(t, iron);
         }
       },
     };
@@ -1257,7 +1276,7 @@ export class World implements TrainWorld {
     const inside = (t: number) => t >= 0 && t % w >= x0 && t % w <= x1 && Math.floor(t / w) >= y0 && Math.floor(t / w) <= y1;
     // A connection that exists already weighs as plain track, so the route neither seeks other track out nor shies from it.
     const link = (a: number, b: number, d: Dir) =>
-      (this.track[a]! & bit(d)) !== 0 ? COSTS.track : SPAN[this.terrain[a]!] === "bridge" || SPAN[this.terrain[b]!] === "bridge" ? COSTS.bridge : SPAN[this.terrain[a]!] === "tunnel" || SPAN[this.terrain[b]!] === "tunnel" ? COSTS.tunnel : COSTS.track;
+      (this.track[a]! & bit(d)) !== 0 ? ROUTE_WEIGHT.track : SPAN[this.terrain[a]!] === "bridge" || SPAN[this.terrain[b]!] === "bridge" ? ROUTE_WEIGHT.bridge : SPAN[this.terrain[a]!] === "tunnel" || SPAN[this.terrain[b]!] === "tunnel" ? COSTS.tunnel : ROUTE_WEIGHT.track;
     /** Whether the route may come onto land tile `t` heading `d`: along a platform or a signal's line, and only straight over other track unless it ends there. */
     const enters = (t: number, d: Dir) => {
       if (!inside(t) || !this.trackGround(t)) return false;
@@ -1275,7 +1294,7 @@ export class World implements TrainWorld {
     // A* towards `to`: no step costs less than plain track per tile it moves, so this never
     // overestimates. Of states that look as good, the furthest along goes first, so a drag over open
     // ground doesn't search every staircase of equal cost.
-    const remaining = (t: number) => (Math.abs((t % w) - bx) + Math.abs(Math.floor(t / w) - by)) * COSTS.track;
+    const remaining = (t: number) => (Math.abs((t % w) - bx) + Math.abs(Math.floor(t / w) - by)) * ROUTE_WEIGHT.track;
     const rank = (cost: number, t: number) => cost + remaining(t) - cost / RANK_SCALE;
     const done = new Uint8Array(this.track.length * 4);
     const heap = new MinHeap();
@@ -1366,8 +1385,38 @@ export class World implements TrainWorld {
     );
   }
 
-  /** Price of laying `path` at this year's prices: only connections that do not exist yet, plus any woods cleared for them. */
-  trackCost(path: ReadonlyArray<readonly [number, number]>): number {
+  /** Rails on sale now: iron until it stops being made, steel once it goes on sale; iron first. */
+  railsOnSale(): RailKind[] {
+    const kinds: RailKind[] = [];
+    if (!this.reached(IRON_RAILS_OFF_SALE)) kinds.push("iron");
+    if (this.reached(STEEL_RAILS_ON_SALE)) kinds.push("steel");
+    return kinds;
+  }
+
+  /** The rails the Track tool lays unless told otherwise: the newest on sale. */
+  defaultRail(): RailKind {
+    return this.railsOnSale().at(-1)!;
+  }
+
+  /** Dollars a ton of `kind` rail costs in calendar year `year` (this one unless said), at its historical market price. */
+  railPrice(kind: RailKind, year = this.calendarYear()): number {
+    return kind === "iron" ? ironRailPrice(year) : steelRailPrice(year);
+  }
+
+  /** What new bridges are built of: iron, then steel from the Eads Bridge on. */
+  bridgeMetal(): RailKind {
+    return this.reached(STEEL_BRIDGES) ? "steel" : "iron";
+  }
+
+  /** What one new connection of `span` costs this year, with track of `rail` rails. */
+  connectionPrice(span: "track" | "bridge" | "tunnel", rail: RailKind): number {
+    if (span === "tunnel") return this.price(COSTS.tunnel);
+    if (span === "bridge") return this.price(BRIDGE_WORK) + Math.round(BRIDGE_METAL_TONNES * this.railPrice(this.bridgeMetal()));
+    return this.price(TRACK_WORK) + Math.round(RAIL_TONNES * this.railPrice(rail));
+  }
+
+  /** Price of laying `path` with `rail` rails at this year's prices: only connections that do not exist yet, plus any woods cleared for them. */
+  trackCost(path: ReadonlyArray<readonly [number, number]>, rail: RailKind = this.defaultRail()): number {
     let cost = 0;
     const cleared = new Set<number>();
     for (let i = 0; i + 1 < path.length; i++) {
@@ -1377,8 +1426,7 @@ export class World implements TrainWorld {
       const b = this.index(bx, by);
       const d = dirBetween(ax, ay, bx, by);
       if (a < 0 || b < 0 || d === null || (this.track[a]! & bit(d)) !== 0) continue;
-      const span = SPAN[this.terrain[a]!] ?? SPAN[this.terrain[b]!];
-      cost += this.price(span === "bridge" ? COSTS.bridge : span === "tunnel" ? COSTS.tunnel : COSTS.track);
+      cost += this.connectionPrice(SPAN[this.terrain[a]!] ?? SPAN[this.terrain[b]!] ?? "track", rail);
       for (const t of [a, b]) if (this.terrain[t] !== "grass") cleared.add(t);
     }
     // Each tile of forest cleared or rough ground worked once, however many connections it gets.
@@ -1387,8 +1435,8 @@ export class World implements TrainWorld {
     return cost + extra;
   }
 
-  /** Why the track along `path` cannot be laid, or null if it can. */
-  checkTrack(path: ReadonlyArray<readonly [number, number]>): string | null {
+  /** Why the track along `path` cannot be laid with `rail` rails, or null if it can. */
+  checkTrack(path: ReadonlyArray<readonly [number, number]>, rail: RailKind = this.defaultRail()): string | null {
     if (path.length < 2) return "Drag across at least two tiles to lay track";
     for (let i = 0; i < path.length; i++) {
       const [x, y] = path[i]!;
@@ -1423,7 +1471,7 @@ export class World implements TrainWorld {
         if (axisOf(d) !== station.axis) return `Track cannot branch off inside ${station.name}`;
       }
     }
-    return this.unaffordable(this.trackCost(path));
+    return this.unaffordable(this.trackCost(path, rail));
   }
 
   /**
@@ -1446,16 +1494,22 @@ export class World implements TrainWorld {
     return mask === 0b1111 || mask === (0b1111 & ~across);
   }
 
-  layTrack(path: ReadonlyArray<readonly [number, number]>): Result<number> {
-    const reason = this.checkTrack(path);
+  layTrack(path: ReadonlyArray<readonly [number, number]>, rail: RailKind = this.defaultRail()): Result<number> {
+    const reason = this.checkTrack(path, rail);
     if (reason) return fail(reason);
-    const cost = this.trackCost(path);
+    const cost = this.trackCost(path, rail);
     const tiles = path.map(([x, y]) => this.index(x, y));
+    const fresh = tiles.filter((t) => this.track[t] === 0 && !this.mainLine.has(t));
     const restorer = this.tileRestorer(tiles);
     for (let i = 0; i + 1 < path.length; i++) {
       const [ax, ay] = path[i]!;
       const [bx, by] = path[i + 1]!;
       this.connect(this.index(ax, ay), this.index(bx, by), dirBetween(ax, ay, bx, by)!);
+    }
+    // New track is of the rails laid, a bridge of the metal bridges are built of; the main line is the railway's.
+    for (const t of fresh) {
+      if ((this.terrain[t] === "water" ? this.bridgeMetal() : rail) === "iron") this.ironRails.set(t, this.today());
+      else this.ironRails.delete(t);
     }
     restorer.snapshot();
     this.spend(cost);
@@ -1737,10 +1791,10 @@ export class World implements TrainWorld {
       const n = this.neighbor(tile, d);
       if (n < 0) continue;
       this.track[n]! &= ~bit(opposite(d));
-      const span = SPAN[this.terrain[tile]!] ?? SPAN[this.terrain[n]!];
-      refund += this.price(span === "bridge" ? COSTS.bridge : span === "tunnel" ? COSTS.tunnel : COSTS.track);
+      refund += this.connectionPrice(SPAN[this.terrain[tile]!] ?? SPAN[this.terrain[n]!] ?? "track", this.ironRails.has(tile) ? "iron" : "steel");
     }
     this.track[tile] = 0;
+    this.ironRails.delete(tile);
     this.spend(-Math.round(refund * COSTS.trackRefund));
     this.version++;
     return ok("track");
@@ -3052,14 +3106,36 @@ export class World implements TrainWorld {
       business.earnedToday = 0;
     }
     if (this.money !== null) {
+      const day = Math.round(at / MINUTES_PER_DAY) + 1;
+      const year = this.calendarYear(at);
+      // Iron rails taken up are forgotten; worn-out ones are relaid, in steel once steel rails are made.
+      for (const t of this.ironRails.keys()) if (this.track[t] === 0) this.ironRails.delete(t);
+      const relayKind: RailKind = day >= dayOfDate(this.startYear, STEEL_RAILS_ON_SALE) ? "steel" : "iron";
+      let relaid = 0;
+      let relayTonnes = 0;
+      for (const [t, laid] of this.ironRails) {
+        if (this.terrain[t] === "water" || day - laid < IRON_RAIL_LIFE_DAYS) continue;
+        relaid++;
+        relayTonnes += (RAIL_TONNES * edgesOf(this.track[t]!).length) / 2;
+        if (relayKind === "steel") this.ironRails.delete(t);
+        else this.ironRails.set(t, day);
+      }
+      if (relaid > 0) {
+        const cost = Math.round(relayTonnes * this.railPrice(relayKind, year) * this.mods().upkeep);
+        this.charge("upkeep", cost);
+        this.announce(`Relaid ${relaid} tiles of worn iron rail in ${relayKind}: ${formatDollars(cost)}`, "info");
+      }
       let trackTiles = 0;
       let bridgeTiles = 0;
+      let ironBridgeTiles = 0;
       let tunnelTiles = 0;
       let marshTiles = 0;
       for (let t = 0; t < this.track.length; t++) {
         if (this.track[t] === 0 || this.mainLine.has(t)) continue;
-        if (this.terrain[t] === "water") bridgeTiles++;
-        else if (this.terrain[t] === "mountain") tunnelTiles++;
+        if (this.terrain[t] === "water") {
+          if (this.ironRails.has(t)) ironBridgeTiles++;
+          else bridgeTiles++;
+        } else if (this.terrain[t] === "mountain") tunnelTiles++;
         else trackTiles++;
         if (this.terrain[t] === "marsh") marshTiles++;
       }
@@ -3074,6 +3150,7 @@ export class World implements TrainWorld {
         Math.round(
           (trackTiles * UPKEEP_PER_TRACK_TILE +
             bridgeTiles * UPKEEP_PER_BRIDGE_TILE +
+            ironBridgeTiles * UPKEEP_PER_BRIDGE_TILE * IRON_BRIDGE_UPKEEP +
             tunnelTiles * UPKEEP_PER_TUNNEL_TILE +
             marshTiles * UPKEEP_MARSH_EXTRA +
             stationUpkeep +

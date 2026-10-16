@@ -26,7 +26,7 @@ describe("undo", () => {
     const world = map();
     const before = snapshot(world);
     const cost = unwrap(world.layTrack(World.trackPath(2, 10, 30, 10)));
-    expect(cost).toBeGreaterThan(28 * world.price(COSTS.track));
+    expect(cost).toBeGreaterThan(28 * world.connectionPrice("track", world.defaultRail()));
     const result = unwrap(world.undo());
     expect(result.refund).toBe(cost);
     expect(snapshot(world)).toEqual(before);

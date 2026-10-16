@@ -31,7 +31,7 @@ describe("the Track tool's route", () => {
     world.addTown("Midby", 15, 6, [world.index(15, 6)]);
     const path = plan(world, 5, 6, 25, 6);
     expect(path).not.toContainEqual([15, 6]);
-    expect(world.trackCost(path)).toBe(22 * world.price(5_000));
+    expect(world.trackCost(path)).toBe(22 * world.connectionPrice("track", world.defaultRail()));
   });
 
   it("joins a platform end when the drag stops beside it", () => {

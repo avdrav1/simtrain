@@ -24,7 +24,7 @@ describe("tunnels", () => {
     const world = ridge();
     const path = World.trackPath(10, 5, 20, 5);
     // 10 connections: 4 into or through the mountain, 6 on open ground.
-    expect(world.trackCost(path)).toBe(4 * world.price(COSTS.tunnel) + 6 * world.price(COSTS.track));
+    expect(world.trackCost(path)).toBe(4 * world.price(COSTS.tunnel) + 6 * world.connectionPrice("track", world.defaultRail()));
     unwrap(world.layTrack(path));
     expect(world.track[world.index(15, 5)]).not.toBe(0);
   });
@@ -65,7 +65,7 @@ describe("rough ground", () => {
     const world = ridge({ [row(2)]: "hill", [row(3)]: "rock", [row(4)]: "marsh" });
     const path = World.trackPath(1, 2, 6, 2);
     expect(world.trackCost(path)).toBe(
-      5 * world.price(COSTS.track) + world.price(ROUGH_GROUND.hill!) + world.price(ROUGH_GROUND.rock!) + world.price(ROUGH_GROUND.marsh!),
+      5 * world.connectionPrice("track", world.defaultRail()) + world.price(ROUGH_GROUND.hill!) + world.price(ROUGH_GROUND.rock!) + world.price(ROUGH_GROUND.marsh!),
     );
     unwrap(world.layTrack(path));
     world.time = MINUTES_PER_DAY - 0.5;

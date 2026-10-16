@@ -2,7 +2,7 @@ import { toGrid, toScreen } from "../render/iso";
 import type { Overlay, Renderer } from "../render/renderer";
 import { type Dir, E, N, S, W } from "../sim/dir";
 import { CAR_LENGTH, type TrainKind, pointBehindHead } from "../sim/train";
-import { type Axis, COSTS, ROUGH_GROUND, World } from "../sim/world";
+import { type Axis, COSTS, type RailKind, ROUGH_GROUND, World } from "../sim/world";
 import { DISTRICT_RADIUS } from "../sim/growth";
 import { MODELS, type ModelId, modelSummary } from "../sim/models";
 import { BUSINESSES, type BusinessKind, LAND_PRICE } from "../sim/business";
@@ -36,6 +36,8 @@ export interface UiState {
   trainKind: TrainKind;
   /** Model chosen for new trains of each kind. */
   models: Record<TrainKind, ModelId>;
+  /** Rails the Track tool lays, while both are on sale. */
+  rail: RailKind;
   /** What the Business tool builds. */
   businessKind: BusinessKind;
   speed: number;
@@ -251,15 +253,16 @@ export class Controller {
     const world = this.world;
     switch (this.ui.tool) {
       case "track": {
-        hint = `Drag from one end to the other: the track takes the cheapest way. Track ${formatMoney(world.price(COSTS.track))} a tile, +${formatMoney(world.price(COSTS.clearing))} to clear woods, more over hills, rock and marsh; bridges ${formatMoney(world.price(COSTS.bridge))} a span across water, tunnels ${formatMoney(world.price(COSTS.tunnel))} a tile through mountains`;
+        const rail = this.rail();
+        hint = `Drag from one end to the other: the track takes the cheapest way. Track with ${rail} rails ${formatMoney(world.connectionPrice("track", rail))} a tile, +${formatMoney(world.price(COSTS.clearing))} to clear woods, more over hills, rock and marsh; ${world.bridgeMetal()} bridges ${formatMoney(world.connectionPrice("bridge", rail))} a span across water, tunnels ${formatMoney(world.price(COSTS.tunnel))} a tile through mountains`;
         if (!hover) break;
         const start = this.trackStart ?? hover;
         const path = this.dragPath(start, hover);
         preview = path.map(([x, y]) => world.index(x, y)).filter((t) => t >= 0);
         // A single tile before dragging is just a cursor, not an error.
         if (path.length < 2) break;
-        const reason = world.checkTrack(path);
-        const cost = world.trackCost(path);
+        const reason = world.checkTrack(path, rail);
+        const cost = world.trackCost(path, rail);
         previewValid = reason === null;
         previewPath = path;
         previewLabel = reason ?? (cost === 0 ? "Already built" : formatMoney(cost));
@@ -279,7 +282,7 @@ export class Controller {
           reason ??
           (cost === 0
             ? "Already built"
-            : `${path.length} tiles: ${formatMoney(cost)}${bridge ? `, bridging the water at ${formatMoney(world.price(COSTS.bridge))} a span` : ""}${
+            : `${path.length} tiles of ${rail} rail: ${formatMoney(cost)}${bridge ? `, bridging the water in ${world.bridgeMetal()} at ${formatMoney(world.connectionPrice("bridge", rail))} a span` : ""}${
                 tunnel ? `, tunnelling through the mountain at ${formatMoney(world.price(COSTS.tunnel))} a tile` : ""
               }${rough > 0 ? `, with ${rough} tile${rough > 1 ? "s" : ""} of hill, rock or marsh costing extra` : ""}${names}`);
         break;
@@ -523,6 +526,11 @@ export class Controller {
     this.say(`${result.value.name} placed — add stops to its timetable`);
   }
 
+  /** The rails the Track tool lays: the ones picked while they are on sale, else the newest on sale. */
+  private rail(): RailKind {
+    return this.world.railsOnSale().includes(this.ui.rail) ? this.ui.rail : this.world.defaultRail();
+  }
+
   /**
    * The track a drag from `start` to `end` lays: the cheapest route, or, with none nearby, the plain one along x then y, so the
    * refusal says what is in the way. An end released just beside a platform end runs onto that platform, so it joins it rather
@@ -546,7 +554,7 @@ export class Controller {
     if (!start || !end) return;
     const path = this.dragPath(start, end);
     if (path.length < 2) return;
-    const result = this.world.layTrack(path);
+    const result = this.world.layTrack(path, this.rail());
     if (!result.ok) this.refuse(result.reason);
     else if (result.value > 0 || this.world.money === null) this.sound.play("track", path.length);
   }
