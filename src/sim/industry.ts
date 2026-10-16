@@ -1,3 +1,5 @@
+import { type HistDate, worksEra } from "./history";
+
 /** A factory covers a square this many tiles on a side. */
 export const FACTORY_SIZE = 2;
 /** A station collects a factory's output when any platform tile is within this many tiles (Chebyshev) of it. */
@@ -14,43 +16,81 @@ export const FACTORY_SHRINK_DAYS = 3;
 export const STOCKPILE_CAPACITY = 200;
 /** Game minutes a train spends off the map after leaving by an exit; it comes back full. */
 export const OFF_MAP_MINUTES = 60;
-/** What factories are, by name; the kind decides the cargo (see factoryCargo). */
-export const FACTORY_KINDS = ["Quarry", "Brickworks", "Cement Works", "Sawmill", "Timber Yard"];
 /** Factories keep at least this far apart, straight line between their north corners. */
 export const FACTORY_SPACING = 12;
 
-/** What freight trains carry: Timber builds houses and their first storeys, Stone the taller ones. */
-export type Cargo = "timber" | "stone";
-export const CARGOES: readonly Cargo[] = ["timber", "stone"];
+/**
+ * What freight trains carry: Timber builds houses and their first storeys, Stone the taller ones,
+ * Steel the skyscrapers. Coal and Iron ore go to the steel works, which make Iron, then Steel.
+ */
+export type Cargo = "timber" | "stone" | "coal" | "ore" | "iron" | "steel";
+export const CARGOES = ["timber", "stone", "coal", "ore", "iron", "steel"] as const satisfies readonly Cargo[];
+/** What each cargo is called, and what a tonne of it pays against Timber's. */
+export const CARGO_INFO: Readonly<Record<Cargo, { name: string; rate: number }>> = {
+  timber: { name: "Timber", rate: 1 },
+  stone: { name: "Stone", rate: 1 },
+  coal: { name: "Coal", rate: 0.6 },
+  ore: { name: "Iron ore", rate: 0.6 },
+  iron: { name: "Iron", rate: 1.5 },
+  steel: { name: "Steel", rate: 1.5 },
+};
 /** Tonnes of each cargo, as in a yard. */
 export type Stock = Record<Cargo, number>;
 
 export function emptyStock(): Stock {
-  return { timber: 0, stone: 0 };
+  return Object.fromEntries(CARGOES.map((c) => [c, 0])) as Stock;
 }
 
 export function stockTotal(stock: Stock): number {
-  return stock.timber + stock.stone;
+  return CARGOES.reduce((sum, c) => sum + stock[c], 0);
 }
 
-/** What a factory makes, from its kind in its name: sawmills and timber yards make Timber, the rest Stone. */
-export function factoryCargo(name: string): Cargo {
-  return /sawmill|timber/i.test(name) ? "timber" : "stone";
+/** "120 t coal · 40 t iron ore": the cargoes in `stock`, or "" when there are none. */
+export function stockText(stock: Stock): string {
+  return CARGOES.filter((c) => stock[c] > 0)
+    .map((c) => `${stock[c]} t ${CARGO_INFO[c].name.toLowerCase()}`)
+    .join(" · ");
 }
 
-/** Storeys up to this one are built of Timber; above it, of Stone. */
+export type FactoryKind = "quarry" | "brickworks" | "cementWorks" | "sawmill" | "timberYard" | "colliery" | "coalMine" | "ironMine" | "steelWorks";
+/** What each kind of factory is called and what it makes; a steel works makes what its era does (see factoryCargo). */
+export const FACTORY_KINDS: Readonly<Record<FactoryKind, { name: string; cargo: Cargo | null }>> = {
+  quarry: { name: "Quarry", cargo: "stone" },
+  brickworks: { name: "Brickworks", cargo: "stone" },
+  cementWorks: { name: "Cement Works", cargo: "stone" },
+  sawmill: { name: "Sawmill", cargo: "timber" },
+  timberYard: { name: "Timber Yard", cargo: "timber" },
+  colliery: { name: "Colliery", cargo: "coal" },
+  coalMine: { name: "Coal Mine", cargo: "coal" },
+  ironMine: { name: "Iron Mine", cargo: "ore" },
+  steelWorks: { name: "Steel Works", cargo: null },
+};
+export const FACTORY_KIND_IDS = Object.keys(FACTORY_KINDS) as [FactoryKind, ...FactoryKind[]];
+/** The factories that make building materials, as the map is laid out with them. */
+export const MATERIAL_KINDS: readonly FactoryKind[] = ["quarry", "brickworks", "cementWorks", "sawmill", "timberYard"];
+
+/** What `factory` makes: a steel works what its era's process does, any other what its kind does. */
+export function factoryCargo(factory: Pick<Factory, "kind">, world: { reached(date: HistDate): boolean }): Cargo {
+  return factory.kind === "steelWorks" ? worksEra(world).product : FACTORY_KINDS[factory.kind].cargo!;
+}
+
+/** Storeys up to this one are built of Timber; above it, of Stone, and above MASONRY_STOREYS, of Steel. */
 export const TIMBER_STOREYS = 2;
+export const MASONRY_STOREYS = 4;
 
 /** The cargo it takes to build a building up to `level` storeys. */
 export function storeyCargo(level: number): Cargo {
-  return level <= TIMBER_STOREYS ? "timber" : "stone";
+  return level <= TIMBER_STOREYS ? "timber" : level <= MASONRY_STOREYS ? "stone" : "steel";
 }
+
+/** What a town builds with instead when it has none of a short job's cargo: Stone for Timber, Iron for Stone. */
+export const STANDS_IN: Readonly<Partial<Record<Cargo, Cargo>>> = { timber: "stone", stone: "iron" };
 
 export interface Factory {
   id: number;
   name: string;
-  /** What it makes. */
-  cargo: Cargo;
+  /** What kind of factory it is, which decides what it makes (see factoryCargo). */
+  kind: FactoryKind;
   /** North (top-left in grid terms) corner of the footprint. */
   x: number;
   y: number;

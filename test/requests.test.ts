@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { emptyStock } from "../src/sim/industry";
 import { S } from "../src/sim/dir";
 import { CONTRACT_FORFEIT, MAX_OPEN_REQUESTS, REQUEST_DAYS, REQUEST_RATING_PENALTY, type TownRequest } from "../src/sim/requests";
 import { deserializeWorld, serializeWorld } from "../src/sim/save";
@@ -83,7 +84,7 @@ describe("town requests", () => {
 
   it("count the cargo delivered to the town's freight stations and pay the bonus once met", () => {
     const { world, east, source, goods } = railway("won", false);
-    source.stock = { timber: 0, stone: 200 };
+    source.stock = { ...emptyStock(), timber: 0, stone: 200 };
     const train = unwrap(world.addTrain(source.id, 3, "freight"));
     unwrap(
       world.setTimetable(train.id, [
@@ -100,7 +101,7 @@ describe("town requests", () => {
 
   it("aren't helped by the other cargo", () => {
     const { world, east, source, goods } = railway("won", false);
-    source.stock = { timber: 200, stone: 0 };
+    source.stock = { ...emptyStock(), timber: 200, stone: 0 };
     const train = unwrap(world.addTrain(source.id, 3, "freight"));
     unwrap(
       world.setTimetable(train.id, [

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { emptyStock } from "../src/sim/industry";
 import { E, N, S } from "../src/sim/dir";
 import { SAVE_VERSION, deserializeWorld, serializeWorld } from "../src/sim/save";
 import { generateTerrain } from "../src/sim/terrain";
@@ -26,7 +27,7 @@ function busyWorld(): World {
   world.addTown("Eastby", 27, 6, [world.index(27, 6)]);
   world.money = 5_000_000;
   world.goal = { deadlineDay: 3, startingFunds: 5_000_000, status: "playing", connected: [], endedAt: null, bankrupt: false };
-  world.addFactory("Southby Quarry", 20, 13);
+  world.addFactory("quarry", "Southby Quarry", 20, 13);
   unwrap(world.layTrack(World.trackPath(1, 10, 28, 10)));
   unwrap(world.layTrack(World.trackPath(14, 10, 14, 4)));
   unwrap(world.layTrack(World.trackPath(5, 10, 5, 17)));
@@ -35,10 +36,10 @@ function busyWorld(): World {
   const east = unwrap(world.placeStation(27, 10, "x"));
   const north = unwrap(world.placeStation(14, 3, "y"));
   const yard = unwrap(world.placeStation(21, 10, "x", N));
-  yard.stock = { timber: 35, stone: 0 };
+  yard.stock = { ...emptyStock(), timber: 35, stone: 0 };
   const mill = unwrap(world.placeStation(9, 10, "x", N));
   const westYard = unwrap(world.placeStation(4, 3, "x", N));
-  westYard.stock = { timber: 0, stone: 40 };
+  westYard.stock = { ...emptyStock(), timber: 0, stone: 40 };
   const a = unwrap(world.addTrain(west.id, 2));
   const b = unwrap(world.addTrain(north.id, 3));
   unwrap(

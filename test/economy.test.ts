@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { emptyStock } from "../src/sim/industry";
 import { N, S } from "../src/sim/dir";
 import {
   LOAN_LIMIT,
@@ -165,10 +166,11 @@ describe("money", () => {
     yard.townId = town.id;
     const train = unwrap(world.addTrain(yard.id, 1, "freight"));
     train.cargo = 20;
+    train.cargoKind = "timber";
     unwrap(world.setTimetable(train.id, [{ stationId: yard.id, dwell: 5, departures: [], freight: "unload" }]));
     run(world, 2);
     // Set aboard directly, the load has no station it came from: it pays the flat part only.
-    expect(world.ledger.today.freight).toBe(20 * freightPay(0));
+    expect(world.ledger.today.freight).toBe(20 * freightPay(0, "timber"));
   });
 
   it("pays for freight by the distance from where it was loaded, and keeps that through a save", () => {
@@ -177,7 +179,7 @@ describe("money", () => {
     unwrap(world.layTrack(World.trackPath(2, 10, 36, 10)));
     const drop = unwrap(world.placeStation(4, 10, "x", N));
     const pick = unwrap(world.placeStation(34, 10, "x", S));
-    pick.stock = { timber: 200, stone: 200 };
+    pick.stock = { ...emptyStock(), timber: 200, stone: 200 };
     world.money = 1_000_000;
     const train = unwrap(world.addTrain(pick.id, 1, "freight"));
     unwrap(
@@ -192,7 +194,7 @@ describe("money", () => {
     expect(unwrap(deserializeWorld(data)).trains[0]!.cargoFrom).toBe(pick.id);
     for (let m = 0; train.stats.today.delivered === 0 && m < 6 * 60; m += 0.25) world.step(0.25);
     // The platforms' middles, (34,10) and (4,10), are 30 tiles apart.
-    expect(world.ledger.today.freight).toBe(train.stats.today.delivered * freightPay(30));
+    expect(world.ledger.today.freight).toBe(train.stats.today.delivered * freightPay(30, "timber"));
   });
 
   it("costs and pays nothing where building is free", () => {
@@ -232,13 +234,13 @@ describe("service ratings", () => {
     const goods = unwrap(world.placeStation(8, 4, "y", 1));
     expect(goods.townId).toBe(west.id);
     expect(a.townId).toBe(west.id);
-    goods.stock = { timber: 200, stone: 200 };
+    goods.stock = { ...emptyStock(), timber: 200, stone: 200 };
     run(world, 6 * 60);
     expect(west.buildings.length).toBeGreaterThan(3);
     // Fair to begin with; then riders pile up and give up.
     run(world, 24 * 60);
     expect(serviceOf(west.rating)).toBe("poor");
-    goods.stock = { timber: 200, stone: 200 };
+    goods.stock = { ...emptyStock(), timber: 200, stone: 200 };
     const storeys = () => west.buildings.reduce((s, t) => s + world.buildingLevel[t]!, 0);
     const grown = storeys();
     run(world, 60);

@@ -5,7 +5,7 @@
  * number here is a balance choice.
  */
 import { RIDERS_PER_PERSON_HOUR, serviceOf, travellers } from "./economy";
-import type { Cargo } from "./industry";
+import { CARGO_INFO, type Cargo } from "./industry";
 import { MINUTES_PER_DAY } from "./time";
 import { roll } from "./wear";
 import type { Town, World } from "./world";
@@ -77,7 +77,7 @@ function townById(world: World, id: number | null): Town | undefined {
 /** "Ashford wants 200 t of Stone", "Ashford wants a passenger line to Kingsbury", "Ashford wants 300 riders carried". */
 export function requestTitle(world: World, r: TownRequest): string {
   const town = townById(world, r.townId)?.name ?? "A town";
-  if (r.kind === "deliver") return `${town} wants ${r.amount} t of ${r.cargo === "stone" ? "Stone" : "Timber"}`;
+  if (r.kind === "deliver") return `${town} wants ${r.amount} t of ${CARGO_INFO[r.cargo!].name}`;
   if (r.kind === "link") return `${town} wants a passenger line to ${townById(world, r.toTownId)?.name ?? "another town"}`;
   return `${town} wants ${r.amount.toLocaleString("en-US")} riders to take the train`;
 }

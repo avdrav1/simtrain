@@ -1,6 +1,6 @@
 import { AlphaFilter, Container, Graphics, Rectangle, type Renderer as PixiRenderer, Text } from "pixi.js";
 import { type Dir, E, N, S, W, bit, edgesOf, opposite } from "../sim/dir";
-import { CARGOES, type Cargo, FACTORY_CATCHMENT, FACTORY_SIZE, type Factory } from "../sim/industry";
+import { CARGOES, type Cargo, FACTORY_CATCHMENT, FACTORY_SIZE, type Factory, factoryCargo, stockText } from "../sim/industry";
 import { MODELS } from "../sim/models";
 import { CAR_LENGTH, type Train, WAGON_CAPACITY, pointBehindHead, segPoint } from "../sim/train";
 import { CATCHMENT, INTERCHANGE_REACH, type Station, type Town, type World } from "../sim/world";
@@ -11,7 +11,7 @@ import { NIGHT_TINT, daylight, multiply, skyTint } from "./daylight";
 import { BARE, type Leaves, type Season, iced, seasonAt, seasonal, snowCapped } from "./seasons";
 import { minuteOfDay } from "../sim/time";
 import { USES } from "../sim/growth";
-import { fromView, project, setView, toScreen, toView, viewBox, viewDir, viewTurns } from "./iso";
+import { TILE_H, TILE_W, fromView, project, setView, toScreen, toView, viewBox, viewDir, viewTurns } from "./iso";
 import { Effects, LABEL_FONT } from "./effects";
 
 export interface Overlay {
@@ -109,6 +109,8 @@ const FACTORY_ROOF = 0x5d636b;
 const CHIMNEY_LIGHT = 0x9a9ea5;
 const CHIMNEY_DARK = 0x767b82;
 const CHIMNEY_TOP = 0x3d4247;
+/** The molten top of a blast furnace, bright by day and night. */
+const FURNACE_GLOW = 0xe8742a;
 /** A closed factory's walls: weathered grey, with no chimney. */
 const CLOSED_WALL_LIGHT = 0x8d8a86;
 const CLOSED_WALL_DARK = 0x6b6864;
@@ -119,9 +121,16 @@ const TONNES_PER_CUBE = 10;
 const CUBE_SIZE = 0.3;
 const CUBE_HEIGHT = 10;
 const CUBE_COLORS: [number, number, number] = [0xe6e9ec, 0xc3c8cd, 0xfafbfc];
-/** Timber in yards and wagons: brown, beside Stone's pale grey. */
+/** Timber in yards and wagons: brown, beside Stone's pale grey; coal black, ore rust, iron grey, steel blue-grey. */
 const TIMBER_COLORS: [number, number, number] = [0xc08a52, 0x956539, 0xd9a86e];
-const CARGO_COLORS: Record<Cargo, [number, number, number]> = { timber: TIMBER_COLORS, stone: CUBE_COLORS };
+const CARGO_COLORS: Record<Cargo, [number, number, number]> = {
+  timber: TIMBER_COLORS,
+  stone: CUBE_COLORS,
+  coal: [0x3a3d42, 0x2a2c30, 0x55595f],
+  ore: [0x9c4a32, 0x7a3725, 0xb8644a],
+  iron: [0x6f7780, 0x575e66, 0x8a939c],
+  steel: [0xaab8c6, 0x8d9bab, 0xc8d4e0],
+};
 const CUBE_EDGE = 0x8f979f;
 /** Where cubes sit in a yard tile: a 2×2 grid, stacked in layers. */
 const CUBE_SLOTS: ReadonlyArray<readonly [number, number]> = [
@@ -390,10 +399,9 @@ export class Renderer {
       people.label.text = `${now.toLocaleString("en-US")} people`;
     }
     for (const { station, label } of this.stockLabels) {
-      const { timber, stone } = station.stock;
-      const text = timber > 0 && stone > 0 ? `${timber} t timber · ${stone} t stone` : timber > 0 ? `${timber} t timber` : `${stone} t stone`;
+      const text = stockText(station.stock);
       if (label.text !== text) label.text = text;
-      label.visible = timber + stone > 0;
+      label.visible = text !== "";
     }
   }
 
@@ -704,28 +712,108 @@ export class Renderer {
     g.poly([a.x, a.y, b.x, b.y, b.x, b.y - rise + 3, (a.x + b.x) / 2, (a.y + b.y) / 2 - rise, a.x, a.y - rise + 3]).fill(paint(PORTAL));
   }
 
-  /** A brick shed over the whole footprint, taller at each level, with a chimney a level along its back edge as the view shows it. */
+  /**
+   * A factory over its whole footprint, by kind. A mine is a headframe over its shaft, a winding
+   * shed and spoil heaps of what it digs, more of them at each level. A steel works is a long shed
+   * with a blast furnace at its front corner and a stack on its roof per level. Anything else is a
+   * brick shed, taller at each level, with a chimney a level along its back edge as the view shows it.
+   * A closed one keeps its weathered grey walls and has no chimney, stack or headframe.
+   */
   private drawFactory(g: Graphics, factory: Factory, paint: (c: number) => number): void {
     const inset = 0.12;
-    const height = 16 + 5 * (factory.level - 1);
     const closed = factory.closed;
-    this.drawBox(g, factory.x + inset, factory.y + inset, factory.x + FACTORY_SIZE - inset, factory.y + FACTORY_SIZE - inset, 0, height, [
+    const walls: [number, number, number] = [
       paint(closed ? CLOSED_WALL_LIGHT : FACTORY_WALL_LIGHT),
       paint(closed ? CLOSED_WALL_DARK : FACTORY_WALL_DARK),
       paint(snowCapped(FACTORY_ROOF, this.season)),
-    ]);
-    if (closed) return;
-    // Along the back edge in view space, back in grid space to draw them.
+    ];
+    const chimney: [number, number, number] = [paint(CHIMNEY_LIGHT), paint(CHIMNEY_DARK), paint(CHIMNEY_TOP)];
+    // Laid out in view space, so the back edge and front corner are the ones the viewer sees.
     const v = viewBox(factory.x, factory.y, factory.x + FACTORY_SIZE, factory.y + FACTORY_SIZE);
-    for (let i = 0; i < factory.level; i++) {
-      const a = fromView(v.x0 + inset + 0.15 + 0.4 * i, v.y0 + inset + 0.15);
-      const b = fromView(v.x0 + inset + 0.45 + 0.4 * i, v.y0 + inset + 0.45);
-      this.drawBox(g, Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y), height, 22, [
-        paint(CHIMNEY_LIGHT),
-        paint(CHIMNEY_DARK),
-        paint(CHIMNEY_TOP),
-      ]);
+    switch (factory.kind) {
+      case "colliery":
+      case "coalMine":
+      case "ironMine": {
+        const spoil = paint(CARGO_COLORS[factoryCargo(factory, this.world)][1]);
+        // Spoil heaps from the back corner out along the two back edges, one more at each level.
+        const heaps: Array<[number, number]> = [
+          [0.45, 0.45],
+          [1.05, 0.35],
+          [0.35, 1.05],
+          [1.6, 0.4],
+        ];
+        for (const [hx, hy] of heaps.slice(0, Math.max(1, factory.level))) this.drawCone(g, v.x0 + hx, v.y0 + hy, 0.3, 16, spoil);
+        if (!closed) this.drawHeadframe(g, v.x0 + 1.4, v.y0 + 1.0, paint(CHIMNEY_DARK));
+        // The winding shed: one tile wide, along the front of the footprint.
+        this.drawViewBox(g, v.x0 + inset, v.y1 - 1 + inset, v.x1 - inset, v.y1 - inset, 0, 12, walls);
+        return;
+      }
+      case "steelWorks": {
+        const height = 22 + 5 * (factory.level - 1);
+        // A long shed over the back of the footprint, leaving the front corner for the furnace.
+        this.drawViewBox(g, v.x0 + inset, v.y0 + inset, v.x1 - inset, v.y0 + 1.15, 0, height, walls);
+        if (closed) return;
+        for (let i = 0; i < factory.level; i++) {
+          const x0 = v.x0 + inset + 0.15 + 0.4 * i;
+          this.drawViewBox(g, x0, v.y0 + inset + 0.15, x0 + 0.24, v.y0 + inset + 0.39, height, 38, chimney);
+        }
+        this.drawFurnace(g, v.x1 - inset - 0.32, v.y1 - inset - 0.32, paint);
+        return;
+      }
+      default: {
+        const height = 16 + 5 * (factory.level - 1);
+        this.drawViewBox(g, v.x0 + inset, v.y0 + inset, v.x1 - inset, v.y1 - inset, 0, height, walls);
+        if (closed) return;
+        for (let i = 0; i < factory.level; i++) {
+          this.drawViewBox(g, v.x0 + inset + 0.15 + 0.4 * i, v.y0 + inset + 0.15, v.x0 + inset + 0.45 + 0.4 * i, v.y0 + inset + 0.45, height, 22, chimney);
+        }
+      }
     }
+  }
+
+  /** `drawBox` for a box given in view space. */
+  private drawViewBox(g: Graphics, vx0: number, vy0: number, vx1: number, vy1: number, base: number, h: number, colors: [number, number, number]): void {
+    const a = fromView(vx0, vy0);
+    const b = fromView(vx1, vy1);
+    this.drawBox(g, Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y), base, h, colors);
+  }
+
+  /** A heap of spoil `h` pixels high, `r` tiles across its foot, centred on view point (vx, vy). */
+  private drawCone(g: Graphics, vx: number, vy: number, r: number, h: number, color: number): void {
+    const p = project(vx, vy);
+    // A circle of r tiles on the ground shows as an ellipse this wide and deep.
+    const rx = r * TILE_W * Math.SQRT1_2;
+    const ry = r * TILE_H * Math.SQRT1_2;
+    g.ellipse(p.x, p.y, rx, ry).fill(color);
+    g.poly([p.x - rx, p.y, p.x, p.y + ry, p.x + rx, p.y, p.x, p.y - h]).fill(color);
+  }
+
+  /** A pit headframe over view point (vx, vy): two posts leaning together, the winding wheel on top. */
+  private drawHeadframe(g: Graphics, vx: number, vy: number, color: number): void {
+    const p = project(vx, vy);
+    const top = { x: p.x, y: p.y - 34 };
+    const spread = 0.28;
+    const left = project(vx - spread, vy + spread);
+    const right = project(vx + spread, vy - spread);
+    g.moveTo(left.x, left.y).lineTo(top.x, top.y).lineTo(right.x, right.y).stroke({ width: 2.5, color });
+    // A cross-brace halfway up, and the rope down the shaft.
+    g.moveTo((left.x + top.x) / 2, (left.y + top.y) / 2)
+      .lineTo((right.x + top.x) / 2, (right.y + top.y) / 2)
+      .stroke({ width: 1.5, color });
+    g.moveTo(top.x, top.y).lineTo(p.x, p.y).stroke({ width: 1, color });
+    g.circle(top.x, top.y - 4, 4).stroke({ width: 1.5, color });
+  }
+
+  /** A blast furnace on view point (vx, vy): a cylinder 0.22 tiles round and 30 pixels high, glowing on top. */
+  private drawFurnace(g: Graphics, vx: number, vy: number, paint: (c: number) => number): void {
+    const p = project(vx, vy);
+    const rx = 0.22 * TILE_W * Math.SQRT1_2;
+    const ry = 0.22 * TILE_H * Math.SQRT1_2;
+    const h = 30;
+    g.ellipse(p.x, p.y, rx, ry).fill(paint(CHIMNEY_DARK));
+    g.rect(p.x - rx, p.y - h, rx, h).fill(paint(CHIMNEY_LIGHT));
+    g.rect(p.x, p.y - h, rx, h).fill(paint(CHIMNEY_DARK));
+    g.ellipse(p.x, p.y - h, rx, ry).fill(FURNACE_GLOW);
   }
 
   private drawStations(selectedId: number | null): void {
@@ -1127,7 +1215,7 @@ export class Renderer {
           toScreen(back.x - nx, back.y - ny),
           toScreen(back.x + nx, back.y + ny),
         ];
-        const perWagon = MODELS[train.model].perCar;
+        const perWagon = Math.floor(MODELS[train.model].perCar * this.world.freightCarFactor());
         const load = Math.min(perWagon, Math.max(0, train.cargo - i * perWagon));
         const [vf, vb] = [toView(front.x, front.y), toView(back.x, back.y)];
         cars.push({ depth: vf.x + vf.y + vb.x + vb.y, train, corners, load, front, back });
@@ -1148,10 +1236,10 @@ export class Renderer {
       const top = corners.map((c) => ({ x: c.x, y: c.y - height }));
       g.poly(top).fill(freight ? shade(train.color, 0.35) : train.color);
       if (train.id === selectedId) g.poly(top).stroke({ width: 2, color: 0xffffff });
-      const cubes = Math.ceil(load / TONNES_PER_CUBE);
+      const cubes = train.cargoKind === null ? 0 : Math.ceil(load / TONNES_PER_CUBE);
       for (let j = 0; j < cubes; j++) {
         const f = (j + 0.5) / cubes;
-        this.drawCube(g, front.x + (back.x - front.x) * f, front.y + (back.y - front.y) * f, height - 2, CARGO_COLORS[train.cargoKind ?? "stone"]);
+        this.drawCube(g, front.x + (back.x - front.x) * f, front.y + (back.y - front.y) * f, height - 2, CARGO_COLORS[train.cargoKind!]);
       }
     }
   }

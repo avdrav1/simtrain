@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { S } from "../src/sim/dir";
 import { BOOM_OUTPUT, CLOSURE_AFTER_DAYS, COACH_RIDERS, FESTIVAL_RIDERS, type MapEvent, endEvents, openFactory, rollEvent, townRiderFactor } from "../src/sim/events";
-import { FACTORY_OUTPUT, distanceToFactory } from "../src/sim/industry";
+import { FACTORY_OUTPUT, distanceToFactory, factoryCargo } from "../src/sim/industry";
 import { createRng } from "../src/sim/rng";
 import { deserializeWorld, serializeWorld } from "../src/sim/save";
 import { createScenario } from "../src/sim/scenario";
@@ -28,7 +28,7 @@ function event(world: World, kind: MapEvent["kind"], target: { townId?: number; 
 function map(status: GoalStatus = "won") {
   const world = new World(40, 16);
   const town = world.addTown("Westby", 4, 6, [world.index(4, 6), world.index(5, 6), world.index(3, 6), world.index(4, 5)]);
-  const mill = world.addFactory("Pine Sawmill", 26, 2);
+  const mill = world.addFactory("sawmill", "Pine Sawmill", 26, 2);
   world.money = 5_000_000;
   world.goal = { deadlineDay: 9, startingFunds: 5_000_000, status, connected: [], endedAt: null, bankrupt: false };
   unwrap(world.layTrack(World.trackPath(2, 10, 10, 10)));
@@ -101,28 +101,28 @@ describe("happenings on the map", () => {
 
   it("never close a factory early in the game, nor the last one making its cargo", () => {
     const { world } = map();
-    const quarry = world.addFactory("Grey Quarry", 26, 12);
-    world.addFactory("Oak Sawmill", 14, 12);
+    const quarry = world.addFactory("quarry", "Grey Quarry", 26, 12);
+    world.addFactory("sawmill", "Oak Sawmill", 14, 12);
     let closedAt: number | null = null;
     for (let day = 1; day <= 200; day++) {
       world.time = day * MINUTES_PER_DAY;
       rollEvent(world, world.time);
       if (closedAt === null && world.factories.some((f) => f.closed)) closedAt = day;
       expect(quarry.closed).toBe(false);
-      expect(world.factories.filter((f) => f.cargo === "timber" && !f.closed).length).toBeGreaterThanOrEqual(1);
+      expect(world.factories.filter((f) => factoryCargo(f, world) === "timber" && !f.closed).length).toBeGreaterThanOrEqual(1);
     }
     // One of the two sawmills does close in time, but never before CLOSURE_AFTER_DAYS.
     expect(closedAt).toBeGreaterThanOrEqual(CLOSURE_AFTER_DAYS);
   });
 
-  it("a new factory opens away from the towns, making the cargo fewer factories make, named after its nearest town", () => {
+  it("a new factory opens away from the towns, making the raw material fewer factories make, named after its nearest town", () => {
     const world = createScenario(3);
-    const timber = world.factories.filter((f) => f.cargo === "timber").length;
-    const stone = world.factories.length - timber;
+    const raw = ["timber", "stone", "coal", "ore"] as const;
+    const counts = raw.map((c) => world.factories.filter((f) => factoryCargo(f, world) === c).length);
     const factory = openFactory(world, createRng(1))!;
     expect(factory).toBe(world.factories.at(-1));
-    // Timber when the two are level.
-    expect(factory.cargo).toBe(stone < timber ? "stone" : "timber");
+    // The first of the raw materials when they are level.
+    expect(factoryCargo(factory, world)).toBe(raw[counts.indexOf(Math.min(...counts))]);
     for (const town of world.towns) expect(distanceToFactory(factory.x, factory.y, town.x, town.y)).toBeGreaterThanOrEqual(FACTORY_TOWN_GAP);
     const nearest = [...world.towns].sort((a, b) => Math.hypot(a.x - factory.x, a.y - factory.y) - Math.hypot(b.x - factory.x, b.y - factory.y))[0]!;
     expect(factory.name.startsWith(nearest.name)).toBe(true);

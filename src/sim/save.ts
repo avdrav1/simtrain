@@ -4,7 +4,7 @@ import { DIRS, E, S, bit, edgesOf, opposite } from "./dir";
 import { STATION_UPGRADES, emptyLedger, emptyTrainDay, emptyTrainYear } from "./economy";
 import { MAX_LEVEL, USES } from "./growth";
 import { MODELS, type ModelId, isModelId } from "./models";
-import { FACTORY_MAX_LEVEL, STOCKPILE_CAPACITY } from "./industry";
+import { CARGOES, type Cargo, FACTORY_KIND_IDS, FACTORY_MAX_LEVEL, STOCKPILE_CAPACITY, stockTotal } from "./industry";
 import type { RouteStep, Seg } from "./route";
 import type { Terrain } from "./terrain";
 import { FIRST_START_YEAR, LAST_START_YEAR } from "./time";
@@ -27,11 +27,8 @@ const seg = z.tuple([tile, dir, dir]);
 const minutes = z.number().finite().nonnegative();
 const tonnes = z.number().int().nonnegative();
 const yardTonnes = tonnes.max(STOCKPILE_CAPACITY);
-/** A yard's Timber and Stone. Games saved with one cargo held a single number: split half and half. */
-const stock = z.preprocess(
-  (v) => (typeof v === "number" ? { timber: Math.ceil(v / 2), stone: Math.floor(v / 2) } : v),
-  z.object({ timber: yardTonnes, stone: yardTonnes }),
-);
+/** A yard's tonnes of each cargo. */
+const stock = z.object(Object.fromEntries(CARGOES.map((c) => [c, yardTonnes])) as Record<Cargo, typeof yardTonnes>);
 const name = z.string().min(1).max(80);
 const count = z.number().int().nonnegative();
 const money = z.number().int();
@@ -178,7 +175,7 @@ const saveSchema = z.object({
         id: z.number().int().positive(),
         kind: z.enum(["deliver", "link", "riders"]),
         townId: z.number().int().positive(),
-        cargo: z.enum(["timber", "stone"]).nullable(),
+        cargo: z.enum(CARGOES).nullable(),
         toTownId: z.number().int().positive().nullable(),
         amount: count,
         progress: count,
@@ -241,6 +238,7 @@ const saveSchema = z.object({
     z.object({
       id: z.number().int().positive(),
       name,
+      kind: z.enum(FACTORY_KIND_IDS),
       x: z.number().int().nonnegative(),
       y: z.number().int().nonnegative(),
       closed: z.boolean().default(false),
@@ -291,8 +289,7 @@ const saveSchema = z.object({
       kind: z.enum(["passenger", "freight"]),
       model: z.string().refine(isModelId),
       cargo: tonnes,
-      // Missing from games saved with one cargo: what they carried counts as Timber.
-      cargoKind: z.enum(["timber", "stone"]).nullable().optional(),
+      cargoKind: z.enum(CARGOES).nullable(),
       // Missing from games saved before freight paid by distance: their load pays the flat part only.
       cargoFrom: z.number().int().positive().nullable().default(null),
       passengers: z.array(
@@ -418,6 +415,7 @@ export function serializeWorld(world: World): SaveData {
     factories: world.factories.map((f) => ({
       id: f.id,
       name: f.name,
+      kind: f.kind,
       x: f.x,
       y: f.y,
       closed: f.closed,
@@ -550,7 +548,7 @@ export function deserializeWorld(json: unknown): Result<World> {
   for (const [i, f] of data.factories.entries()) {
     if (f.id !== i + 1) return damaged("factory ids out of order");
     try {
-      Object.assign(world.addFactory(f.name, f.x, f.y), { closed: f.closed, level: f.level, madeToday: f.madeToday, lostToday: f.lostToday, lossDays: f.lossDays });
+      Object.assign(world.addFactory(f.kind, f.name, f.x, f.y), { closed: f.closed, level: f.level, madeToday: f.madeToday, lostToday: f.lostToday, lossDays: f.lossDays });
     } catch {
       return damaged(`${f.name} is not on clear ground`);
     }
@@ -567,7 +565,7 @@ export function deserializeWorld(json: unknown): Result<World> {
     if (s.factoryId !== null && s.factoryId > world.factories.length) return damaged(`${s.name} collects from a missing factory`);
     if (
       (s.kind === "exit") !== (s.exit !== null) ||
-      (s.kind !== "freight" && (s.yard.length > 0 || s.stock.timber + s.stock.stone !== 0 || s.factoryId !== null))
+      (s.kind !== "freight" && (s.yard.length > 0 || stockTotal(s.stock) !== 0 || s.factoryId !== null))
     ) {
       return damaged(`${s.name} is the wrong kind of station`);
     }
@@ -625,7 +623,7 @@ export function deserializeWorld(json: unknown): Result<World> {
     if (!townExists(t.lastTownId)) return damaged(`${t.name} came from a missing town`);
     const model = t.model as ModelId;
     if (MODELS[model].kind !== t.kind) return damaged(`${t.name} is an unknown kind of train`);
-    if (t.cargo > cargoCapacity({ ...t, model })) return damaged(`${t.name} carries more than it holds`);
+    if (t.cargo > cargoCapacity({ ...t, model }, world.freightCarFactor())) return damaged(`${t.name} carries more than it holds`);
     if (t.kind !== "passenger" && t.passengers.length > 0) return damaged(`${t.name} has riders but is not a passenger train`);
     if (t.passengers.some((g) => !data.stations.some((s) => s.id === g.from))) return damaged(`${t.name}'s riders came from a missing station`);
     if (t.passengers.some((g) => g.to !== null && !townExists(g.to))) return damaged(`${t.name}'s riders are bound for a missing town`);
@@ -642,7 +640,7 @@ export function deserializeWorld(json: unknown): Result<World> {
       kind: t.kind,
       model,
       cargo: t.cargo,
-      cargoKind: t.cargoKind ?? (t.cargo > 0 ? "timber" : null),
+      cargoKind: t.cargoKind,
       cargoFrom: t.cargoFrom,
       passengers: t.passengers.map((g) => ({ ...g })),
       stats: structuredClone(t.stats),

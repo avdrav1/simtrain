@@ -58,7 +58,7 @@ describe("jobs", () => {
     expect(before).toBeGreaterThan(0);
     unwrap(world.placeBusiness(32, 7, "office"));
     expect(world.jobs(work)).toBe(before + BUSINESSES.office.jobs);
-    const factory = world.addFactory("Workby Quarry", 36, 12);
+    const factory = world.addFactory("quarry", "Workby Quarry", 36, 12);
     expect(world.jobs(work)).toBe(before + BUSINESSES.office.jobs + FACTORY_JOBS);
     factory.closed = true;
     expect(world.jobs(work)).toBe(before + BUSINESSES.office.jobs);

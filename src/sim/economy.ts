@@ -7,6 +7,7 @@
  */
 
 import { MODELS, type ModelId } from "./models";
+import { CARGO_INFO, type Cargo } from "./industry";
 
 /** Room for people in each storey of a town's homes. */
 export const PEOPLE_PER_STOREY = 15;
@@ -162,12 +163,12 @@ export function fare(distance: number): number {
   return Math.round(FARE_BASE + FARE_PER_TILE * distance);
 }
 
-/** Freight pay per tonne is a flat part plus a part per tile, straight line, between where it was loaded and where a town takes it. */
+/** Freight pay per tonne is a flat part plus a part per tile, straight line, between where it was loaded and where it was taken, by what the cargo is worth. */
 export const FREIGHT_BASE = 60;
 export const FREIGHT_PER_TILE = 8;
-/** What a town pays for a tonne carried `distance` tiles. */
-export function freightPay(distance: number): number {
-  return Math.round(FREIGHT_BASE + FREIGHT_PER_TILE * distance);
+/** What a tonne of `cargo` carried `distance` tiles pays. */
+export function freightPay(distance: number, cargo: Cargo): number {
+  return Math.round((FREIGHT_BASE + FREIGHT_PER_TILE * distance) * CARGO_INFO[cargo].rate);
 }
 
 /** Hourly cost of running a train of `cars` cars of `model` (a Local or Hauler unless said). */

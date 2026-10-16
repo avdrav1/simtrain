@@ -93,6 +93,11 @@ export const WORKS_ERAS: readonly WorksEra[] = [
   { from: [1886, 1], process: "Open hearth", product: "steel", ore: 1.8, coal: 1.6, perLevel: 8 },
 ];
 
+/** The works era in force for a world: the latest whose month has come, else the first. */
+export function worksEra(world: { reached(date: HistDate): boolean }): WorksEra {
+  return [...WORKS_ERAS].reverse().find((e) => e.from === null || world.reached(e.from))!;
+}
+
 /** Railroad and steel technology, in date order, with the news line each makes. */
 export const TECH = [
   { id: "bessemer", at: [1856, 8], text: "Henry Bessemer tells the British Association how to make steel by blowing air through molten iron." },

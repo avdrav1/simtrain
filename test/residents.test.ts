@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { emptyStock } from "../src/sim/industry";
 import { OCCUPANCY_UNSERVED_BASE, SHRINK_AFTER, occupancyTarget, residentStep, serviceOf } from "../src/sim/economy";
 import { deserializeWorld, serializeWorld } from "../src/sim/save";
 import { MINUTES_PER_DAY } from "../src/sim/time";
@@ -80,7 +81,7 @@ describe("residents", () => {
     unwrap(world.layTrack(World.trackPath(8, 2, 8, 9)));
     const goods = unwrap(world.placeStation(8, 4, "y", 1));
     expect(a.townId).toBe(west.id);
-    goods.stock = { timber: 200, stone: 200 };
+    goods.stock = { ...emptyStock(), timber: 200, stone: 200 };
     run(world, 30 * 60);
     expect(serviceOf(west.rating)).toBe("poor");
     const grown = world.storeys(west);

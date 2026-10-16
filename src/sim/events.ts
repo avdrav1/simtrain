@@ -6,7 +6,8 @@
  * a balance choice.
  */
 import { serviceOf } from "./economy";
-import { CARGOES, FACTORY_KINDS, FACTORY_OUTPUT, FACTORY_SIZE, FACTORY_SPACING, type Factory, distanceToFactory, factoryCargo } from "./industry";
+import { CARGO_INFO, type Cargo, FACTORY_KINDS, FACTORY_OUTPUT, FACTORY_SIZE, FACTORY_SPACING, type Factory, type FactoryKind, distanceToFactory, factoryCargo } from "./industry";
+import { MESABI, MESABI_OUTPUT, worksEra } from "./history";
 import { createRng } from "./rng";
 import { inBusiness, mapSalt } from "./requests";
 import { MINUTES_PER_DAY, YEAR_DAYS } from "./time";
@@ -49,13 +50,22 @@ const OPENING_REACH = 10;
 const OPENING_TRIES = 200;
 const EDGE_MARGIN = 5;
 
-/** Tonnes a factory makes this hour: by its level, none closed or stopped, double while booming, scaled by the run's cards. */
+/**
+ * Tonnes a factory makes (a steel works: can make) this hour: by its level, none closed or stopped,
+ * double while booming, scaled by the run's cards. A steel works makes its era's tonnes a level; an
+ * iron mine digs half as much again once Mesabi ore ships.
+ */
 export function factoryOutput(world: World, factory: Factory): number {
   if (factory.closed) return 0;
   const event = world.events.find((e) => e.factoryId === factory.id);
-  const base = event?.kind === "strike" ? 0 : FACTORY_OUTPUT * factory.level * (event?.kind === "boom" ? BOOM_OUTPUT : 1);
+  const perLevel =
+    factory.kind === "steelWorks" ? worksEra(world).perLevel : factory.kind === "ironMine" && world.reached(MESABI) ? FACTORY_OUTPUT * MESABI_OUTPUT : FACTORY_OUTPUT;
+  const base = event?.kind === "strike" ? 0 : perLevel * factory.level * (event?.kind === "boom" ? BOOM_OUTPUT : 1);
   return Math.round(base * world.mods().output);
 }
+
+/** What new factories open to make: the raw materials, never metal (that takes a steel works). */
+const OPENING_CARGOES: readonly Cargo[] = ["timber", "stone", "coal", "ore"];
 
 /** What a town's riders this hour are multiplied by: more while it holds a fair, fewer while coaches compete. */
 export function townRiderFactor(world: World, townId: number): number {
@@ -173,7 +183,7 @@ function happenings(world: World, at: number, rng: () => number): Happening[] {
       run() {
         const factory = pickOf(working);
         start("strike", null, factory.id);
-        world.announce(`${factory.name} has stopped work for a month: no ${factory.cargo === "stone" ? "Stone" : "Timber"} from there till it's back`, "bad");
+        world.announce(`${factory.name} has stopped work for a month: no ${CARGO_INFO[factoryCargo(factory, world)].name} from there till it's back`, "bad");
       },
     });
   }
@@ -183,12 +193,14 @@ function happenings(world: World, at: number, rng: () => number): Happening[] {
       kind: "opening",
       run() {
         const factory = openFactory(world, rng);
-        if (factory) world.announce(`A new factory has opened: ${factory.name}, making ${factory.cargo === "stone" ? "Stone" : "Timber"}`, "good");
+        if (factory) world.announce(`A new factory has opened: ${factory.name}, making ${CARGO_INFO[factoryCargo(factory, world)].name}`, "good");
       },
     });
   }
-  // Only once the game is well on, and never the last of either cargo's factories.
-  const closable = open.filter((f) => !busy.has(-f.id) && open.some((o) => o !== f && o.cargo === f.cargo));
+  // Only once the game is well on, never a steel works, and never the last of a cargo's factories.
+  const closable = open.filter(
+    (f) => f.kind !== "steelWorks" && !busy.has(-f.id) && open.some((o) => o !== f && factoryCargo(o, world) === factoryCargo(f, world)),
+  );
   if (at >= CLOSURE_AFTER_DAYS * MINUTES_PER_DAY && closable.length > 0) {
     out.push({
       kind: "closure",
@@ -204,13 +216,14 @@ function happenings(world: World, at: number, rng: () => number): Happening[] {
 
 /**
  * Opens a factory on open, firm ground near a town (but not in it), clear of other factories, with
- * room for a freight station to collect from it; making whichever cargo fewer factories make. Named
- * after its nearest town. Null if there is nowhere for one, or every name for it is taken.
+ * room for a freight station to collect from it; making whichever raw material fewer factories make,
+ * of a kind picked by the roll. Named after its nearest town. Null if there is nowhere for one, or
+ * every name for it is taken.
  */
 export function openFactory(world: World, rng: () => number): Factory | null {
-  const counts = Object.fromEntries(CARGOES.map((c) => [c, world.factories.filter((f) => !f.closed && f.cargo === c).length]));
-  const cargo = CARGOES.reduce((a, b) => (counts[b]! < counts[a]! ? b : a));
-  const kinds = FACTORY_KINDS.filter((k) => factoryCargo(k) === cargo);
+  const counts = new Map(OPENING_CARGOES.map((c) => [c, world.factories.filter((f) => !f.closed && factoryCargo(f, world) === c).length]));
+  const cargo = OPENING_CARGOES.reduce((a, b) => (counts.get(b)! < counts.get(a)! ? b : a));
+  const kinds = (Object.keys(FACTORY_KINDS) as FactoryKind[]).filter((k) => FACTORY_KINDS[k].cargo === cargo);
   const sites: Array<[number, number]> = [];
   for (let y = EDGE_MARGIN; y <= world.height - EDGE_MARGIN - FACTORY_SIZE; y++) {
     for (let x = EDGE_MARGIN; x <= world.width - EDGE_MARGIN - FACTORY_SIZE; x++) {
@@ -233,9 +246,12 @@ export function openFactory(world: World, rng: () => number): Factory | null {
   for (const [x, y] of sites.slice(0, OPENING_TRIES)) {
     if (!world.factoryStationSite(x, y)) continue;
     const town = [...world.towns].sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0]!;
-    const name = kinds.map((k) => `${town.name} ${k}`).find((n) => !world.factories.some((f) => f.name === n));
-    if (!name) continue;
-    const factory = world.addFactory(name, x, y);
+    const first = Math.floor(rng() * kinds.length);
+    const kind = kinds
+      .map((_, i) => kinds[(first + i) % kinds.length]!)
+      .find((k) => !world.factories.some((f) => f.name === `${town.name} ${FACTORY_KINDS[k].name}`));
+    if (!kind) continue;
+    const factory = world.addFactory(kind, `${town.name} ${FACTORY_KINDS[kind].name}`, x, y);
     // A freight station of the player's that collects from nothing and now stands in reach collects from it.
     for (const s of world.stations.values()) {
       if (s.kind === "freight" && s.factoryId === null && !world.onMainLine(s) && world.factoryNear(s.tiles)?.id === factory.id) s.factoryId = factory.id;

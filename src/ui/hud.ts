@@ -1,10 +1,22 @@
 import type { Dir } from "../sim/dir";
 import { BUILD_INTERVAL } from "../sim/growth";
-import { FACTORY_LOSS_SHARE, FACTORY_MAX_LEVEL, FACTORY_OUTPUT, FACTORY_SHRINK_DAYS, OFF_MAP_MINUTES, STOCKPILE_CAPACITY, factoryLevelFor } from "../sim/industry";
+import {
+  CARGO_INFO,
+  FACTORY_LOSS_SHARE,
+  FACTORY_MAX_LEVEL,
+  FACTORY_OUTPUT,
+  FACTORY_SHRINK_DAYS,
+  OFF_MAP_MINUTES,
+  STOCKPILE_CAPACITY,
+  factoryCargo,
+  factoryLevelFor,
+  stockText,
+} from "../sim/industry";
 import { ERAS, MINUTES_PER_DAY, MONTHS, YEAR_DAYS, dayOfDate, departuresEvery, formatClock, minuteOfDay, parseDepartures, yearOf } from "../sim/time";
 import { type FreightAction, MAX_CARS, type Train, type TrainKind, cargoCapacity } from "../sim/train";
 import {
   COSTS,
+  EAST_HAUL_TILES,
   IRON_RAIL_LIFE_DAYS,
   type GoalStatus,
   INTERCHANGE_REACH,
@@ -41,7 +53,7 @@ import {
   operatingProfit,
   serviceOf,
 } from "../sim/economy";
-import { priceLevel } from "../sim/history";
+import { TECH, priceLevel, worksEra } from "../sim/history";
 import { MAP_SIZES, type MapSize, SHOWCASE_FUNDS, buildFirstLine, cheapestLink } from "../sim/scenario";
 import { Coach, SPOT_RADIUS, type Target, type TourStop } from "./coach";
 import { Replay, hasGrowth } from "./replay";
@@ -897,7 +909,8 @@ export class Hud {
           : "Click to build and to select; drag to lay track. Right-drag or the arrow keys move the map, the wheel zooms, and , and . (or the ↺ ↻ buttons in the corner) turn it a quarter turn to see it from another side. Each tool's key is shown on its button.",
         more("Stations and towns", [
           "A town counts as connected once one of your trains runs between it and another town. A station serves a town when it is within the outlined area around it (shown while the Station tool is selected).",
-          `Stations are for passengers or freight. Freight stations have a yard where materials stockpile: Timber, from sawmills and timber yards, and Stone, from quarries, brickworks and cement works. Factories make ${FACTORY_OUTPUT} t an hour into any freight station within their orange outline, and more as they grow: a level for each town your freight trains take their output to, up to ${FACTORY_MAX_LEVEL} levels (${FACTORY_OUTPUT * FACTORY_MAX_LEVEL} t an hour), as long as their yards keep being emptied. A freight train carries one of the two at a time to a town's freight station, and the town uses them straight away: Timber for new houses and their first two storeys, Stone for anything taller. Stone stands in for Timber when a town has none, but nothing stands in for Stone: a town on Timber alone stops at two storeys. The main line brings both, by turns.`,
+          `Stations are for passengers or freight. Freight stations have a yard where cargo stockpiles: Timber, from sawmills and timber yards; Stone, from quarries, brickworks and cement works; Coal, from collieries and coal mines; Iron ore, from iron mines; and Iron, then Steel, from the steel works. Factories make ${FACTORY_OUTPUT} t an hour into any freight station within their orange outline, and more as they grow: a level for each customer your freight trains take their output to, up to ${FACTORY_MAX_LEVEL} levels (${FACTORY_OUTPUT * FACTORY_MAX_LEVEL} t an hour), as long as their yards keep being emptied. A freight train carries one cargo at a time. Towns use what reaches their freight stations straight away: Timber for new houses and their first two storeys, Stone up to four, and, once skyscrapers are built from 1885, Steel for anything taller. Stone stands in for Timber, and Iron for Stone, when a town is short.`,
+          `A steel works makes metal only from the coal and iron ore your trains bring to its yard, and pays for both as they arrive. Before Bessemer steel reaches America in May 1865 it puddles wrought Iron; after, it makes Steel, using less coal and making more as the years go on. Its metal pays best of any freight: sell it at an interchange, which takes the whole load for the eastern market and pays as if carried ${EAST_HAUL_TILES} tiles further, or take it to a town's freight station. The main line brings Timber, Stone, Coal and Iron ore, by turns.`,
         ]),
         more("The main line", [
           `The main line runs off the map at both ends and belongs to the railway. Its ${railway?.name ?? "Main Line"} train brings materials in from off the map and unloads them at ${depot?.name ?? "its depot"}, from where they go on to any freight station of yours within ${INTERCHANGE_REACH} tiles of it: an interchange, outlined in blue while the Station tool is selected. Your trains can't run on the main line or call at its stations; your track can cross it, straight across, but can't join it.`,
@@ -935,8 +948,9 @@ export class Hud {
           `Hills (light green mounds), rocky ground (grey stones) and marsh (dark, with reeds) cost extra to lay track over: ${price(ROUGH_GROUND.hill!)}, ${price(ROUGH_GROUND.rock!)} and ${price(ROUGH_GROUND.marsh!)} a tile this year. Marsh also costs more to keep, and towns won't build on it.`,
         ]),
         more("Years and tax", [
-          "Each game day counts as a month. At the end of December the year's books close: a report shows how you did, and 30% of a profitable year's running profit goes in tax. Finances shows the year so far and past years.",
+          `Each game day counts as a month, and the calendar is history's: this game began in January ${this.world.startYear}. At the end of December the year's books close: a report shows how you did, and 30% of a profitable year's running profit goes in tax. Finances shows the year so far and past years.`,
         ]),
+        this.historySection(),
         more("Contracts and happenings", [
           `Once the towns are linked (or from the start in a showcase with money), towns offer contracts now and then: Timber or Stone delivered, a passenger line to another town, or more of their people taking the train. Each shows in the checklist with its bonus, how long you'd have, and what you'd forfeit if you missed it; press Accept before the month is out, or let it lapse at no cost. Do an accepted contract in time for the bonus and a better rating in that town; miss it and you pay ${CONTRACT_FORFEIT * 100}% of the bonus, and the town thinks less of your railway.`,
           `Things happen on the map too. A town's fair sends out twice the riders for a day. Where a town's service isn't Good, a rival coach company may move in and take ${Math.round((1 - COACH_RIDERS) * 100)}% of its riders until its service is Good. A factory may work double shifts or stop work for a while, a new factory may open, and once the game is well on an old one may run out and close for good. The checklist shows what is going on.`,
@@ -953,6 +967,23 @@ export class Hud {
       ],
       [el("button", { className: "primary", onclick: () => this.closeModal(false) }, ["Close"])],
     );
+  }
+
+  /** How to play's History: every advance and locomotive by its month, those still to come dimmed. */
+  private historySection(): HTMLElement {
+    const entries = [
+      ...TECH.map((t) => ({ at: t.at, text: t.text })),
+      ...Object.values(MODELS).map((m) => ({ at: m.onSale, text: `The ${m.name} goes on sale: ${m.blurb}.` })),
+    ].sort((a, b) => a.at[0] - b.at[0] || a.at[1] - b.at[1]);
+    return el("details", {}, [
+      el("summary", {}, ["History"]),
+      el("p", {}, ["Steelmaking and the railroads advance on their real dates. What has happened by now, and what is still to come:"]),
+      el(
+        "ul",
+        { className: "history" },
+        entries.map(({ at, text }) => el("li", { className: this.world.reached(at) ? "" : "hint" }, [`${MONTHS[at[1] - 1]} ${at[0]} · ${text}`])),
+      ),
+    ]);
   }
 
   /**
@@ -2155,8 +2186,8 @@ export class Hud {
       condition.textContent = trainCondition(this.world, train);
       cargo.textContent = freight
         ? train.cargo > 0 && train.cargoKind
-          ? `Carrying ${train.cargo} of ${cargoCapacity(train)} t of ${train.cargoKind}`
-          : `Empty: room for ${cargoCapacity(train)} t of timber or stone, one at a time`
+          ? `Carrying ${train.cargo} of ${cargoCapacity(train, this.world.freightCarFactor())} t of ${CARGO_INFO[train.cargoKind].name.toLowerCase()}`
+          : `Empty: room for ${cargoCapacity(train, this.world.freightCarFactor())} t of any one cargo`
         : `${this.world.ridersAboard(train)} of ${this.world.seats(train)} seats taken`;
     };
     if (train.railway) {
@@ -2546,7 +2577,7 @@ export class Hud {
     const stock = el("div", { className: "status" });
     const riders = el("div", { className: "status" });
     this.live = () => {
-      stock.textContent = `In the yard: ${station.stock.timber} t timber, ${station.stock.stone} t stone (each up to ${STOCKPILE_CAPACITY} t)`;
+      stock.textContent = `In the yard: ${stockText(station.stock) || "nothing"} (each cargo up to ${STOCKPILE_CAPACITY} t)`;
       const waiting = this.world.waitingAt(station);
       const oldest = station.waiting[0];
       const longest = oldest ? Math.floor(this.world.time - oldest.since) : 0;
@@ -3651,35 +3682,56 @@ export class Hud {
     const status = el("div", { className: "status" });
     const size = el("p", { className: "meta" });
     const outlook = el("p", { className: "hint" });
+    const works = factory.kind === "steelWorks";
+    const process = el("p", { className: "meta" });
     this.live = () => {
       const event = this.world.events.find((e) => e.factoryId === id);
+      const cargo = factoryCargo(factory, this.world);
+      const product = CARGO_INFO[cargo].name.toLowerCase();
+      const era = worksEra(this.world);
+      const waiting = (c: "coal" | "ore") => yards.reduce((sum, s) => sum + s.stock[c], 0);
+      process.hidden = factory.closed;
+      process.textContent = works
+        ? `${era.process}: ${era.ore} t ore and ${era.coal} t coal make 1 t ${product}, up to ${factoryOutput(this.world, factory)} t an hour. In its yards: ${waiting("coal")} t coal, ${waiting("ore")} t ore.`
+        : cargo === "coal"
+          ? "Its coal goes to a steel works, which pays for it and needs it, with iron ore, to make iron and steel."
+          : cargo === "ore"
+            ? "Its iron ore goes to a steel works, which pays for it and needs it, with coal, to make iron and steel."
+            : "";
       status.textContent = factory.closed
         ? "Closed for good: it has run out. Its yards keep what they hold"
         : event?.kind === "strike"
           ? `Stopped work until the end of ${this.world.dayName(Math.round(event.until / MINUTES_PER_DAY))}: no output`
           : yards.length === 0
             ? "Idle: no station collects from it"
-            : yards.every((s) => s.stock[factory.cargo] >= STOCKPILE_CAPACITY)
+            : yards.every((s) => s.stock[cargo] >= STOCKPILE_CAPACITY)
               ? "Yard full: output is lost until a freight train loads"
-              : `Producing ${factoryOutput(this.world, factory)} t of ${factory.cargo} an hour${event?.kind === "boom" ? `: double shifts until the end of ${this.world.dayName(Math.round(event.until / MINUTES_PER_DAY))}` : ""}`;
-      const towns = this.world.factoryTowns(factory);
-      const target = factoryLevelFor(towns.length);
+              : works && (waiting("coal") < era.coal || waiting("ore") < era.ore)
+                ? `Waiting for coal and ore: it makes ${product} only from what its yards hold`
+                : `${works ? "Can make" : "Producing"} ${factoryOutput(this.world, factory)} t of ${product} an hour${event?.kind === "boom" ? `: double shifts until the end of ${this.world.dayName(Math.round(event.until / MINUTES_PER_DAY))}` : ""}`;
+      const customers = this.world.factoryCustomers(factory);
+      const target = factoryLevelFor(customers.length);
       size.hidden = outlook.hidden = factory.closed;
-      size.textContent = `Level ${factory.level} of ${FACTORY_MAX_LEVEL} · ${towns.length === 0 ? "no town supplied yet" : `supplies ${towns.map((t) => t.name).join(", ")}`}`;
+      size.textContent = `Level ${factory.level} of ${FACTORY_MAX_LEVEL} · ${customers.length === 0 ? "no customer supplied yet" : `supplies ${customers.join(", ")}`}`;
       outlook.textContent =
         factory.level > target
-          ? `Cuts back to level ${factory.level - 1} at midnight: it is bigger than the ${towns.length === 1 ? "town" : "towns"} its trains supply.`
+          ? `Cuts back to level ${factory.level - 1} at midnight: it is bigger than the ${customers.length === 1 ? "customer" : "customers"} its trains supply.`
           : factory.lossDays > 0
             ? `Output is piling up unused (${factory.lossDays} ${factory.lossDays === 1 ? "day" : "days"} in a row): run more or longer freight trains from it${factory.level > 1 ? `, or it cuts back after ${FACTORY_SHRINK_DAYS}` : ""}.`
             : factory.level < target
               ? `Grows to level ${factory.level + 1} at midnight if no more than ${FACTORY_LOSS_SHARE * 100}% of the day's output is lost: keep its yards emptied.`
               : factory.level === FACTORY_MAX_LEVEL
                 ? "At its biggest."
-                : `Each town your freight trains take its ${factory.cargo} to lets it grow a level, up to ${FACTORY_MAX_LEVEL}: a train that loads here and unloads at the town's freight station.`;
+                : works
+                  ? `Each customer for its ${product} lets it grow a level, up to ${FACTORY_MAX_LEVEL}: a train that loads here and unloads at an interchange, for the eastern market, or at a town's freight station.`
+                  : cargo === "coal" || cargo === "ore"
+                    ? `Each steel works your freight trains take its ${product} to lets it grow a level, up to ${FACTORY_MAX_LEVEL}: a train that loads here and unloads at the works' freight station.`
+                    : `Each town your freight trains take its ${product} to lets it grow a level, up to ${FACTORY_MAX_LEVEL}: a train that loads here and unloads at the town's freight station.`;
     };
     this.panel.append(
       el("h2", {}, [factory.name]),
       status,
+      process,
       size,
       outlook,
       el("h3", {}, ["Delivers to"]),

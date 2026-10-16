@@ -11,7 +11,8 @@ import { type Season, snowCapped } from "./seasons";
  *
  * One storey is a house with a pitched roof; two a terrace or small block; three a brick or stone
  * block, sometimes L-shaped, with rooftop plant; four a tower, either glass on a podium or stone
- * with a setback, crowned with plant or a mast.
+ * with a setback, crowned with plant or a mast. Five and up, whatever the use, is a steel-frame
+ * skyscraper in the Chicago manner: a stone base, a tall brick or terracotta shaft and a cornice.
  */
 
 type Rgb = number;
@@ -22,6 +23,9 @@ const BLOCK_WALLS: Rgb[] = [0xb5654a, 0xa85b44, 0xe4d6bd, 0xd2c4a8, 0xc9c3b8, 0x
 const MIDRISE_WALLS: Rgb[] = [0xd3dbe2, 0xdcd3c4, 0xc8b9a2, 0xb9a48c, 0xa9574a, 0xc4c9cc];
 const GLASS: Rgb[] = [0x8fb3d1, 0x7ea7c9, 0x9bb8c9, 0x6f93b5];
 const STONE_TOWER: Rgb[] = [0xd8d2c4, 0xc4c9cf, 0xbfb3a0];
+/** Skyscraper shafts: brick, red brick, and buff terracotta. */
+const SKYSCRAPER_WALLS: Rgb[] = [0xb8865b, 0xa0715a, 0xc9b79c];
+const SKYSCRAPER_BASE = 0x8a8178;
 const FLAT_ROOF = 0x8a8580;
 const ROOFTOP = 0x9aa0a6;
 const CHIMNEY = 0x8d6e5c;
@@ -176,6 +180,7 @@ export function drawBuilding(g: Graphics, x: number, y: number, tile: number, le
   paint = nightTint === undefined ? (c) => c : (c) => multiply(c, nightTint);
   roofing = (c) => snowCapped(c, season);
   try {
+    if (level >= 5) return skyscraper(g, x, y, level, pick);
     if (use === "shop") return shopfront(g, x, y, level, pick);
     if (use === "work") return workplace(g, x, y, level, pick);
     switch (level) {
@@ -193,6 +198,27 @@ export function drawBuilding(g: Graphics, x: number, y: number, tile: number, le
     paint = (c) => c;
     roofing = (c) => c;
   }
+}
+
+/**
+ * Five storeys and up: a steel-frame skyscraper. A two-storey stone base, a shaft of brick or
+ * terracotta with its grid of windows, and a cornice standing proud of the walls at the top.
+ */
+function skyscraper(g: Graphics, x: number, y: number, level: number, pick: (k: number, n: number) => number): void {
+  const b: Box = { x0: x + 0.12, y0: y + 0.12, x1: x + 0.88, y1: y + 0.88 };
+  const h = level * STOREY + 10;
+  const baseH = 2 * STOREY;
+  const cornice = h - 4;
+  const wall = SKYSCRAPER_WALLS[pick(4, SKYSCRAPER_WALLS.length)]!;
+  const glass = pick(10, 2) === 0 ? 0x4f6274 : 0x5f7488;
+  block(g, b, 0, baseH, SKYSCRAPER_BASE, FLAT_ROOF);
+  windows(g, b, 0, baseH, baseH / 2, 1.2, glass);
+  block(g, b, baseH, cornice, wall, FLAT_ROOF);
+  windows(g, b, baseH, cornice - 2, STOREY, 1.8, glass);
+  // The cornice: a dark band a little wider than the shaft, capping it.
+  const c: Box = { x0: b.x0 - 0.03, y0: b.y0 - 0.03, x1: b.x1 + 0.03, y1: b.y1 + 0.03 };
+  block(g, c, cornice, h, shade(wall, 0.72), FLAT_ROOF);
+  rooftop(g, b, h, pick);
 }
 
 /** A shop: a flat-roofed block with a glazed front under a coloured awning, and flats above. */

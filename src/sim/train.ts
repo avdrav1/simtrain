@@ -94,6 +94,8 @@ export interface RiderGroup {
 /** What train stepping needs from the world beyond track topology. */
 export interface TrainWorld extends TrackView {
   readonly time: number;
+  /** What trains' speeds are multiplied by for the technology of the day. */
+  speedFactor(): number;
   /** Another train on `tile`, if any. */
   occupant(train: Train, tile: number): Train | undefined;
   /** Called each time a train berths at a timetabled stop; may send it off the map. */
@@ -130,9 +132,9 @@ export function trainBody(train: Train): Seg[] {
   return train.path.slice(0, Math.ceil(trainLength(train) - EPS));
 }
 
-/** Tonnes of materials the train can hold. */
-export function cargoCapacity(train: Pick<Train, "kind" | "cars" | "model">): number {
-  return train.kind === "freight" ? train.cars * MODELS[train.model].perCar : 0;
+/** Tonnes of materials the train can hold, with each car carrying `factor` times its model's tonnes (whole tonnes). */
+export function cargoCapacity(train: Pick<Train, "kind" | "cars" | "model">, factor = 1): number {
+  return train.kind === "freight" ? train.cars * Math.floor(MODELS[train.model].perCar * factor) : 0;
 }
 
 /** Drops segments the train has fully passed. */
@@ -225,7 +227,7 @@ export function planRoute(world: TrainWorld, train: Train): void {
 }
 
 function move(world: TrainWorld, train: Train, dt: number): void {
-  let remaining = MODELS[train.model].speed * dt;
+  let remaining = MODELS[train.model].speed * world.speedFactor() * dt;
   while (remaining > EPS) {
     const room = 1 - train.progress;
     if (remaining < room) {

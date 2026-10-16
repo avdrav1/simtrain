@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { emptyStock } from "../src/sim/industry";
 import { N, S } from "../src/sim/dir";
 import { SEATS_PER_CAR } from "../src/sim/economy";
 import { MINUTES_PER_DAY } from "../src/sim/time";
@@ -94,7 +95,7 @@ describe("a line's day", () => {
     unwrap(world.layTrack(World.trackPath(2, 10, 36, 10)));
     const drop = unwrap(world.placeStation(4, 10, "x", N));
     const pick = unwrap(world.placeStation(34, 10, "x", S));
-    pick.stock = { timber: 200, stone: 200 };
+    pick.stock = { ...emptyStock(), timber: 200, stone: 200 };
     const train = unwrap(world.addTrain(pick.id, 1, "freight"));
     unwrap(
       world.setTimetable(train.id, [

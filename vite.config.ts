@@ -9,5 +9,7 @@ export default defineConfig({
   },
   test: {
     include: ["test/**/*.test.ts"],
+    // Generating a map, and more so a showcase, tries layouts until one runs cleanly: seconds each when the suite runs in parallel.
+    testTimeout: 20_000,
   },
 });

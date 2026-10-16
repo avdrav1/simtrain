@@ -4,7 +4,7 @@ import { buildReferenceNetwork, createScenario, DEFAULT_SCENARIO } from "../src/
 import type { Terrain } from "../src/sim/terrain";
 import { MINUTES_PER_DAY } from "../src/sim/time";
 import { COSTS, DEPOT_TOWN_GAP, FACTORY_TOWN_GAP, World, yardSides } from "../src/sim/world";
-import { distanceToFactory } from "../src/sim/industry";
+import { distanceToFactory, MATERIAL_KINDS } from "../src/sim/industry";
 
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
   if (!result.ok) throw new Error(result.reason);
@@ -168,7 +168,7 @@ describe("generated scenarios", () => {
     const world = createScenario(seed);
     expect(world.towns).toHaveLength(DEFAULT_SCENARIO.towns);
     expect(new Set(world.towns.map((t) => t.name)).size).toBe(world.towns.length);
-    expect(world.factories).toHaveLength(DEFAULT_SCENARIO.factories);
+    expect(world.factories.filter((f) => MATERIAL_KINDS.includes(f.kind))).toHaveLength(DEFAULT_SCENARIO.factories);
     const funds = world.money!;
     unwrap(buildReferenceNetwork(world));
     // Even with the reference network built, a freight station can still go where it collects from each factory.

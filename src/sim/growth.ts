@@ -2,7 +2,12 @@
 export const BUILD_INTERVAL = 15;
 /** Tonnes of materials per storey: a new house costs this, raising a building to height h costs h times this. */
 export const STOREY_COST = 10;
-export const MAX_LEVEL = 4;
+/** The tallest any building gets: steel-frame skyscrapers. */
+export const MAX_LEVEL = 8;
+/** The tallest a building of timber and stone gets. */
+export const MASONRY_MAX_LEVEL = 4;
+/** A town needs room for this many people before it builds skyscrapers. */
+export const SKYSCRAPER_PEOPLE = 2_000;
 /** Towns look this far (Chebyshev) from their centre for room to grow; their shape keeps them well inside it. */
 export const GROWTH_RADIUS = 12;
 /** A town can also build within this many tiles (straight line) of any of its passenger platforms, outside its outline. */
@@ -54,14 +59,29 @@ export function townReach(town: Place, x: number, y: number): number {
   return Math.hypot(u, v) / edge;
 }
 
-/** Tallest building allowed at `reach` (see `townReach`): 4 storeys in the middle, down to 1 near the edge. */
+/** Tallest building allowed at `reach` (see `townReach`): MASONRY_MAX_LEVEL storeys in the middle, down to 1 near the edge. */
 export function maxLevelAt(reach: number): number {
-  return reach < 0.3 ? 4 : reach < 0.5 ? 3 : reach < 0.75 ? 2 : 1;
+  return reach < 0.3 ? MASONRY_MAX_LEVEL : reach < 0.5 ? 3 : reach < 0.75 ? 2 : 1;
+}
+
+/** Tallest steel-frame building allowed at `reach`: up to MAX_LEVEL right in the middle, none (0) beyond the downtown. */
+export function steelLevelAt(reach: number): number {
+  return reach < 0.08 ? 8 : reach < 0.14 ? 7 : reach < 0.2 ? 6 : reach < 0.3 ? 5 : 0;
+}
+
+/** `reach` moved in or out a little for `tile`, the same every time, so a town's skyline is uneven. */
+function skylineReach(town: Place, tile: number, reach: number): number {
+  return Math.max(0, reach + (hash(townSeed(town), tile, 8) - 0.5) * 0.3);
 }
 
 /** Tallest building a town allows on `tile` at `reach`: as `maxLevelAt`, give or take, so the skyline is uneven. */
 export function heightLimit(town: Place, tile: number, reach: number): number {
-  return maxLevelAt(Math.max(0, reach + (hash(townSeed(town), tile, 8) - 0.5) * 0.3));
+  return maxLevelAt(skylineReach(town, tile, reach));
+}
+
+/** Tallest steel-frame building a town building skyscrapers allows on `tile`: as `steelLevelAt`, give or take as `heightLimit` is. */
+export function steelHeightLimit(town: Place, tile: number, reach: number): number {
+  return steelLevelAt(skylineReach(town, tile, reach));
 }
 
 /** Whether a town leaves `tile` open, as a park or garden, rather than build a house there. */
@@ -74,9 +94,9 @@ export function growthJitter(town: Place, tile: number): number {
   return hash(townSeed(town), tile, 7);
 }
 
-/** Tallest building allowed `d` tiles from the nearest platform: 4 storeys within 1.5, 3 within 2.5, 2 within 3.5, else 1. */
+/** Tallest building allowed `d` tiles from the nearest platform: MASONRY_MAX_LEVEL storeys within 1.5, 3 within 2.5, 2 within 3.5, else 1. */
 export function districtLevel(d: number): number {
-  return d <= 1.5 ? 4 : d <= 2.5 ? 3 : d <= 3.5 ? 2 : 1;
+  return d <= 1.5 ? MASONRY_MAX_LEVEL : d <= 2.5 ? 3 : d <= 3.5 ? 2 : 1;
 }
 
 /** How far out a district tile counts as, for the order of building: like the town's ring at 0.3 by the platform, its edge at the district's. */

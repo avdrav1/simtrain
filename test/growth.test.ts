@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { E, N, S, W } from "../src/sim/dir";
-import { DISTRICT_RADIUS, MAX_LEVEL, heightLimit, townReach } from "../src/sim/growth";
-import { STOCKPILE_CAPACITY } from "../src/sim/industry";
+import { DISTRICT_RADIUS, MASONRY_MAX_LEVEL, heightLimit, townReach } from "../src/sim/growth";
+import { STOCKPILE_CAPACITY, emptyStock } from "../src/sim/industry";
 import { SHOWCASE_FUNDS, createShowcase } from "../src/sim/scenario";
 import { World } from "../src/sim/world";
 
@@ -34,7 +34,7 @@ describe("town growth", () => {
 
   it("spends delivered materials one job every 30 minutes without passenger service, filling in next to the centre first", () => {
     const { world, town, goods } = hillby();
-    goods.stock = { timber: 30, stone: 0 };
+    goods.stock = { ...emptyStock(), timber: 30, stone: 0 };
     run(world, 30);
     const beside = (t: number) => Math.max(Math.abs((t % world.width) - 10), Math.abs(Math.floor(t / world.width) - 10)) === 1;
     expect(town.buildings).toHaveLength(2);
@@ -53,7 +53,7 @@ describe("town growth", () => {
   it("keeps buildings within the town's outline and height limits, tallest in the middle", () => {
     const { world, town, goods } = hillby();
     for (let hour = 0; hour < 96; hour++) {
-      goods.stock = { timber: STOCKPILE_CAPACITY, stone: STOCKPILE_CAPACITY };
+      goods.stock = { ...emptyStock(), timber: STOCKPILE_CAPACITY, stone: STOCKPILE_CAPACITY };
       run(world, 60);
     }
     for (const tile of town.buildings) {
@@ -64,7 +64,7 @@ describe("town growth", () => {
       expect(world.stationOf[tile]).toBe(-1);
       expect(world.yardOf[tile]).toBe(-1);
     }
-    expect(world.buildingLevel[world.index(town.x, town.y)]).toBe(MAX_LEVEL);
+    expect(world.buildingLevel[world.index(town.x, town.y)]).toBe(MASONRY_MAX_LEVEL);
   });
 });
 
@@ -103,7 +103,7 @@ describe("station districts", () => {
     if (station) expect(station.townId).toBe(town.id);
     // Three days of plenty, kept well served so it builds at full pace.
     for (let hour = 0; hour < 72; hour++) {
-      goods.stock = { timber: STOCKPILE_CAPACITY, stone: STOCKPILE_CAPACITY };
+      goods.stock = { ...emptyStock(), timber: STOCKPILE_CAPACITY, stone: STOCKPILE_CAPACITY };
       if (station) town.rating = 0.9;
       run(world, 60);
     }
@@ -119,7 +119,7 @@ describe("station districts", () => {
     expect(outside.length).toBeGreaterThan(0);
     for (const t of outside) expect(toPlatform(t)).toBeLessThanOrEqual(DISTRICT_RADIUS);
     const beside = town.buildings.filter((t) => toPlatform(t) <= 1.5);
-    expect(beside.some((t) => world.buildingLevel[t] === MAX_LEVEL || world.buildingLevel[t]! > heightLimit(town, t, reachOf(t)))).toBe(true);
+    expect(beside.some((t) => world.buildingLevel[t] === MASONRY_MAX_LEVEL || world.buildingLevel[t]! > heightLimit(town, t, reachOf(t)))).toBe(true);
   });
 
   it("leave a town with no passenger station inside its outline", () => {
@@ -163,18 +163,25 @@ describe("showcase freight", () => {
       for (const stop of train.stops) {
         const station = world.stations.get(stop.stationId)!;
         expect(station.id).not.toBe(depot);
-        // Loads at a factory's station or the depot's interchange, unloads at a town's.
+        // Loads at a factory's station (a steel works' too) or the depot's interchange; unloads at a
+        // town's, at a steel works' (its coal and ore), or at an interchange (its metal).
         if (stop.freight === "load") expect(station.factoryId !== null || world.depotNear(station.tiles) !== undefined).toBe(true);
-        else expect([stop.freight, station.townId !== null]).toEqual(["unload", true]);
+        else expect([stop.freight, station.townId !== null || world.worksOf(station) !== undefined || world.isInterchange(station)]).toEqual(["unload", true]);
       }
     }
     // The depot's interchange is one of the sources, and its train waits for a delivery each time.
-    const interchange = freight.find((t) => t.stops.some((s) => world.depotNear(world.stations.get(s.stationId)!.tiles)));
+    const interchange = freight.find((t) => t.stops.some((s) => s.freight === "load" && world.depotNear(world.stations.get(s.stationId)!.tiles)));
     expect(interchange).toBeDefined();
     for (const stop of interchange!.stops) if (stop.freight === "load") expect(stop.dwell).toBeGreaterThan(60);
     // Every town is on some freight train's round.
     const fed = new Set(freight.flatMap((t) => t.stops.map((s) => world.stations.get(s.stationId)!.townId)));
     for (const town of world.towns) expect(fed.has(town.id)).toBe(true);
+  });
+
+  it("runs coal or ore to a steel works on seed 1", () => {
+    const { world } = createShowcase(1);
+    const toWorks = world.trains.filter((t) => !t.railway && t.stops.some((s) => s.freight === "unload" && world.worksOf(world.stations.get(s.stationId)!)));
+    expect(toWorks.length).toBeGreaterThan(0);
   });
 });
 

@@ -51,7 +51,7 @@ describe("factory levels", () => {
  */
 function quarryLine() {
   const world = new World(40, 12);
-  const quarry = world.addFactory("Hill Quarry", 10, 2);
+  const quarry = world.addFactory("quarry", "Hill Quarry", 10, 2);
   const east = world.addTown("Eastby", 26, 2, [world.index(26, 1)]);
   const far = world.addTown("Farley", 35, 2, [world.index(35, 1)]);
   unwrap(world.layTrack(World.trackPath(1, 6, 38, 6)));
@@ -69,11 +69,11 @@ function quarryLine() {
   return { world, quarry, east, far, pit, eastYard, farYard, train };
 }
 
-describe("a factory's towns", () => {
+describe("a factory's customers", () => {
   it("are the towns its trains unload in after loading at its yard, and it grows to make more for them", () => {
-    const { world, quarry, east, far, pit, eastYard, train } = quarryLine();
+    const { world, quarry, east, pit, eastYard, train } = quarryLine();
     expect(eastYard.townId).toBe(east.id);
-    expect(world.factoryTowns(quarry)).toEqual([east, far]);
+    expect(world.factoryCustomers(quarry)).toEqual(["Eastby", "Farley"]);
 
     runTo(world, MINUTES_PER_DAY);
     expect(quarry.level).toBe(2);
@@ -84,7 +84,7 @@ describe("a factory's towns", () => {
     expect(pit.stock.stone - before).toBe(2 * FACTORY_OUTPUT);
 
     // With no train taking its output to a town, it cuts back at the next midnight.
-    expect(world.factoryTowns(quarry)).toEqual([]);
+    expect(world.factoryCustomers(quarry)).toEqual([]);
     runTo(world, 2 * MINUTES_PER_DAY);
     expect(quarry.level).toBe(1);
   });

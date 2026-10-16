@@ -1,4 +1,5 @@
 import { type Dir, DIRS, E, N, S, W, bit, dirBetween, dx, dy, edgesOf, opposite } from "./dir";
+import { type FactoryKind, CARGO_INFO, STANDS_IN, stockTotal } from "./industry";
 import {
   freightPay,
   LOAN_INTEREST_PER_DAY,
@@ -62,7 +63,22 @@ import {
   emptyTrainYear,
   operatingProfit,
 } from "./economy";
-import { type HistDate, IRON_RAILS_OFF_SALE, STEEL_BRIDGES, STEEL_RAILS_ON_SALE, TECH, ironRailPrice, priceLevel, steelRailPrice } from "./history";
+import {
+  AIR_BRAKE_SPEED,
+  type HistDate,
+  IRON_RAILS_OFF_SALE,
+  SAFETY_BREAKDOWN,
+  SKYSCRAPERS,
+  STEEL_BRIDGES,
+  STEEL_CAR_CAPACITY,
+  STEEL_RAILS_ON_SALE,
+  TECH,
+  ironRailPrice,
+  priceLevel,
+  steelRailPrice,
+  techDate,
+  worksEra,
+} from "./history";
 import {
   BUILD_INTERVAL,
   DISTRICT_RADIUS,
@@ -74,6 +90,8 @@ import {
   districtReach,
   growthJitter,
   heightLimit,
+  SKYSCRAPER_PEOPLE,
+  steelHeightLimit,
   isPark,
   landUse,
   townReach,
@@ -141,6 +159,14 @@ const LINE_LOOK_AHEAD = 3;
  * materials: a wider reach than a town's (CATCHMENT) or a factory's (FACTORY_CATCHMENT).
  */
 export const INTERCHANGE_REACH = 6;
+/** Metal sold at an interchange is paid as if carried this many tiles further, on to the eastern market. */
+export const EAST_HAUL_TILES = 20;
+/** Who buys a works' metal at an interchange, as a factory's customer. */
+export const EASTERN_MARKET = "the eastern market";
+/** What the railway's Main Line train brings onto the map, by turns. */
+export const MAIN_LINE_CARGOES = ["timber", "stone", "coal", "ore"] as const satisfies readonly Cargo[];
+/** What a steel works' yard lets trains load: its metal. */
+const WORKS_OUTPUT: readonly Cargo[] = ["iron", "steel"];
 
 const MAIN_LINE_TRACK = "The main line belongs to the railway: your track can only cross it, straight across";
 const MAIN_LINE_STATION = "The main line belongs to the railway: build your stations off it";
@@ -635,6 +661,21 @@ export class World implements TrainWorld {
     return formatDateTime(time, this.startYear);
   }
 
+  /** How much faster trains run for the technology of the day: the air brake from April 1869. */
+  speedFactor(): number {
+    return this.reached(techDate("airBrake")) ? AIR_BRAKE_SPEED : 1;
+  }
+
+  /** How much more a freight car carries: pressed-steel cars from 1897. */
+  freightCarFactor(): number {
+    return this.reached(techDate("steelCars")) ? STEEL_CAR_CAPACITY : 1;
+  }
+
+  /** How likely breakdowns are against their usual odds: less once the Safety Appliance Act's deadline passes in 1900. */
+  breakdownFactor(): number {
+    return this.reached(techDate("safetyAct")) ? SAFETY_BREAKDOWN : 1;
+  }
+
   // ---- money ----
 
   /** The share of list prices everything the company pays costs now (see priceLevel): it follows the historical market each January. */
@@ -790,8 +831,8 @@ export class World implements TrainWorld {
 
   // ---- factories ----
 
-  /** Adds a factory whose footprint has its north corner at (x, y). Throws if the ground is not clear. */
-  addFactory(name: string, x: number, y: number): Factory {
+  /** Adds a factory of `kind` whose footprint has its north corner at (x, y). Throws if the ground is not clear. */
+  addFactory(kind: FactoryKind, name: string, x: number, y: number): Factory {
     const tiles: number[] = [];
     for (let oy = 0; oy < FACTORY_SIZE; oy++) {
       for (let ox = 0; ox < FACTORY_SIZE; ox++) {
@@ -803,7 +844,7 @@ export class World implements TrainWorld {
         tiles.push(tile);
       }
     }
-    const factory: Factory = { id: this.factories.length + 1, name, cargo: factoryCargo(name), x, y, tiles, closed: false, level: 1, madeToday: 0, lostToday: 0, lossDays: 0 };
+    const factory: Factory = { id: this.factories.length + 1, name, kind, x, y, tiles, closed: false, level: 1, madeToday: 0, lostToday: 0, lossDays: 0 };
     for (const tile of tiles) {
       this.factoryOf[tile] = factory.id;
       if (this.terrain[tile] === "forest") this.terrain[tile] = "grass";
@@ -826,22 +867,40 @@ export class World implements TrainWorld {
     return best?.factory;
   }
 
+  /** The steel works whose output a freight station collects, if it collects from one. */
+  worksOf(station: Station): Factory | undefined {
+    const factory = station.factoryId === null ? undefined : this.factories[station.factoryId - 1];
+    return factory?.kind === "steelWorks" ? factory : undefined;
+  }
+
+  /** Whether a freight station is an interchange: by a depot, serving no town and collecting from no factory. */
+  isInterchange(station: Station): boolean {
+    return station.kind === "freight" && station.townId === null && station.factoryId === null && this.depotNear(station.tiles) !== undefined;
+  }
+
   /**
-   * Towns your freight trains take a factory's output to: a train with a Load stop at a yard
-   * collecting from it and an Unload stop at a freight station serving the town. Its level grows toward
-   * how many there are (see nextFactoryLevel).
+   * Whom your freight trains take a factory's output to and are paid by: towns, through an Unload stop
+   * at a town's freight station; a steel works, for a mine's coal or ore unloaded in its yard; and "the
+   * eastern market", for a works' metal unloaded at an interchange. Only trains with a Load stop at a
+   * yard collecting from the factory count. Its level grows toward how many there are (see nextFactoryLevel).
    */
-  factoryTowns(factory: Factory): Town[] {
-    const reached = new Set<number>();
+  factoryCustomers(factory: Factory): string[] {
+    const cargo = factoryCargo(factory, this);
+    const reached = new Set<string>();
     for (const train of this.trains) {
       if (train.railway || train.kind !== "freight") continue;
       if (!train.stops.some((s) => s.freight === "load" && this.stations.get(s.stationId)?.factoryId === factory.id)) continue;
       for (const stop of train.stops) {
-        const townId = stop.freight === "unload" ? this.stations.get(stop.stationId)?.townId : null;
-        if (townId != null) reached.add(townId);
+        const station = stop.freight === "unload" ? this.stations.get(stop.stationId) : undefined;
+        if (!station) continue;
+        const town = station.townId === null ? undefined : this.towns.find((t) => t.id === station.townId);
+        const works = this.worksOf(station);
+        if (town) reached.add(town.name);
+        else if (works && (cargo === "coal" || cargo === "ore")) reached.add(works.name);
+        else if (factory.kind === "steelWorks" && this.isInterchange(station)) reached.add(EASTERN_MARKET);
       }
     }
-    return this.towns.filter((t) => reached.has(t.id));
+    return [...reached];
   }
 
   /** Whether a freight station could go somewhere within the catchment of a factory at (x, y), clear of its footprint. */
@@ -2995,7 +3054,7 @@ export class World implements TrainWorld {
     // A freight train's fullness counts where it loads; leaving its drops empty is the point.
     if (passenger || train.stops[from]?.freight === "load") {
       day.seatsFilled += passenger ? this.ridersAboard(train) : train.cargo;
-      day.seatsRun += passenger ? this.seats(train) : cargoCapacity(train);
+      day.seatsRun += passenger ? this.seats(train) : cargoCapacity(train, this.freightCarFactor());
     }
     const station = this.stations.get(train.stops[from]?.stationId ?? -1);
     if (passenger && station && station.townId !== null && this.ridersAboard(train) >= this.seats(train)) {
@@ -3024,7 +3083,7 @@ export class World implements TrainWorld {
       const age = ageYears(train.builtAt, at);
       // Breakdowns happen on the move: the train stands where it is until repaired.
       const moving = train.status === "running" || train.status === "blocked";
-      if (moving && train.brokenUntil === null && roll(train.id, Math.round(at / 60)) < breakdownChance(age)) {
+      if (moving && train.brokenUntil === null && roll(train.id, Math.round(at / 60)) < breakdownChance(age) * this.breakdownFactor()) {
         train.brokenUntil = at + BREAKDOWN_MINUTES;
         train.stats.today.breakdowns++;
         if (this.money !== null) {
@@ -3421,9 +3480,9 @@ export class World implements TrainWorld {
     for (const train of this.trains) {
       if (train.status !== "away" || this.time < train.departAt) continue;
       if (train.path.some((s) => this.occupant(train, s.tile))) continue;
-      train.cargo = cargoCapacity(train);
-      // The railway brings Timber and Stone by turns.
-      train.cargoKind = train.cargoKind === "timber" ? "stone" : "timber";
+      train.cargo = cargoCapacity(train, this.freightCarFactor());
+      // The railway brings the raw materials by turns.
+      train.cargoKind = MAIN_LINE_CARGOES[(MAIN_LINE_CARGOES.indexOf(train.cargoKind as (typeof MAIN_LINE_CARGOES)[number]) + 1) % MAIN_LINE_CARGOES.length]!;
       const stop = train.stops[train.stopIndex];
       if (stop && stop.stationId === this.stationOf[train.path[0]!.tile]) {
         // The trip off the map stands in for the dwell; scheduled departures still apply.
@@ -3441,14 +3500,15 @@ export class World implements TrainWorld {
   /**
    * One hour of factory output, shared evenly between the yards of the stations collecting from the
    * factory that have room (tonnes that don't divide go to the lowest ids); a full yard's share goes
-   * to the others. Whatever fits nowhere is lost, and counted against the factory's day.
+   * to the others. Whatever fits nowhere is lost, and counted against the factory's day. A steel works
+   * makes only what the coal and ore in its yards cover, and uses them up.
    */
   private produce(): void {
     for (const factory of this.factories) {
-      const cargo = factory.cargo;
-      let output = factoryOutput(this, factory);
-      factory.madeToday += output;
+      const cargo = factoryCargo(factory, this);
       const yards = [...this.stations.values()].filter((s) => s.factoryId === factory.id);
+      let output = factory.kind === "steelWorks" ? this.smelt(factory, yards) : factoryOutput(this, factory);
+      factory.madeToday += output;
       let open = yards.filter((s) => s.stock[cargo] < STOCKPILE_CAPACITY);
       while (output > 0 && open.length > 0) {
         const share = Math.floor(output / open.length);
@@ -3466,26 +3526,58 @@ export class World implements TrainWorld {
     }
   }
 
-  /** At midnight each working factory grows toward the towns its freight reaches, or cuts back (see nextFactoryLevel). */
+  /**
+   * The tonnes of metal a steel works makes this hour: as much as the coal and ore in `yards` cover
+   * at its era's ratios, up to its output. Takes the coal and ore it uses from the yards in station order.
+   */
+  private smelt(works: Factory, yards: readonly Station[]): number {
+    const era = worksEra(this);
+    const cap = factoryOutput(this, works);
+    const coal = yards.reduce((sum, s) => sum + s.stock.coal, 0);
+    const ore = yards.reduce((sum, s) => sum + s.stock.ore, 0);
+    const make = Math.min(cap, Math.floor(Math.min(coal / era.coal, ore / era.ore)));
+    if (make <= 0) return 0;
+    const ordered = [...yards].sort((a, b) => a.id - b.id);
+    for (const [input, owed] of [["coal", Math.ceil(make * era.coal)], ["ore", Math.ceil(make * era.ore)]] as const) {
+      let left = owed;
+      for (const s of ordered) {
+        const taken = Math.min(left, s.stock[input]);
+        s.stock[input] -= taken;
+        left -= taken;
+      }
+    }
+    return make;
+  }
+
+  /** At midnight each working factory grows toward the customers its freight reaches, or cuts back (see nextFactoryLevel). */
   private levelFactories(): void {
     for (const factory of this.factories) {
       if (factory.closed) continue;
       const was = factory.level;
-      const towns = this.factoryTowns(factory).length;
-      const next = nextFactoryLevel(factory, towns);
+      const customers = this.factoryCustomers(factory).length;
+      const next = nextFactoryLevel(factory, customers);
       factory.level = next.level;
       factory.lossDays = next.lossDays;
       factory.madeToday = 0;
       factory.lostToday = 0;
       if (factory.level === was) continue;
       this.version++;
-      const rate = `${factoryOutput(this, factory)} t of ${factory.cargo} an hour`;
-      if (factory.level > was) this.announce(`${factory.name} expands to supply ${towns} towns: ${rate}`, "good");
-      else this.announce(`${factory.name} cuts back to ${rate}: ${was > factoryLevelFor(towns) ? "its trains reach fewer towns" : "its output was piling up unused"}`, "bad");
+      const rate = `${factoryOutput(this, factory)} t of ${CARGO_INFO[factoryCargo(factory, this)].name.toLowerCase()} an hour`;
+      if (factory.level > was) this.announce(`${factory.name} expands: its freight reaches ${customers} customers: ${rate}`, "good");
+      else this.announce(`${factory.name} cuts back to ${rate}: ${was > factoryLevelFor(customers) ? "its freight reaches fewer customers" : "its output was piling up unused"}`, "bad");
     }
   }
 
-  /** Freight trains standing at a stop load from, or unload into, its yard as far as room allows. */
+  /** What a Load stop at `station` may take: only the works' metal at a steel works' yard, else any cargo. */
+  private loadable(station: Station): readonly Cargo[] {
+    return this.worksOf(station) ? WORKS_OUTPUT : CARGOES;
+  }
+
+  /**
+   * Freight trains standing at a stop load from, or unload into, its yard as far as room allows. The
+   * player's trains are paid for what they unload at a town's freight station, for coal and ore unloaded
+   * at a steel works, and for metal sold at an interchange, which takes the whole load for the eastern market.
+   */
   private handleFreight(): void {
     for (const train of this.trains) {
       if (train.kind !== "freight" || train.status !== "dwelling") continue;
@@ -3494,8 +3586,10 @@ export class World implements TrainWorld {
       if (!stop || !station) continue;
       if (stop.freight === "load") {
         // One cargo at a time: more of what it carries, or, empty, whichever the yard holds most of.
-        const kind: Cargo = train.cargo > 0 && train.cargoKind ? train.cargoKind : station.stock.stone > station.stock.timber ? "stone" : "timber";
-        const moved = Math.min(station.stock[kind], cargoCapacity(train) - train.cargo);
+        const loadable = this.loadable(station);
+        const kind: Cargo =
+          train.cargo > 0 && train.cargoKind ? train.cargoKind : loadable.reduce((best, c) => (station.stock[c] > station.stock[best] ? c : best), loadable[0]!);
+        const moved = loadable.includes(kind) ? Math.min(station.stock[kind], cargoCapacity(train, this.freightCarFactor()) - train.cargo) : 0;
         if (moved > 0) {
           train.cargoKind = kind;
           train.cargoFrom = station.id;
@@ -3505,26 +3599,30 @@ export class World implements TrainWorld {
         train.stats.today.loaded += moved;
         if (moved > 0) tally(train.stats.today, station.id).on += moved;
       } else if (stop.freight === "unload") {
-        const kind = train.cargoKind ?? "timber";
-        const moved = Math.min(train.cargo, STOCKPILE_CAPACITY - station.stock[kind]);
+        const kind = train.cargoKind;
+        if (kind === null) continue;
+        const sold = !train.railway && (kind === "iron" || kind === "steel") && this.isInterchange(station);
+        const moved = sold ? train.cargo : Math.min(train.cargo, STOCKPILE_CAPACITY - station.stock[kind]);
         // Paid by how far the load aboard came: its origin is forgotten once the train is empty.
         const from = train.cargoFrom === null ? undefined : this.stations.get(train.cargoFrom);
         const distance = from ? this.stationDistance(from, station) : 0;
         train.cargo -= moved;
-        station.stock[kind] += moved;
+        if (!sold) station.stock[kind] += moved;
         if (train.cargo === 0 && !train.railway) {
           train.cargoKind = null;
           train.cargoFrom = null;
         }
         train.stats.today.delivered += moved;
         if (moved > 0) tally(train.stats.today, station.id).off += moved;
-        // Towns pay for what the player's trains bring them.
-        if (!train.railway && station.townId !== null) {
-          const paid = this.earn("freight", moved * Math.round(freightPay(distance) * this.mods().freight));
-          train.stats.today.earned += paid;
-          if (paid > 0) this.moment({ kind: "earned", stationId: station.id, trainId: train.id, amount: paid, freight: true, first: this.takings() === paid });
-          if (moved > 0) recordDelivery(this, station.townId, kind, moved);
-        }
+        if (train.railway || moved === 0) continue;
+        // Towns pay for what the player's trains bring them, the works for its coal and ore, the eastern market for metal.
+        const works = this.worksOf(station) !== undefined && (kind === "coal" || kind === "ore");
+        if (station.townId === null && !works && !sold) continue;
+        const pay = freightPay(sold ? distance + EAST_HAUL_TILES : distance, kind);
+        const paid = this.earn("freight", moved * Math.round(pay * this.mods().freight));
+        train.stats.today.earned += paid;
+        if (paid > 0) this.moment({ kind: "earned", stationId: station.id, trainId: train.id, amount: paid, freight: true, first: this.takings() === paid });
+        if (station.townId !== null) recordDelivery(this, station.townId, kind, moved);
       }
     }
   }
@@ -3543,7 +3641,7 @@ export class World implements TrainWorld {
       const suppliers = [...this.stations.values()].filter((s) => s.kind === "freight" && s.townId === town.id);
       const budget = emptyStock();
       for (const s of suppliers) for (const c of CARGOES) budget[c] += s.stock[c];
-      if (budget.timber + budget.stone === 0) continue;
+      if (stockTotal(budget) === 0) continue;
       const job = this.nextBuildingJob(town, budget);
       if (!job) continue;
       let owed = job.cost;
@@ -3562,7 +3660,7 @@ export class World implements TrainWorld {
    */
   developTown(town: Town, jobs: number): number {
     for (let done = 0; done < jobs; done++) {
-      const job = this.nextBuildingJob(town, { timber: Infinity, stone: Infinity });
+      const job = this.nextBuildingJob(town, Object.fromEntries(CARGOES.map((c) => [c, Infinity])) as Stock);
       if (!job) return done;
       this.buildJob(town, job);
     }
@@ -3582,6 +3680,8 @@ export class World implements TrainWorld {
     // Its passenger platforms, as x, y pairs: it can also build round them, beyond its outline.
     const platforms: number[] = [];
     for (const s of this.passengerStations(town)) for (const p of s.tiles) platforms.push(p % this.width, Math.floor(p / this.width));
+    // Big towns build steel-frame skyscrapers downtown once the first is up; districts stay masonry.
+    const skyscrapers = this.reached(SKYSCRAPERS) && this.capacity(town) >= SKYSCRAPER_PEOPLE;
     for (let y = town.y - GROWTH_RADIUS; y <= town.y + GROWTH_RADIUS; y++) {
       for (let x = town.x - GROWTH_RADIUS; x <= town.x + GROWTH_RADIUS; x++) {
         const t = this.index(x, y);
@@ -3597,16 +3697,19 @@ export class World implements TrainWorld {
         let job: { cost: number; cargo: Cargo; score: number; raise: boolean; use: BuildingUse } | null = null;
         if (this.buildingOf[t] === town.id) {
           const level = this.buildingLevel[t]!;
-          const limit = Math.max(reach <= 1 ? heightLimit(town, t, reach) : 0, inDistrict ? districtLevel(d) : 0);
+          const masonry = reach <= 1 ? heightLimit(town, t, reach) : 0;
+          const steel = skyscrapers && reach <= 1 ? steelHeightLimit(town, t, reach) : 0;
+          const limit = Math.max(masonry, steel, inDistrict ? districtLevel(d) : 0);
           if (level < limit) {
             job = { cost: storey * (level + 1), cargo: storeyCargo(level + 1), score: place() + level * 3, raise: true, use: USES[this.buildingUse[t]!]! };
           }
         } else if (this.isOpen(t) && this.besideTown(x, y, town.id) && (effective < 0.15 || !isPark(town, t))) {
           job = { cost: storey, cargo: storeyCargo(1), score: place(), raise: false, use: landUse(town, t, centre, effective, d <= 2) };
         }
-        // Each job is built of one cargo, Timber low and Stone high, and needs enough of it. Stone stands
-        // in for Timber when there isn't enough timber; nothing stands in for Stone.
-        if (job && job.cargo === "timber" && job.cost > budget.timber) job.cargo = "stone";
+        // Each job is built of one cargo, Timber low, Stone higher and Steel highest, and needs enough of
+        // it. A short job takes its stand-in instead where there is enough of that (see STANDS_IN).
+        const standIn = job ? STANDS_IN[job.cargo] : undefined;
+        if (job && standIn && job.cost > budget[job.cargo] && job.cost <= budget[standIn]) job.cargo = standIn;
         if (job && job.cost <= budget[job.cargo] && (!best || job.score < best.score)) best = { tile: t, ...job };
       }
     }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { emptyStock } from "../src/sim/industry";
 import { BUSINESSES, saleValue } from "../src/sim/business";
 import { operatingProfit } from "../src/sim/economy";
 import { deserializeWorld, serializeWorld } from "../src/sim/save";
@@ -66,7 +67,7 @@ describe("placing businesses", () => {
     const hotel = unwrap(world.placeBusiness(2, 7, "hotel"));
     unwrap(world.layTrack(World.trackPath(8, 2, 8, 9)));
     const goods = unwrap(world.placeStation(8, 4, "y", 1));
-    goods.stock = { timber: 200, stone: 200 };
+    goods.stock = { ...emptyStock(), timber: 200, stone: 200 };
     run(world, 12 * 60);
     expect(west.buildings.length).toBeGreaterThan(3);
     for (const b of [shop, hotel]) for (const t of b.tiles) expect([world.buildingOf[t], world.businessOf[t]]).toEqual([-1, b.id]);

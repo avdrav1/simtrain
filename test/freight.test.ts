@@ -28,7 +28,7 @@ function runUntil(world: World, done: () => boolean, limit = 240): void {
  */
 function freightLine() {
   const world = new World(30, 12);
-  const quarry = world.addFactory("Hill Quarry", 10, 2);
+  const quarry = world.addFactory("quarry", "Hill Quarry", 10, 2);
   unwrap(world.layTrack(World.trackPath(1, 6, 28, 6)));
   const pit = unwrap(world.placeStation(11, 6, "x", N));
   const depot = unwrap(world.placeStation(26, 6, "x", N));

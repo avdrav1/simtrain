@@ -1,10 +1,22 @@
 import { BUSINESS_REACH } from "./business";
 import { DIRS, type Dir, E, N, S, W, bit } from "./dir";
-import { FACTORY_CATCHMENT, FACTORY_KINDS, FACTORY_SIZE, FACTORY_SPACING, type Factory, OFF_MAP_MINUTES, distanceToFactory } from "./industry";
+import {
+  FACTORY_CATCHMENT,
+  FACTORY_KINDS,
+  FACTORY_SIZE,
+  FACTORY_SPACING,
+  type Factory,
+  type FactoryKind,
+  MATERIAL_KINDS,
+  OFF_MAP_MINUTES,
+  distanceToFactory,
+  factoryCargo,
+} from "./industry";
+import { WORKS_ERAS } from "./history";
 import { createRng } from "./rng";
 import { deserializeWorld, serializeWorld } from "./save";
 import { type Terrain, generateTerrain } from "./terrain";
-import { CARGOES, type Cargo } from "./industry";
+import type { Cargo } from "./industry";
 import { DEFAULT_START_YEAR, MINUTES_PER_DAY } from "./time";
 import { MAX_CARS, TRAIN_SPEED } from "./train";
 import { largestModel } from "./models";
@@ -35,10 +47,20 @@ export interface ScenarioConfig {
   islandTown?: boolean;
   /** The calendar year the game starts in: dates, prices and technology follow history from there. */
   startYear: number;
+  /** Steel works, coal mines and iron mines to place, as room allows. */
+  steel: { works: number; coal: number; ore: number };
 }
 
 /** At 1× a game day is 12 real minutes, so Day 5 is an hour of unpaused play. */
-export const DEFAULT_SCENARIO: ScenarioConfig = { size: 80, towns: 5, factories: 2, deadlineDay: 5, budgetMargin: 1.15, startYear: DEFAULT_START_YEAR };
+export const DEFAULT_SCENARIO: ScenarioConfig = {
+  size: 80,
+  towns: 5,
+  factories: 2,
+  deadlineDay: 5,
+  budgetMargin: 1.15,
+  startYear: DEFAULT_START_YEAR,
+  steel: { works: 1, coal: 1, ore: 1 },
+};
 
 export type MapSize = "small" | "normal" | "large" | "huge";
 export const MAP_SIZE_NAMES: readonly MapSize[] = ["small", "normal", "large", "huge"];
@@ -51,7 +73,7 @@ export const MAP_SIZES: Record<MapSize, ScenarioConfig> = {
   small: { ...DEFAULT_SCENARIO, size: 60, towns: 3, factories: 1, deadlineDay: 4 },
   normal: DEFAULT_SCENARIO,
   large: { ...DEFAULT_SCENARIO, size: 120, towns: 8, factories: 3, deadlineDay: 7 },
-  huge: { ...DEFAULT_SCENARIO, size: 160, towns: 12, factories: 5, deadlineDay: 9 },
+  huge: { ...DEFAULT_SCENARIO, size: 160, towns: 12, factories: 5, deadlineDay: 9, steel: { works: 2, coal: 2, ore: 2 } },
 };
 /** The starting margin over the reference network's cost rises by this until it survives to the deadline, up to the most. */
 const BUDGET_MARGIN_STEP = 0.1;
@@ -242,11 +264,14 @@ function layOut(seed: number, config: ScenarioConfig): World | null {
     }
     world.addTown(names[i]!, x, y, buildings);
   });
-  if (!placeFactories(world, land, rng, config.factories)) return null;
+  if (!placeFactories(world, land, rng, config.factories, MATERIAL_KINDS)) return null;
   const sides: Array<[Dir, Dir]> = rng() < 0.5 ? [[W, E], [N, S]] : [[N, S], [W, E]];
   for (const [from, to] of sides) {
     const line = layMainLine(world, land, from, to);
-    if (line) return startMainLineService(world, line) ? world : null;
+    if (!line) continue;
+    if (!startMainLineService(world, line)) return null;
+    placeSteel(world, land, createRng(seed ^ 0x57ee1), config.steel);
+    return world;
   }
   return null;
 }
@@ -393,9 +418,24 @@ function hasInterchangeSite(world: World, x: number, y: number, axis: Axis, yard
 
 /**
  * Factories on the towns' landmass, away from the towns and from each other, each with room for a
- * station to collect from it. Each is named after the nearest town. False if they do not all fit.
+ * station to collect from it, of `kinds` in turn (shuffled). Each is named after the nearest town.
+ * False if they do not all fit.
  */
-function placeFactories(world: World, land: Uint8Array, rng: () => number, count: number): boolean {
+function placeFactories(world: World, land: Uint8Array, rng: () => number, count: number, kinds: readonly FactoryKind[]): boolean {
+  const candidates = factorySites(world, land);
+  shuffle(candidates, rng);
+  const order = shuffle([...kinds], rng);
+  for (const [x, y] of candidates) {
+    if (world.factories.length === count) break;
+    if (!factoryFits(world, x, y)) continue;
+    const kind = order[world.factories.length % order.length]!;
+    world.addFactory(kind, `${nearestTown(world, x, y).name} ${FACTORY_KINDS[kind].name}`, x, y);
+  }
+  return world.factories.length === count;
+}
+
+/** North corners on the towns' landmass where a factory's footprint is clear and far enough from every town. */
+function factorySites(world: World, land: Uint8Array): Array<[number, number]> {
   const candidates: Array<[number, number]> = [];
   for (let y = EDGE_MARGIN; y <= world.height - EDGE_MARGIN - FACTORY_SIZE; y++) {
     for (let x = EDGE_MARGIN; x <= world.width - EDGE_MARGIN - FACTORY_SIZE; x++) {
@@ -409,16 +449,50 @@ function placeFactories(world: World, land: Uint8Array, rng: () => number, count
       if (clear) candidates.push([x, y]);
     }
   }
+  return candidates;
+}
+
+/** Whether a factory at (x, y) keeps its distance from the others and has room for a station to collect from it. */
+function factoryFits(world: World, x: number, y: number): boolean {
+  return !world.factories.some((f) => Math.hypot(f.x - x, f.y - y) < FACTORY_SPACING) && world.factoryStationSite(x, y);
+}
+
+function nearestTown(world: World, x: number, y: number): Town {
+  return [...world.towns].sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0]!;
+}
+
+/**
+ * The steel industry, once the main line is down: steel works first, then coal mines (collieries and
+ * coal mines by turns) and iron mines, on the same kind of site as other factories and as far from
+ * the depots as from the towns; the mines on the first works' side of the main line where there is
+ * room, so a branch can reach it. What doesn't fit is left out. A works opened before Bessemer steel
+ * reached America is an Iron Works, and keeps the name.
+ */
+function placeSteel(world: World, land: Uint8Array, rng: () => number, steel: ScenarioConfig["steel"]): void {
+  const depotTiles = world.depots().flatMap((d) => d.tiles);
+  const candidates = factorySites(world, land).filter(([x, y]) => {
+    for (let oy = 0; oy < FACTORY_SIZE; oy++) for (let ox = 0; ox < FACTORY_SIZE; ox++) if (!world.isOpenLand(world.index(x + ox, y + oy))) return false;
+    return depotTiles.every((t) => distanceToFactory(x, y, t % world.width, Math.floor(t / world.width)) >= FACTORY_TOWN_GAP);
+  });
   shuffle(candidates, rng);
-  const kinds = shuffle([...FACTORY_KINDS], rng);
-  for (const [x, y] of candidates) {
-    if (world.factories.length === count) break;
-    if (world.factories.some((f) => Math.hypot(f.x - x, f.y - y) < FACTORY_SPACING)) continue;
-    if (!world.factoryStationSite(x, y)) continue;
-    const town = [...world.towns].sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0]!;
-    world.addFactory(`${town.name} ${kinds[world.factories.length % kinds.length]}`, x, y);
+  const wanted: FactoryKind[] = [
+    ...Array<FactoryKind>(steel.works).fill("steelWorks"),
+    ...Array.from({ length: steel.coal }, (_, i): FactoryKind => (i % 2 === 0 ? "colliery" : "coalMine")),
+    ...Array<FactoryKind>(steel.ore).fill("ironMine"),
+  ];
+  let side: Uint8Array | null = null;
+  for (const kind of wanted) {
+    const onSide = side ? candidates.find(([x, y]) => side![world.index(x, y)] === 1 && factoryFits(world, x, y)) : undefined;
+    const site = onSide ?? candidates.find(([x, y]) => factoryFits(world, x, y));
+    if (!site) return;
+    const [x, y] = site;
+    const label = kind === "steelWorks" && !world.reached(WORKS_ERAS[1]!.from!) ? "Iron Works" : FACTORY_KINDS[kind].name;
+    const town = nearestTown(world, x, y);
+    const name = [label, `${label} No. 2`, `${label} No. 3`].map((l) => `${town.name} ${l}`).find((n) => !world.factories.some((f) => f.name === n));
+    if (name) world.addFactory(kind, name, x, y);
+    if (name && kind === "steelWorks" && !side) side = sideOfMainLine(world, world.index(x, y));
+    candidates.splice(candidates.indexOf(site), 1);
   }
-  return world.factories.length === count;
 }
 
 function passable(world: World, tile: number): boolean {
@@ -1160,28 +1234,30 @@ function interchangeStation(world: World, depot: Station, toward: { x: number; y
 }
 
 /**
- * Freight for a showcase, using only what a player could build: each factory, and the railway's
- * depot by way of an interchange beside it, gets a freight station and a branch line out to the
- * towns nearest it, with a freight train that loads there and takes the load to each of those towns
- * in turn. Branches never share track with another line, cross the passenger line only square on,
- * and never touch the main line, which is the railway's.
+ * Freight for a showcase, using only what a player could build: each materials factory, and the
+ * railway's depot by way of an interchange beside it, gets a freight station and a branch line out to
+ * the towns nearest it, with a freight train that loads there and takes the load to each of those
+ * towns in turn. Then, with `steel`, each steel works gets lines of its own (see startSteel). Branches
+ * never share track with another line, cross the passenger line only square on, and never touch the
+ * main line, which is the railway's.
  *
- * Returns the towns no source could reach, and the passenger line's tiles (for runsCleanly).
+ * Returns the towns no source could reach, the passenger line's tiles (for trialTrouble), and the
+ * ids of the steel lines' trains.
  */
-function startFreight(world: World): { unserved: Town[]; passenger: Set<number> } {
+function startFreight(world: World, steel: boolean): ShowcaseFreight {
   const passenger = new Set<number>();
   for (let t = 0; t < world.track.length; t++) if (world.track[t] !== 0 && !world.mainLine.has(t)) passenger.add(t);
   const towns = world.towns;
   const centre = (s: Station) => xy(world, s.tiles[1]!);
   const sources: Station[] = [];
-  const nearestTown = (x: number, y: number) => [...towns].sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0]!;
   for (const factory of world.factories) {
-    const station = factoryStation(world, factory, nearestTown(factory.x, factory.y));
+    if (!MATERIAL_KINDS.includes(factory.kind)) continue;
+    const station = factoryStation(world, factory, nearestTown(world, factory.x, factory.y));
     if (station) sources.push(station);
   }
   for (const depot of world.depots()) {
     const [dx, dy] = xy(world, depot.tiles[1]!);
-    const station = interchangeStation(world, depot, nearestTown(dx, dy));
+    const station = interchangeStation(world, depot, nearestTown(world, dx, dy));
     if (station) sources.push(station);
   }
   // Each town goes to the source nearest it for what it supplies: the interchange gets about twice
@@ -1190,10 +1266,10 @@ function startFreight(world: World): { unserved: Town[]; passenger: Set<number> 
   const served = new Map<number, Station[]>();
   const nets = sources.map(() => new Set<number>());
   const unserved: Town[] = [];
-  // What each source supplies: a factory its own cargo, an interchange both.
+  // What each source supplies a town: a factory its own cargo, an interchange both building materials.
   const supplies = (src: Station): readonly Cargo[] => {
     const factory = world.factories.find((f) => f.id === src.factoryId);
-    return factory ? [factory.cargo] : CARGOES;
+    return factory ? [factoryCargo(factory, world)] : TOWN_CARGOES;
   };
   for (const town of towns) {
     const order = sources
@@ -1205,7 +1281,7 @@ function startFreight(world: World): { unserved: Town[]; passenger: Set<number> 
     // A town needs Timber and Stone both: joined to the nearest source it can reach, then to the nearest
     // of whatever that one doesn't supply.
     const got = new Set<Cargo>();
-    for (const cargo of [null, ...CARGOES]) {
+    for (const cargo of [null, ...TOWN_CARGOES]) {
       if (cargo && got.has(cargo)) continue;
       for (const { src, i } of order) {
         if (cargo && !supplies(src).includes(cargo)) continue;
@@ -1219,10 +1295,6 @@ function startFreight(world: World): { unserved: Town[]; passenger: Set<number> 
     }
     if (got.size === 0) unserved.push(town);
   }
-  const loadDwell = (src: Station) => {
-    const depot = world.depotNear(src.tiles);
-    return src.factoryId === null && depot ? mainLineGap(world, depot) : FACTORY_LOAD_DWELL;
-  };
   for (const [i, stations] of served) {
     const src = sources[i]!;
     const train = built(world.addTrain(src.id, MAX_CARS, "freight"));
@@ -1230,13 +1302,112 @@ function startFreight(world: World): { unserved: Town[]; passenger: Set<number> 
       world.setTimetable(
         train.id,
         stations.flatMap((s) => [
-          { stationId: src.id, dwell: loadDwell(src), departures: [], freight: "load" as const },
+          { stationId: src.id, dwell: loadDwell(world, src), departures: [], freight: "load" as const },
           { stationId: s.id, dwell: SHOWCASE_DWELL, departures: [], freight: "unload" as const },
         ]),
       ),
     );
   }
-  return { unserved, passenger };
+  const before = world.nextTrainId;
+  if (steel) for (const works of world.factories.filter((f) => f.kind === "steelWorks")) startSteel(world, works, passenger);
+  const steelTrains = new Set(world.trains.filter((t) => t.id >= before).map((t) => t.id));
+  return { unserved, passenger, steelTrains };
+}
+
+/** What a showcase's freight came to: the towns no source could reach, the passenger line's tiles, and the steel lines' trains. */
+interface ShowcaseFreight {
+  unserved: Town[];
+  passenger: Set<number>;
+  steelTrains: ReadonlySet<number>;
+}
+
+/** Minutes a showcase freight train waits to load at `src`: at an interchange, for the Main Line train to come round. */
+function loadDwell(world: World, src: Station): number {
+  const depot = world.depotNear(src.tiles);
+  return src.factoryId === null && depot ? mainLineGap(world, depot) : FACTORY_LOAD_DWELL;
+}
+
+/** What a showcase's towns are sent by freight: building materials. */
+const TOWN_CARGOES: readonly Cargo[] = ["timber", "stone"];
+
+/**
+ * Lays track from the open end of a platform of `starts` to an open end of `target`, as a branch of
+ * its own (`own` collects its tiles), off other freight lines and across the passenger line
+ * (`foreign`) only square on. False, laying nothing, if there is no way.
+ */
+function joinStation(world: World, target: Station, starts: ReadonlyArray<{ from: number; lead: number[] }>, own: Set<number>, foreign: ReadonlySet<number>): boolean {
+  const ends = new Map<number, number>();
+  for (const { end, beyond } of stationEnds(world, target)) if (world.track[beyond] === 0) ends.set(beyond, end);
+  if (ends.size === 0 || starts.length === 0) return false;
+  const route = branchWalk(world, starts, own, new Set(ends.keys()), new Set([...target.tiles, ...target.yard]), foreign);
+  if (!route) return false;
+  if (!world.layTrack([...route, ends.get(route[route.length - 1]!)!].map((t) => xy(world, t))).ok) return false;
+  for (const t of route) if (world.stationOf[t] === -1 && !world.mainLine.has(t) && !foreign.has(t)) own.add(t);
+  return true;
+}
+
+/** Removes a station built for a line that then couldn't be laid, and the track along its platform. */
+function dropStation(world: World, station: Station): void {
+  const tiles = station.tiles.map((t) => xy(world, t));
+  world.bulldoze(...tiles[1]!);
+  for (const [x, y] of tiles) world.bulldoze(x, y);
+}
+
+/**
+ * A steel works' lines for a showcase: a freight train each bringing coal and ore from the nearest
+ * mine of each (or, with no mine, one train from the depot's interchange), and one taking its metal
+ * to an interchange to sell, or with none to the biggest town. Each line is a branch of its own
+ * between stations of its own at both ends, so no two trains share a stretch of single track. A line
+ * that can't be laid is left out, with the stations built for it.
+ */
+function startSteel(world: World, works: Factory, passenger: ReadonlySet<number>): void {
+  const depot = world.depots()[0];
+  const nearest = (cargo: Cargo) =>
+    world.factories
+      .filter((f) => !f.closed && f.kind !== "steelWorks" && factoryCargo(f, world) === cargo)
+      .sort((a, b) => Math.hypot(a.x - works.x, a.y - works.y) - Math.hypot(b.x - works.x, b.y - works.y))[0];
+  const spot = (s: Station) => {
+    const [x, y] = xy(world, s.tiles[1]!);
+    return { x, y };
+  };
+  const model = largestModel("freight", (id) => world.modelOnSale(id));
+  const run = (from: Station, fromDwell: number, to: Station, toDwell: number) => {
+    const train = built(world.addTrain(from.id, SHOWCASE_CARS, "freight", model));
+    built(
+      world.setTimetable(train.id, [
+        { stationId: from.id, dwell: fromDwell, departures: [], freight: "load" },
+        { stationId: to.id, dwell: toDwell, departures: [], freight: "unload" },
+      ]),
+    );
+  };
+  /** A line from a new station `from` to a new station `to`, both dropped again if the track can't be laid. */
+  const line = (from: Station | null, to: Station | null): boolean => {
+    if (from && to && joinStation(world, to, lineStarts(world, from), new Set(), passenger)) return true;
+    for (const s of [from, to]) if (s) dropStation(world, s);
+    return false;
+  };
+  let fromInterchange = false;
+  for (const cargo of ["coal", "ore"] as const) {
+    const mine = nearest(cargo);
+    // With no mine, coal and ore both come from the interchange, on one train.
+    if (!mine && (fromInterchange || !depot)) continue;
+    const src = mine ? factoryStation(world, mine, works) : interchangeStation(world, depot!, works);
+    const yard = src ? factoryStation(world, works, spot(src)) : null;
+    if (!line(src, yard)) continue;
+    fromInterchange ||= !mine;
+    run(src!, mine ? FACTORY_LOAD_DWELL : loadDwell(world, src!), yard!, SHOWCASE_DWELL);
+  }
+  // The metal: sold at an interchange, or with none taken to the biggest town.
+  const market = depot ? interchangeStation(world, depot, works) : null;
+  const yard = factoryStation(world, works, market ? spot(market) : works);
+  if (depot) {
+    if (line(yard, market)) run(yard!, FACTORY_LOAD_DWELL, market!, SHOWCASE_DWELL);
+  } else if (yard) {
+    const city = world.towns.reduce((a, b) => (world.population(b) > world.population(a) ? b : a));
+    const station = joinTown(world, city, lineStarts(world, yard), new Set(), passenger, spot(yard));
+    if (station) run(yard, FACTORY_LOAD_DWELL, station, SHOWCASE_DWELL);
+    else dropStation(world, yard);
+  }
 }
 
 /** Straight tiles a showcase passing loop needs: a junction at each end, a signal inside each, and room for a whole train between. */
@@ -1361,14 +1532,15 @@ const SIGNAL_WAIT_MINUTES = 8 * 60;
 const STUCK_MINUTES = 120;
 
 /**
- * Whether a showcase runs cleanly: on a copy, for a few game days, no train stays held up, none
- * loses its route, and none strays off its own line: the passenger train off `passenger` (the
- * passenger line, which crosses the main line once), freight trains onto it other than to cross,
- * the railway's train off the main line.
+ * What keeps a showcase from running cleanly, tried on a copy for a few game days: the ids of the
+ * train that stays held up (and the one holding it up), loses its route, or strays off its own line
+ * (the passenger train off `passenger`, the passenger line, which crosses the main line once; freight
+ * trains onto it other than to cross; the railway's train off the main line). Null when it runs
+ * cleanly; empty when the copy can't even be made.
  */
-function runsCleanly(world: World, passenger: ReadonlySet<number>, developed = false): boolean {
+function trialTrouble(world: World, passenger: ReadonlySet<number>, developed = false): number[] | null {
   const copy = deserializeWorld(JSON.parse(JSON.stringify(serializeWorld(world))));
-  if (!copy.ok) return false;
+  if (!copy.ok) return [];
   const sim = copy.value;
   // Tried with the trains it will run: a developed showcase's are the roomiest on sale, so meet elsewhere.
   if (developed) for (const train of sim.trains) if (train.kind === "passenger") train.model = largestModel("passenger", (id) => sim.modelOnSale(id));
@@ -1378,10 +1550,12 @@ function runsCleanly(world: World, passenger: ReadonlySet<number>, developed = f
   while (sim.time < end) {
     sim.step(0.25);
     for (const train of sim.trains) {
-      if (train.status === "noRoute") return false;
+      if (train.status === "noRoute") return [train.id];
       if (train.status !== "blocked") blockedSince.delete(train.id);
       else if (!blockedSince.has(train.id)) blockedSince.set(train.id, sim.time);
-      else if (sim.time - blockedSince.get(train.id)! > (train.blockedBy !== null && sim.trains.find((t) => t.id === train.blockedBy)?.blockedBy === train.id ? STUCK_MINUTES : SIGNAL_WAIT_MINUTES)) return false;
+      else if (sim.time - blockedSince.get(train.id)! > (train.blockedBy !== null && sim.trains.find((t) => t.id === train.blockedBy)?.blockedBy === train.id ? STUCK_MINUTES : SIGNAL_WAIT_MINUTES)) {
+        return train.blockedBy === null ? [train.id] : [train.id, train.blockedBy];
+      }
       if (train.status === "away") continue;
       for (const { tile } of train.path) {
         const onLine = train.railway
@@ -1389,18 +1563,18 @@ function runsCleanly(world: World, passenger: ReadonlySet<number>, developed = f
           : train.kind === "passenger"
             ? passenger.has(tile) || (sim.mainLine.has(tile) && crossing(tile))
             : !passenger.has(tile) || crossing(tile);
-        if (!onLine) return false;
+        if (!onLine) return [train.id];
       }
     }
   }
-  return true;
+  return null;
 }
 
 /**
  * A map to watch rather than play: a generated map with the reference passenger line already
  * joining every town, kept off the main line but for one crossing, and materials brought to the
  * towns by freight trains from the factories (see startFreight), all of it track a player could
- * lay. Each layout is test-run before it is used (see runsCleanly). It is built for free, then
+ * lay. Each layout is test-run before it is used (see trialTrouble). It is built for free, then
  * runs on `funds` (null: free building, no money at all) with the full economy, and there is no goal.
  *
  * It is the map for `seed` when everything fits there, else the first of the next maps where it
@@ -1427,18 +1601,33 @@ export function createShowcase(
     const reference = buildReferenceNetwork(world, SHOWCASE_CARS, config.towns > LINE_TOWNS + 1);
     if (!reference.ok) continue;
     // Each line gets a passing loop and a second train, running the other way round.
-    let freight: ReturnType<typeof startFreight>;
     try {
       for (const id of splitIntoLines(world, reference.value.trainId, reference.value.lines)) addPassingLoop(world, id);
-      freight = startFreight(world);
     } catch {
       // A piece of the layout the rules refuse (a rare bridge, say): try the next map.
       continue;
     }
-    const unserved = freight.unserved.map((t) => t.name);
-    if (best && unserved.length >= best.unserved.length) continue;
-    if (!runsCleanly(world, freight.passenger, developed)) continue;
-    if (!best || unserved.length < best.unserved.length) best = { world, unserved };
+    // Freight with the steel works' lines; if they keep it from running cleanly, the same map without them.
+    const bare = scratchCopy(world);
+    for (const steel of [true, false]) {
+      const map = steel ? world : bare.ok ? bare.value : null;
+      if (!map) break;
+      let freight: ShowcaseFreight;
+      try {
+        freight = startFreight(map, steel);
+      } catch {
+        if (steel) continue;
+        break;
+      }
+      const unserved = freight.unserved.map((t) => t.name);
+      if (best && unserved.length >= best.unserved.length) break;
+      const trouble = trialTrouble(map, freight.passenger, developed);
+      if (!trouble) {
+        best = { world: map, unserved };
+        break;
+      }
+      if (!trouble.some((id) => freight.steelTrains.has(id))) break;
+    }
   }
   if (!best) throw new Error(`could not lay out a showcase from seed ${seed}`);
   // Grown after the lines are laid, so the towns build round the track and stations.
