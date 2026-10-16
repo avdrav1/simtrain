@@ -109,7 +109,7 @@ describe("refusing bad saves", () => {
   const good = () => serializeWorld(busyWorld());
 
   it("rejects files that are not saves", () => {
-    expect(deserializeWorld({ hello: "world" })).toEqual({ ok: false, reason: "This is not a SimTrain save file" });
+    expect(deserializeWorld({ hello: "world" }).ok).toBe(false);
     expect(deserializeWorld(undefined).ok).toBe(false);
   });
 

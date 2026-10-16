@@ -254,7 +254,7 @@ function render(r: Results, params: URLSearchParams): string {
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="robots" content="noindex" />
-<title>SimTrain play statistics</title>
+<title>Carnegie play statistics</title>
 <style>
 * { box-sizing: border-box; }
 body { margin: 0; background: #1a2229; color: #e8ecef; font: 15px/1.5 system-ui, sans-serif; }
@@ -292,7 +292,7 @@ pre { white-space: pre-wrap; font-size: 12px; background: #11181d; padding: 8px;
 </head>
 <body>
 <main>
-<h1>SimTrain play statistics</h1>
+<h1>Carnegie play statistics</h1>
 <p class="muted">${range} Visits are page loads; players who turned off Share play statistics, or whose browser asks not to be tracked, send nothing.</p>
 <nav class="filters"><div>${periodLinks}</div><div>${hostLinks}</div></nav>
 <div class="cards">${cards}</div>

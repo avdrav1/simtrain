@@ -477,7 +477,7 @@ export function deserializeWorld(json: unknown): Result<World> {
   const parsed = saveSchema.safeParse(json);
   if (!parsed.success) {
     const header = z.object({ format: z.literal(SAVE_FORMAT), version: z.number() }).safeParse(json);
-    if (!header.success) return { ok: false, reason: "This is not a SimTrain save file" };
+    if (!header.success) return { ok: false, reason: "This is not a Carnegie save file" };
     if (header.data.version !== SAVE_VERSION) {
       return { ok: false, reason: `Save is version ${header.data.version}; this build reads version ${SAVE_VERSION}` };
     }

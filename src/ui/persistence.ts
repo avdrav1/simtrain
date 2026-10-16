@@ -35,7 +35,7 @@ export function loadFromBrowser(): Result<World> | null {
 export function downloadSave(world: World): void {
   const blob = new Blob([JSON.stringify(serializeWorld(world))], { type: "application/json" });
   const day = Math.floor(world.time / 1440) + 1;
-  downloadBlob(blob, `simtrain-day${day}.json`);
+  downloadBlob(blob, `carnegie-day${day}.json`);
 }
 
 /** Hands `blob` to the browser as a download called `name`. */
@@ -52,7 +52,7 @@ export async function importSaveFile(file: File): Promise<Result> {
   try {
     json = JSON.parse(await file.text());
   } catch {
-    return { ok: false, reason: "That file is not a SimTrain save file" };
+    return { ok: false, reason: "That file is not a Carnegie save file" };
   }
   const result = deserializeWorld(json);
   if (!result.ok) return result;

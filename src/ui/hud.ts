@@ -1386,7 +1386,7 @@ export class Hud {
       ? el("button", { className: "link", title: "Open a game saved with Export", onclick: () => this.fileInput.click() }, ["Open a save file…"])
       : null;
     this.openModal(
-      opening ? "SimTrain" : "New game",
+      opening ? "Carnegie" : "New game",
       [
         ...top,
         el("div", { className: "field-row" }, [el("label", {}, ["Start"]), mode]),

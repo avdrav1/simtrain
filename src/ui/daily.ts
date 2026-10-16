@@ -13,7 +13,7 @@ export function ordinal(n: number): string {
 }
 
 /**
- * "SimTrain daily 2026-10-07", a square for each year (🟩 every target met, 🟨 enough, 🟥 too few, ⬜ a
+ * "Carnegie daily 2026-10-07", a square for each year (🟩 every target met, 🟨 enough, 🟥 too few, ⬜ a
  * year with no targets, ⬛ not reached), the score or where the run ended with its place on the board
  * when `entry` has one, and the link to play.
  */
@@ -28,5 +28,5 @@ export function dailyShareText(world: World, entry: DailyEntry | null): string {
   }).join("");
   const result = run.status === "won" ? formatMoney(run.score!) : `Run over in Year ${yearOf(Math.max(0, (run.endedAt ?? world.time) - 1))}`;
   const place = entry?.rank ? ` · ${ordinal(entry.rank)} of ${entry.completed}` : "";
-  return [`SimTrain daily ${run.daily}`, squares, `${result}${place}`, `${location.host}/?daily`].join("\n");
+  return [`Carnegie daily ${run.daily}`, squares, `${result}${place}`, `${location.host}/?daily`].join("\n");
 }

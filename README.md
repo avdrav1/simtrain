@@ -1,6 +1,6 @@
-# SimTrain
+# Carnegie
 
-Isometric railway and city-growth sim. TypeScript + PixiJS, runs in the browser. Inspired by Artdink's *A-Train* series; not affiliated with it.
+Isometric railway and city-growth sim. TypeScript + PixiJS, runs in the browser. Inspired by Artdink's *A-Train* series; not affiliated with it. Formerly called SimTrain: the site address, the Cloudflare project and database, the save format and the browser storage keys keep the old `simtrain` name, so links, saves and settings carry over.
 
 ```bash
 pnpm install
@@ -141,7 +141,7 @@ Once the company is in business (there is money, and the connect goal has been w
 
 ## Saving
 
-The game saves to the browser every 30 seconds, when the tab is hidden or closed, and when you press **Save**. **Opening the page** (with no link to a particular game) shows the start menu: the New game dialog, titled SimTrain, set to Campaign at your next map. With a saved game, that game is on the map behind it and a card at the top offers **Continue**; starting something new then asks before replacing it. With none, the map behind is only scenery and is never saved, and the menu can't be closed without choosing. **Open a save file…** imports an exported game. Links (`?campaign=N`, `?run&seed=N`, `?daily`, `?seed=N`, `?showcase`) still go straight to their game. **Cheats → Unlimited money** in the dialog (`&cheat=money` on any of those links but a run's; `World.unlimitedMoney`, saved) refuses nothing for want of money and never goes bankrupt; money is still counted and may go below zero, and the money button shows ∞. A campaign map won with it on opens the next map but earns no stars (stored as 0 in the campaign progress, shown as ✓), and never replaces stars earned fairly.
+The game saves to the browser every 30 seconds, when the tab is hidden or closed, and when you press **Save**. **Opening the page** (with no link to a particular game) shows the start menu: the New game dialog, titled Carnegie, set to Campaign at your next map. With a saved game, that game is on the map behind it and a card at the top offers **Continue**; starting something new then asks before replacing it. With none, the map behind is only scenery and is never saved, and the menu can't be closed without choosing. **Open a save file…** imports an exported game. Links (`?campaign=N`, `?run&seed=N`, `?daily`, `?seed=N`, `?showcase`) still go straight to their game. **Cheats → Unlimited money** in the dialog (`&cheat=money` on any of those links but a run's; `World.unlimitedMoney`, saved) refuses nothing for want of money and never goes bankrupt; money is still counted and may go below zero, and the money button shows ∞. A campaign map won with it on opens the next map but earns no stars (stored as 0 in the campaign progress, shown as ✓), and never replaces stars earned fairly.
 
 - **Export** downloads the game as a JSON file and **Import** loads one back.
 - Files are validated before anything is replaced. A damaged file, or one from an incompatible version, is refused with a reason. Saves from before passenger and freight stations (versions 1–4) can't be loaded.

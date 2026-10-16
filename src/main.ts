@@ -241,9 +241,9 @@ const hud = new Hud(world, ui, controller, {
     ctx.drawImage(picture, 0, 0);
     ctx.font = "600 16px Inter, system-ui, sans-serif";
     ctx.fillStyle = "#e9eef2";
-    ctx.fillText(`SimTrain · ${caption}`, 16, canvas.height - 14);
+    ctx.fillText(`Carnegie · ${caption}`, 16, canvas.height - 14);
     canvas.toBlob((blob) => {
-      if (blob) downloadBlob(blob, `simtrain-day${Math.floor(world.time / MINUTES_PER_DAY) + 1}.png`);
+      if (blob) downloadBlob(blob, `carnegie-day${Math.floor(world.time / MINUTES_PER_DAY) + 1}.png`);
       else controller.say("Couldn't make the picture", "error");
     }, "image/png");
   },

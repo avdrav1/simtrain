@@ -3,7 +3,7 @@ interface Env {
   ADMIN_PASSWORD?: string;
 }
 
-const REALM = 'Basic realm="SimTrain admin", charset="UTF-8"';
+const REALM = 'Basic realm="Carnegie admin", charset="UTF-8"';
 
 /** Headers on every /admin response: never cached, indexed or framed. */
 function guard(response: Response): Response {

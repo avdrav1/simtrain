@@ -1,4 +1,4 @@
-# SimTrain: working notes for coding agents
+# Carnegie: working notes for coding agents
 
 Read `README.md` for the game rules, controls and code layout. This file covers how changes get released.
 
