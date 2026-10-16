@@ -5,8 +5,9 @@ import { createRng } from "./rng";
 import { deserializeWorld, serializeWorld } from "./save";
 import { type Terrain, generateTerrain } from "./terrain";
 import { CARGOES, type Cargo } from "./industry";
-import { MINUTES_PER_DAY } from "./time";
+import { DEFAULT_START_YEAR, MINUTES_PER_DAY } from "./time";
 import { MAX_CARS, TRAIN_SPEED } from "./train";
+import { largestModel } from "./models";
 import {
   type Axis,
   CATCHMENT,
@@ -32,10 +33,12 @@ export interface ScenarioConfig {
   budgetMargin: number;
   /** Only maps with a town on an island, which a bridge must reach. */
   islandTown?: boolean;
+  /** The calendar year the game starts in: dates, prices and technology follow history from there. */
+  startYear: number;
 }
 
 /** At 1× a game day is 12 real minutes, so Day 5 is an hour of unpaused play. */
-export const DEFAULT_SCENARIO: ScenarioConfig = { size: 80, towns: 5, factories: 2, deadlineDay: 5, budgetMargin: 1.15 };
+export const DEFAULT_SCENARIO: ScenarioConfig = { size: 80, towns: 5, factories: 2, deadlineDay: 5, budgetMargin: 1.15, startYear: DEFAULT_START_YEAR };
 
 export type MapSize = "small" | "normal" | "large" | "huge";
 export const MAP_SIZE_NAMES: readonly MapSize[] = ["small", "normal", "large", "huge"];
@@ -191,6 +194,7 @@ function largestLandmass(world: World): Uint8Array {
 function layOut(seed: number, config: ScenarioConfig): World | null {
   const { size } = config;
   const world = new World(size, size, generateTerrain(size, size, seed));
+  world.startYear = config.startYear;
   const rng = createRng(seed ^ 0x5eed5eed);
   const land = largestLandmass(world);
   const { label, main, islands } = landmasses(world);
@@ -1366,8 +1370,8 @@ function runsCleanly(world: World, passenger: ReadonlySet<number>, developed = f
   const copy = deserializeWorld(JSON.parse(JSON.stringify(serializeWorld(world))));
   if (!copy.ok) return false;
   const sim = copy.value;
-  // Tried with the trains it will run: a developed showcase's are slower Commuters, so meet elsewhere.
-  if (developed) for (const train of sim.trains) if (train.kind === "passenger") train.model = "commuter";
+  // Tried with the trains it will run: a developed showcase's are the roomiest on sale, so meet elsewhere.
+  if (developed) for (const train of sim.trains) if (train.kind === "passenger") train.model = largestModel("passenger", (id) => sim.modelOnSale(id));
   const crossing = (t: number) => sim.track[t] === 0b1111;
   const blockedSince = new Map<number, number>();
   const end = sim.time + SHOWCASE_TRIAL_DAYS * MINUTES_PER_DAY;
@@ -1445,8 +1449,8 @@ export function createShowcase(
       town.minStoreys = best.world.storeys(town);
       town.residents = best.world.capacity(town);
     }
-    // Grown towns send more riders than Locals can seat, now they ride to particular towns.
-    for (const train of best.world.trains) if (train.kind === "passenger") train.model = "commuter";
+    // Grown towns send more riders than an American can seat, now they ride to particular towns.
+    for (const train of best.world.trains) if (train.kind === "passenger") train.model = largestModel("passenger", (id) => best.world.modelOnSale(id));
   }
   if (developed) buyBusinesses(best.world);
   // Laid out for free; from here on it runs on money like any game, unless `funds` is null.

@@ -10,18 +10,26 @@ export function formatClock(minutes: number): string {
   return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 }
 
-/** A game year is twelve days, each counted as a month: day 1 is January of Year 1, day 13 January of Year 2. */
+/** A game year is twelve days, each counted as a month: day 1 is January of the start year, day 13 January of the next. */
 export const YEAR_DAYS = 12;
 export const MONTHS = [
   "January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December",
 ] as const;
 
-/** "September, Year 1" for day `day` (1-based, as goals and unlocks count days); "Sep, Year 1" when `short`. */
-export function dayName(day: number, short = false): string {
+/** The eras a new game can start in; the default, and the year developed showcases start in. */
+export const ERAS = [1835, 1856, 1875, 1890] as const;
+export const DEFAULT_START_YEAR = 1875;
+export const DEVELOPED_START_YEAR = 1890;
+/** The earliest and latest start year a link or save may ask for. */
+export const FIRST_START_YEAR = 1830;
+export const LAST_START_YEAR = 1910;
+
+/** "September 1875" for day `day` (1-based, as goals and unlocks count days) of a game that started in `startYear`; "Sep 1875" when `short`. */
+export function dayName(day: number, startYear: number, short = false): string {
   const index = Math.max(0, day - 1);
   const month = MONTHS[index % YEAR_DAYS]!;
-  return `${short ? month.slice(0, 3) : month}, Year ${Math.floor(index / YEAR_DAYS) + 1}`;
+  return `${short ? month.slice(0, 3) : month} ${startYear + Math.floor(index / YEAR_DAYS)}`;
 }
 
 /** The year (from 1) that game time `time` falls in. */
@@ -29,8 +37,19 @@ export function yearOf(time: number): number {
   return Math.floor(Math.floor(time / MINUTES_PER_DAY) / YEAR_DAYS) + 1;
 }
 
-export function formatDateTime(time: number): string {
-  return `${dayName(Math.floor(time / MINUTES_PER_DAY) + 1, true)} ${formatClock(time)}`;
+/** The calendar year game time `time` falls in, for a game that started in `startYear`. */
+export function calendarYear(startYear: number, time: number): number {
+  return startYear + yearOf(time) - 1;
+}
+
+/** The 1-based game day that is month `date` in a game that started in `startYear`; 0 or less before the start. */
+export function dayOfDate(startYear: number, [year, month]: readonly [number, number]): number {
+  return (year - startYear) * YEAR_DAYS + month;
+}
+
+/** "Mar 1875 08:00". */
+export function formatDateTime(time: number, startYear: number): string {
+  return `${dayName(Math.floor(time / MINUTES_PER_DAY) + 1, startYear, true)} ${formatClock(time)}`;
 }
 
 /**

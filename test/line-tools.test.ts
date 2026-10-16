@@ -18,7 +18,7 @@ function line() {
   const m = unwrap(world.placeStation(19, 10, "x"));
   const e = unwrap(world.placeStation(34, 10, "x"));
   world.money = 5_000_000;
-  const train = unwrap(world.addTrain(w.id, 2, "passenger", "local"));
+  const train = unwrap(world.addTrain(w.id, 2, "passenger", "american"));
   unwrap(
     world.setTimetable(train.id, [
       { stationId: w.id, dwell: 2, departures: [6 * 60], freight: "none" },
@@ -48,8 +48,8 @@ describe("line tools", () => {
     const { world, w, m, train } = line();
     const before = world.money!;
     const copy = unwrap(world.copyTrain(train.id));
-    expect(before - world.money!).toBe(world.trainPrice(2, "local"));
-    expect([copy.cars, copy.model]).toEqual([2, "local"]);
+    expect(before - world.money!).toBe(world.trainPrice(2, "american"));
+    expect([copy.cars, copy.model]).toEqual([2, "american"]);
     // The first stop's platform has the original in it, so the copy starts from the next.
     expect(world.stationOf[copy.path[0]!.tile]).toBe(m.id);
     expect(copy.stops.map((s) => s.stationId)).toEqual([m.id, train.stops[2]!.stationId, m.id, w.id]);

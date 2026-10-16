@@ -6,7 +6,7 @@
  */
 import { RIDERS_PER_PERSON_HOUR, serviceOf, travellers } from "./economy";
 import type { Cargo } from "./industry";
-import { MINUTES_PER_DAY, dayName } from "./time";
+import { MINUTES_PER_DAY } from "./time";
 import { roll } from "./wear";
 import type { Town, World } from "./world";
 
@@ -89,17 +89,17 @@ export function requestProgress(world: World, r: TownRequest): string {
   return done(world, r) ? "Linked" : "Not linked yet: one passenger train calling at both";
 }
 
-/** The month a contract must be done (or an offer accepted) by, "by the end of April, Year 2". */
-export function requestDue(r: TownRequest): string {
-  return `by the end of ${dayName(Math.round(r.dueAt / MINUTES_PER_DAY))}`;
+/** The month a contract must be done (or an offer accepted) by, "by the end of April 1876". */
+export function requestDue(world: World, r: TownRequest): string {
+  return `by the end of ${world.dayName(Math.round(r.dueAt / MINUTES_PER_DAY))}`;
 }
 
 /** An offer's terms ("$200,000 bonus, 3 months to do it, $50,000 forfeit if missed. Offer ends …"), or an accepted contract's bonus and deadline. */
-export function requestTerms(r: TownRequest): string {
+export function requestTerms(world: World, r: TownRequest): string {
   const bonus = formatDollars(r.reward);
-  if (r.accepted) return `${bonus} bonus ${requestDue(r)}`;
+  if (r.accepted) return `${bonus} bonus ${requestDue(world, r)}`;
   const months = REQUEST_DAYS[r.kind];
-  return `${bonus} bonus, ${months} ${months === 1 ? "month" : "months"} to do it, ${formatDollars(Math.round(r.reward * CONTRACT_FORFEIT))} forfeit if missed. Offer ends ${requestDue(r)}`;
+  return `${bonus} bonus, ${months} ${months === 1 ? "month" : "months"} to do it, ${formatDollars(Math.round(r.reward * CONTRACT_FORFEIT))} forfeit if missed. Offer ends ${requestDue(world, r)}`;
 }
 
 function done(world: World, r: TownRequest): boolean {
@@ -186,7 +186,7 @@ export function offerRequest(world: World, at: number): TownRequest | null {
   const pick = ofKind[Math.floor(roll(salt ^ 0x5bd1e995, day) * ofKind.length)]!;
   const request: TownRequest = { id: world.nextRequestId++, progress: 0, accepted: false, dueAt: at + MINUTES_PER_DAY, ...pick };
   world.requests.push(request);
-  world.announce(`Contract offered: ${requestTitle(world, request)}, ${formatDollars(request.reward)} bonus. Accept it in the checklist ${requestDue(request)}`, "info");
+  world.announce(`Contract offered: ${requestTitle(world, request)}, ${formatDollars(request.reward)} bonus. Accept it in the checklist ${requestDue(world, request)}`, "info");
   world.version++;
   return request;
 }

@@ -21,12 +21,12 @@ const level = (name: string, blurb: string, seed: number, config: Partial<Scenar
 });
 
 export const CAMPAIGN: Level[] = [
-  level("First line", "Three towns on a small map, with money and time to spare.", 11, { size: 60, towns: 3, factories: 1, budgetMargin: 1.6 }),
-  level("Five towns", "A full-size map: five towns to link before the end of May.", 23, {}),
-  level("Across the water", "One town is on an island. Bridges cost more than track.", 37, { islandTown: true, deadlineDay: 6 }),
-  level("Shoestring", "Five towns, barely enough money, and a month less.", 41, { budgetMargin: 1.0, deadlineDay: 4 }),
-  level("Big country", "A bigger map with seven towns, and until the end of July.", 53, { size: 100, towns: 7, deadlineDay: 7 }),
-  level("Archipelago", "Six towns, one on an island, on tight money.", 67, { towns: 6, islandTown: true, budgetMargin: 1.0 }),
+  level("First line", "Three towns on a small map, with money and time to spare.", 11, { size: 60, towns: 3, factories: 1, budgetMargin: 1.6, startYear: 1850 }),
+  level("Five towns", "A full-size map: five towns to link before the end of May.", 23, { startYear: 1856 }),
+  level("Across the water", "One town is on an island. Bridges cost more than track.", 37, { islandTown: true, deadlineDay: 6, startYear: 1869 }),
+  level("Shoestring", "Five towns, barely enough money, and a month less.", 41, { budgetMargin: 1.0, deadlineDay: 4, startYear: 1873 }),
+  level("Big country", "A bigger map with seven towns, and until the end of July.", 53, { size: 100, towns: 7, deadlineDay: 7, startYear: 1880 }),
+  level("Archipelago", "Six towns, one on an island, on tight money.", 67, { towns: 6, islandTown: true, budgetMargin: 1.0, startYear: 1890 }),
 ];
 
 /** Starting funds still in hand, as a share of the starting funds, for the third star. */

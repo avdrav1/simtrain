@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { UPKEEP_PER_TRACK_TILE, priceLevel } from "../src/sim/economy";
+import { UPKEEP_PER_TRACK_TILE } from "../src/sim/economy";
+import { priceLevel } from "../src/sim/history";
 import { MINUTES_PER_DAY } from "../src/sim/time";
 import { COSTS, World, trainCost } from "../src/sim/world";
 
@@ -15,34 +16,38 @@ function run(world: World, minutes: number): void {
 const YEAR = 12 * MINUTES_PER_DAY;
 
 describe("price level", () => {
-  it("starts at half of list prices, rises a tenth a year to list prices in Year 6, and stops at half as much again", () => {
-    expect([1, 2, 6, 11, 30].map(priceLevel)).toEqual([0.5, 0.6, 1, 1.5, 1.5]);
+  it("follows the wholesale price index at half of list prices for its 1910–14 base", () => {
+    expect([1835, 1865, 1890].map(priceLevel)).toEqual([0.5, 0.93, 0.41]);
   });
 
-  it("makes track, a station and a train cost half in Year 1 what they cost in Year 6", () => {
-    const spent = (year: number) => {
+  it("holds the first and last years of the index beyond them", () => {
+    expect(priceLevel(1820)).toBe(priceLevel(1830));
+    expect(priceLevel(1950)).toBe(priceLevel(1914));
+  });
+
+  it("prices a station and a train at the start year's share of list", () => {
+    const spent = (startYear: number) => {
       const world = new World(20, 10);
-      world.time = (year - 1) * YEAR;
+      world.startYear = startYear;
       world.money = 10_000_000;
-      unwrap(world.layTrack(World.trackPath(0, 0, 9, 0)));
       const station = unwrap(world.placeStation(5, 5, "x"));
       unwrap(world.addTrain(station.id, 2));
       return 10_000_000 - world.money!;
     };
-    expect(spent(6)).toBe(9 * COSTS.track + COSTS.station + trainCost(2));
-    expect(spent(1)).toBe(spent(6) / 2);
+    expect(spent(1865)).toBe(Math.round(COSTS.station * 0.93) + Math.round(trainCost(2) * 0.93));
+    expect(spent(1890)).toBe(Math.round(COSTS.station * 0.41) + Math.round(trainCost(2) * 0.41));
   });
 
-  it("charges the year's last upkeep at that year's prices and the next at the new year's, and says prices went up", () => {
+  it("charges the year's last upkeep at that year's prices and the next at the new year's, and says prices moved", () => {
     const world = new World(20, 10);
     world.money = 10_000_000;
     unwrap(world.layTrack(World.trackPath(0, 0, 10, 0)));
     const tiles = [...world.track].filter((m) => m !== 0).length;
     world.time = YEAR - 0.25;
     run(world, 0.25);
-    expect(world.ledger.yesterday.upkeep).toBe(Math.round(tiles * UPKEEP_PER_TRACK_TILE * 0.5));
-    expect(world.news.some((n) => n.text.startsWith("Prices go up for Year 2") && n.text.includes("60%"))).toBe(true);
+    expect(world.ledger.yesterday.upkeep).toBe(Math.round(tiles * UPKEEP_PER_TRACK_TILE * priceLevel(1875)));
+    expect(world.news.some((n) => n.text.startsWith("Prices fall for 1876") && n.text.includes(`${Math.round(priceLevel(1876) * 100)}%`))).toBe(true);
     run(world, MINUTES_PER_DAY);
-    expect(world.ledger.yesterday.upkeep).toBe(Math.round(tiles * UPKEEP_PER_TRACK_TILE * 0.6));
+    expect(world.ledger.yesterday.upkeep).toBe(Math.round(tiles * UPKEEP_PER_TRACK_TILE * priceLevel(1876)));
   });
 });

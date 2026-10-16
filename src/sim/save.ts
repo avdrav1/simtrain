@@ -3,10 +3,11 @@ import { CARD_IDS, MAX_HEAT } from "./cards";
 import { DIRS, E, S, bit, edgesOf, opposite } from "./dir";
 import { STATION_UPGRADES, emptyLedger, emptyTrainDay, emptyTrainYear } from "./economy";
 import { MAX_LEVEL, USES } from "./growth";
-import { MODELS, defaultModel, isModelId } from "./models";
+import { MODELS, type ModelId, isModelId } from "./models";
 import { FACTORY_MAX_LEVEL, STOCKPILE_CAPACITY } from "./industry";
 import type { RouteStep, Seg } from "./route";
 import type { Terrain } from "./terrain";
+import { FIRST_START_YEAR, LAST_START_YEAR } from "./time";
 import { MAX_CARS, type Train, cargoCapacity } from "./train";
 import { type Result, STATION_LENGTH, type Station, World, axisOf, yardSides } from "./world";
 
@@ -15,7 +16,7 @@ import { type Result, STATION_LENGTH, type Station, World, axisOf, yardSides } f
  * with a clear message rather than half-loaded, because a misread save silently corrupts a game.
  */
 export const SAVE_FORMAT = "simtrain-save";
-export const SAVE_VERSION = 7;
+export const SAVE_VERSION = 8;
 
 const TERRAIN_CODE: Record<Terrain, string> = { grass: "g", water: "w", forest: "f", hill: "h", mountain: "m", rock: "r", marsh: "s" };
 const TERRAIN_BY_CODE: Record<string, Terrain> = Object.fromEntries(Object.entries(TERRAIN_CODE).map(([t, c]) => [c, t as Terrain]));
@@ -111,6 +112,7 @@ const saveSchema = z.object({
   // Missing from games saved before signals.
   signals: z.array(tile).default([]),
   time: minutes,
+  startYear: z.number().int().min(FIRST_START_YEAR).max(LAST_START_YEAR),
   nextStationId: z.number().int().positive(),
   nextTrainId: z.number().int().positive(),
   // Missing from games saved before businesses, along with the businesses themselves.
@@ -285,8 +287,7 @@ const saveSchema = z.object({
       color: z.number().int().min(0).max(0xffffff),
       cars: z.number().int().min(1).max(MAX_CARS),
       kind: z.enum(["passenger", "freight"]),
-      // Missing from games saved before train models: those trains are the first model of their kind.
-      model: z.string().optional(),
+      model: z.string().refine(isModelId),
       cargo: tonnes,
       // Missing from games saved with one cargo: what they carried counts as Timber.
       cargoKind: z.enum(["timber", "stone"]).nullable().optional(),
@@ -353,6 +354,7 @@ export function serializeWorld(world: World): SaveData {
     mainLine: [...world.mainLine].sort((a, b) => a - b),
     signals: [...world.signals].sort((a, b) => a - b),
     time: world.time,
+    startYear: world.startYear,
     nextStationId: world.nextStationId,
     nextTrainId: world.nextTrainId,
     nextBusinessId: world.nextBusinessId,
@@ -498,6 +500,9 @@ export function deserializeWorld(json: unknown): Result<World> {
     data.height,
     Array.from(data.terrain, (c) => TERRAIN_BY_CODE[c]!),
   );
+  // The date first: what trains hold and cost depends on it.
+  world.startYear = data.startYear;
+  world.time = data.time;
   const inMap = (t: number) => t < size;
 
   for (let t = 0; t < size; t++) world.track[t] = parseInt(data.track[t]!, 16);
@@ -615,8 +620,8 @@ export function deserializeWorld(json: unknown): Result<World> {
     }
     if (t.stops.length > 0 ? t.stopIndex >= t.stops.length : t.stopIndex !== 0) return damaged(`${t.name} timetable`);
     if (!townExists(t.lastTownId)) return damaged(`${t.name} came from a missing town`);
-    const model = t.model ?? defaultModel(t.kind);
-    if (!isModelId(model) || MODELS[model].kind !== t.kind) return damaged(`${t.name} is an unknown kind of train`);
+    const model = t.model as ModelId;
+    if (MODELS[model].kind !== t.kind) return damaged(`${t.name} is an unknown kind of train`);
     if (t.cargo > cargoCapacity({ ...t, model })) return damaged(`${t.name} carries more than it holds`);
     if (t.kind !== "passenger" && t.passengers.length > 0) return damaged(`${t.name} has riders but is not a passenger train`);
     if (t.passengers.some((g) => !data.stations.some((s) => s.id === g.from))) return damaged(`${t.name}'s riders came from a missing station`);
@@ -696,7 +701,6 @@ export function deserializeWorld(json: unknown): Result<World> {
     world.plots.push({ ...p });
   }
   world.nextPlotId = data.nextPlotId;
-  world.time = data.time;
   world.money = data.money;
   world.loan = data.loan;
   world.ledger = { today: { ...data.ledger.today }, yesterday: { ...data.ledger.yesterday } };

@@ -1,7 +1,7 @@
 import type { Dir } from "../sim/dir";
 import { BUILD_INTERVAL } from "../sim/growth";
 import { FACTORY_LOSS_SHARE, FACTORY_MAX_LEVEL, FACTORY_OUTPUT, FACTORY_SHRINK_DAYS, OFF_MAP_MINUTES, STOCKPILE_CAPACITY, factoryLevelFor } from "../sim/industry";
-import { MINUTES_PER_DAY, MONTHS, YEAR_DAYS, dayName, departuresEvery, formatClock, formatDateTime, minuteOfDay, parseDepartures, yearOf } from "../sim/time";
+import { ERAS, MINUTES_PER_DAY, MONTHS, YEAR_DAYS, dayOfDate, departuresEvery, formatClock, minuteOfDay, parseDepartures, yearOf } from "../sim/time";
 import { type FreightAction, MAX_CARS, type Train, type TrainKind, cargoCapacity } from "../sim/train";
 import {
   COSTS,
@@ -27,9 +27,6 @@ import {
   LOAN_STEP,
   type Ledger,
   PATIENCE,
-  PRICE_LEVEL_MAX,
-  PRICE_LEVEL_PER_YEAR,
-  PRICE_LEVEL_START,
   STATION_UPGRADES,
   SEATS_PER_CAR,
   RESIDENT_DRIFT,
@@ -40,14 +37,14 @@ import {
   type YearReport,
   addLedger,
   operatingProfit,
-  priceLevel,
   serviceOf,
 } from "../sim/economy";
+import { priceLevel } from "../sim/history";
 import { MAP_SIZES, type MapSize, SHOWCASE_FUNDS, buildFirstLine, cheapestLink } from "../sim/scenario";
 import { Coach, SPOT_RADIUS, type Target, type TourStop } from "./coach";
 import { Replay, hasGrowth } from "./replay";
 import { type LineReport, type LineSort, type Tone, compareLines, formatMinutes, lineReport, routeSummary, shortMinutes } from "./lines";
-import { MODELS, type ModelId, defaultModel, isModelId, modelSummary, modelsOf } from "../sim/models";
+import { MODELS, type ModelId, type TrainModel, isModelId, modelSummary, modelsOf } from "../sim/models";
 import { BUSINESSES, BUSINESS_KINDS, type BusinessKind, LAND_PRICE } from "../sim/business";
 import { type IconName, icon } from "./icons";
 import { type Series, chart, compact } from "./chart";
@@ -75,7 +72,7 @@ import { dailyShareText, ordinal } from "./daily";
 import { telemetry } from "../telemetry/client";
 import type { DaySnapshot } from "../sim/economy";
 import { type Objectives, type Step, type StepAction, objectives, playerStations } from "./objectives";
-import { MAX_SEED, MONEY_PRESETS, type ScenarioChoice, type ScenarioMode, parseMoney, parseSeed, scenarioQuery } from "./scenario";
+import { MAX_SEED, MONEY_PRESETS, type ScenarioChoice, type ScenarioMode, defaultStartYear, parseMoney, parseSeed, scenarioQuery } from "./scenario";
 
 const TOOLS: Array<{ tool: Tool; label: string; key: string; icon: IconName }> = [
   { tool: "select", label: "Select", key: "Q", icon: "select" },
@@ -89,6 +86,8 @@ const TOOLS: Array<{ tool: Tool; label: string; key: string; icon: IconName }> =
 ];
 const SPEEDS = [1, 2, 4, 8];
 const MESSAGE_MS = 4000;
+/** What each start year in the New game dialog is known for. */
+const ERA_LABELS: Record<(typeof ERAS)[number], string> = { 1835: "Iron rails", 1856: "Bessemer", 1875: "Edgar Thomson", 1890: "Open hearth" };
 const FREIGHT_LABELS: Record<FreightAction, string> = { none: "—", load: "Load", unload: "Unload" };
 /** Screen direction of each grid direction (N, E, S, W) in the isometric view. */
 const YARD_ARROWS: Readonly<Record<Dir, string>> = ["↗", "↘", "↙", "↖"];
@@ -568,7 +567,7 @@ export class Hud {
       const all = this.world.targetProgress();
       return `${all.filter((t) => t.met).length} of ${all.length} done`;
     };
-    this.guide.replaceChildren(this.guideHeader(`Year ${this.world.yearTargets!.year} targets`, targetsDone));
+    this.guide.replaceChildren(this.guideHeader(`${this.world.startYear + this.world.yearTargets!.year - 1} targets`, targetsDone));
     this.guide.classList.toggle("folded", this.guideFolded);
     if (this.guideFolded) return;
     const { list, live } = this.targetsList();
@@ -636,7 +635,7 @@ export class Hud {
             if (progress.textContent !== text) progress.textContent = text;
           });
         }
-        item.append(el("p", { className: "request-terms" }, [requestTerms(r)]));
+        item.append(el("p", { className: "request-terms" }, [requestTerms(this.world, r)]));
         if (!r.accepted) {
           item.append(
             el("button", {
@@ -662,7 +661,7 @@ export class Hud {
           world.events.map((e) =>
             el("li", { className: "happening" }, [
               el("span", { className: "title" }, [eventTitle(world, e)]),
-              el("p", {}, [capitalise(eventUntil(e))]),
+              el("p", {}, [capitalise(eventUntil(this.world, e))]),
             ]),
           ),
         ),
@@ -743,14 +742,14 @@ export class Hud {
     if (year && goal.status !== "playing") {
       const { list: targets, live } = this.targetsList();
       targetsLive = live;
-      this.guide.append(list, el("div", { className: "guide-head sub" }, [el("strong", {}, [`Year ${year.year} targets`])]), targets);
+      this.guide.append(list, el("div", { className: "guide-head sub" }, [el("strong", {}, [`${this.world.startYear + year.year - 1} targets`])]), targets);
     } else {
       this.guide.append(list);
     }
     if (run) {
       const line =
         run.status === "playing"
-          ? `Run: Year ${Math.min(yearOf(this.world.time), RUN_YEARS)} of ${RUN_YEARS}`
+          ? `Run: ${this.world.calendarYear()}, year ${Math.min(yearOf(this.world.time), RUN_YEARS)} of ${RUN_YEARS}`
           : run.status === "won"
             ? `Run complete: ${formatMoney(run.score!)}`
             : "Run over";
@@ -875,7 +874,7 @@ export class Hud {
       "How to play",
       [
         goal
-          ? `Link ${list} by rail before the end of ${dayName(goal.deadlineDay)}.`
+          ? `Link ${list} by rail before the end of ${this.world.dayName(goal.deadlineDay)}.`
           : "A showcase: a railway already running, to watch or build on. There's no deadline.",
         ...(goal
           ? [
@@ -893,14 +892,14 @@ export class Hud {
           `The main line runs off the map at both ends and belongs to the railway. Its ${railway?.name ?? "Main Line"} train brings materials in from off the map and unloads them at ${depot?.name ?? "its depot"}, from where they go on to any freight station of yours within ${INTERCHANGE_REACH} tiles of it: an interchange, outlined in blue while the Station tool is selected. Your trains can't run on the main line or call at its stations; your track can cross it, straight across, but can't join it.`,
         ]),
         more("Passengers and service", [
-          `People in a town with a passenger station set out by train every hour, more from bigger towns: commuters riding to work in the morning rush (07:00–09:00) and home in the evening (17:00–19:00), when the clock turns amber, and fewer at night. Each wants a particular town your trains go to, more often big, near ones, and only boards a train heading there. They give up after ${PATIENCE / 60} hours if none comes. A Local seats ${SEATS_PER_CAR} a car; riders pay a fare by the distance when they reach their town. Big towns send fewer riders per head than small ones. Tap a station to see who is waiting for where. Shops and workplaces in the middle of town, your offices, shops and hotels, and factories all offer jobs; people from towns without enough work ride your trains to them.`,
+          `People in a town with a passenger station set out by train every hour, more from bigger towns: commuters riding to work in the morning rush (07:00–09:00) and home in the evening (17:00–19:00), when the clock turns amber, and fewer at night. Each wants a particular town your trains go to, more often big, near ones, and only boards a train heading there. They give up after ${PATIENCE / 60} hours if none comes. A 4-4-0 American seats ${SEATS_PER_CAR} a car; riders pay a fare by the distance when they reach their town. Big towns send fewer riders per head than small ones. Tap a station to see who is waiting for where. Shops and workplaces in the middle of town, your offices, shops and hotels, and factories all offer jobs; people from towns without enough work ride your trains to them.`,
           "Riders can change trains once, in a town two of your lines both call at, to reach a town no single train goes to: at the same station, or by walking across town to the other line's station. Fewer make a journey with a change than a straight one, and each leg pays its own fare.",
           "Each town has a service rating. Good service lets it grow at full pace with materials, fair at half pace, and poor not at all; poor service for long and it starts to shrink. Tap a town's houses to see how it is doing. Not every home is lived in: good service and trains to more towns fill a town up, poor service empties it.",
         ]),
         more("Money", [
           `${goal ? `You have ${formatMoney(goal.startingFunds)}: about enough for a first line and a train, so the fares have to pay for the rest. ` : ""} This year track costs ${price(COSTS.track)} a tile (+${price(COSTS.clearing)} to clear woods; bridges ${price(COSTS.bridge)} a span), passenger stations ${price(COSTS.station)}, freight stations ${price(COSTS.freightStation)}, a 1-car train ${formatMoney(this.world.trainPrice(1))}. Drag track from one end to the other and it takes the cheapest way between them. Removing a train refunds half what a new one costs; bulldozing track gives back half what it costs this year, and demolishing a station gives nothing back.`,
-          `Running a 1-car train costs ${formatMoney(this.world.runningPrice(1, "local"))} an hour this year, more for longer ones; track and stations cost upkeep every midnight. Towns pay for the materials you deliver: ${formatMoney(FREIGHT_BASE)} a tonne plus ${formatMoney(FREIGHT_PER_TILE)} a tonne for each tile from where it was loaded, so longer freight lines pay more. Borrow from Finances (tap your money) if you need to. Two midnights in a row in the red and the company is bankrupt.`,
-          `Prices rise every January. In Year 1 everything you pay (building, trains, upgrades, businesses, running costs and upkeep) costs ${Math.round(PRICE_LEVEL_START * 100)}% of full price, then ${Math.round(PRICE_LEVEL_PER_YEAR * 100)}% of full price more each year: full price in Year 6, and at most ${Math.round(PRICE_LEVEL_MAX * 100)}%. Fares, freight pay and contract bonuses stay the same, so lines that pay early on need bigger towns to keep paying. Prices this year: ${level}% of full price.`,
+          `Running a 1-car train costs ${formatMoney(this.world.runningPrice(1, "american"))} an hour this year, more for longer ones; track and stations cost upkeep every midnight. Towns pay for the materials you deliver: ${formatMoney(FREIGHT_BASE)} a tonne plus ${formatMoney(FREIGHT_PER_TILE)} a tonne for each tile from where it was loaded, so longer freight lines pay more. Borrow from Finances (tap your money) if you need to. Two midnights in a row in the red and the company is bankrupt.`,
+          `Prices follow the historical market: every January the price level moves with the wholesale price index of that year, so everything you pay (building, trains, upgrades, businesses, running costs and upkeep) costs ${level}% of list in ${this.world.calendarYear()}. Prices fell for most of the century after the Civil War, so later years build cheaper. Fares, freight pay and contract bonuses stay the same.`,
         ]),
         more("Wear and overhauls", [
           "Trains wear out. Each full year of age puts their running costs up, and older trains break down more often: a broken-down train stands where it is for an hour and a half, holding up the line behind it, and the repair costs money. A train's panel shows its age and reliability; an overhaul (Tools tab) makes it as good as new, and changing its model gives you a new train.",
@@ -910,7 +909,7 @@ export class Hud {
           `A signal (${price(COSTS.signal)} this year) on a straight piece of your track holds a train while the track beyond it has another train on it. Put signals along a long stretch and trains going the same way can follow each other along it.`,
         ]),
         more("Train models", [
-          "Pick a model next to the kind with the Train tool: the Local, the roomy Commuter (from February), the fast Express (from March); for freight the Hauler and the Heavy hauler (from April). A train's panel can change its model while it stands at a platform.",
+          `Pick a model next to the kind with the Train tool. Each locomotive is on sale from the month it was first built, and some only until they stopped being built: the 4-2-0 Jervis (1832–1855), the 4-4-0 American (from 1837), the roomy 4-6-0 Ten-Wheeler (from 1847), the fast 4-4-2 Atlantic (from 1894) and the 4-6-2 Pacific (from 1902); for freight the 0-4-0 Grasshopper (1832–1850), the 4-4-0 Freight (from 1837), the 0-8-0 Camel (1848–1875), the 2-6-0 Mogul (from 1863) and the 2-8-0 Consolidation (from July 1866). A train's panel can change its model while it stands at a platform.`,
         ]),
         more("Businesses", [
           "The Business tool buys a shop, hotel or office on open land near one of your passenger stations (shaded gold). They earn from the riders getting off there, cost upkeep every hour, and are worth more as the town grows. Sell one from its panel or by bulldozing it.",
@@ -960,10 +959,10 @@ export class Hud {
       title: "Connect the towns",
       text:
         kind === "full"
-          ? `Link ${list} by rail before the end of ${dayName(goal.deadlineDay)}. Here's a quick look round first.`
+          ? `Link ${list} by rail before the end of ${this.world.dayName(goal.deadlineDay)}. Here's a quick look round first.`
           : kind === "first"
-            ? `Link ${list} by rail before the end of ${dayName(goal.deadlineDay)}. The checklist on the left leads you there, a step at a time.`
-            : `Link ${list} by rail before the end of ${dayName(goal.deadlineDay)}. The checklist on the left shows what to do next; the tour is in the Game menu.${this.world.campaign ? "" : " For a run of maps that get harder, try Campaign in Game → New game…."}`,
+            ? `Link ${list} by rail before the end of ${this.world.dayName(goal.deadlineDay)}. The checklist on the left leads you there, a step at a time.`
+            : `Link ${list} by rail before the end of ${this.world.dayName(goal.deadlineDay)}. The checklist on the left shows what to do next; the tour is in the Game menu.${this.world.campaign ? "" : " For a run of maps that get harder, try Campaign in Game → New game…."}`,
       target: () => null,
     };
     const town = this.nextTown([]) ?? this.world.towns[0];
@@ -1171,7 +1170,7 @@ export class Hud {
     const kind = this.mapName() ?? (world.run ? "Run" : world.goal ? "Game" : "Showcase");
     const towns = world.goal ? ` · ${world.goal.connected.length} of ${world.towns.length} towns linked` : ` · ${world.towns.length} towns`;
     const money = world.money === null ? "" : ` · ${formatMoney(world.money)}`;
-    return `${kind} · ${dayName(Math.floor(world.time / MINUTES_PER_DAY) + 1)}${towns}${money}`;
+    return `${kind} · ${world.dayName(world.today())}${towns}${money}`;
   }
 
   /** The New scenario dialog: what to start, on which map, with how much money, as a link or straight away. */
@@ -1243,6 +1242,15 @@ export class Hud {
     });
     const sizeRow = el("div", { className: "field-row" }, [el("label", {}, ["Size"]), sizes, sizeHint]);
     refresh.push(() => (sizeRow.hidden = choice.mode === "campaign" || choice.mode === "run" || choice.mode === "daily"));
+    const yearRow = el("div", { className: "field-row" }, [
+      el("label", {}, ["Start year"]),
+      segmented<number>(
+        ERAS.map((y) => [`${y} · ${ERA_LABELS[y]}`, y]),
+        () => choice.year ?? defaultStartYear(choice.mode),
+        (v) => (choice.year = v),
+      ),
+    ]);
+    refresh.push(() => (yearRow.hidden = choice.mode === "campaign" || choice.mode === "run" || choice.mode === "daily"));
     const heatRow = el("div", { className: "field-row" }, [
       el("label", {}, ["Heat"]),
       segmented<number>(
@@ -1339,7 +1347,7 @@ export class Hud {
         },
       }, [
         el("span", { className: "level-num" }, [open ? String(i + 1) : "🔒"]),
-        el("span", { className: "level-text" }, [el("strong", {}, [level.name]), el("span", {}, [level.blurb])]),
+        el("span", { className: "level-text" }, [el("strong", {}, [level.name]), el("span", {}, [`${level.config.startYear}. ${level.blurb}`])]),
         el("span", { className: "level-stars", title: progress[i] === 0 ? "Won with unlimited money: no stars" : "" }, [stars ? starText(stars) : progress[i] === 0 ? "✓" : ""]),
       ]);
       refresh.push(() => b.classList.toggle("active", choice.level === i));
@@ -1393,6 +1401,7 @@ export class Hud {
         modeHint,
         levels,
         sizeRow,
+        yearRow,
         heatRow,
         mapRow,
         landRow,
@@ -1485,8 +1494,9 @@ export class Hud {
     const carryOn = world.run?.offer && latest ? "Pick a card" : world.run && latest && world.run.status !== this.seenRunStatus ? "See how the run went" : "Carry on";
     const fromDay = (report.year - 1) * YEAR_DAYS;
     const toDay = report.year * YEAR_DAYS;
-    this.openModal(`Year ${report.year}: the books are closed`, [...(money ? [books] : []), ...facts], [
-      ...(hasGrowth(world, fromDay, toDay) ? [el("button", { onclick: () => this.startReplay(fromDay, toDay, `Year ${report.year}`) }, ["Watch the year grow"])] : []),
+    const calendar = world.startYear + report.year - 1;
+    this.openModal(`${calendar}: the books are closed`, [...(money ? [books] : []), ...facts], [
+      ...(hasGrowth(world, fromDay, toDay) ? [el("button", { onclick: () => this.startReplay(fromDay, toDay, `${calendar}`) }, ["Watch the year grow"])] : []),
       el("button", { className: "primary", onclick: () => this.closeModal(!wasPaused) }, [carryOn]),
     ]);
   }
@@ -1496,7 +1506,7 @@ export class Hud {
     this.openModal(
       "Bankrupt",
       [
-        `The company spent two midnights in a row in the red and went bankrupt on ${formatDateTime(this.world.bankruptAt!)}.`,
+        `The company spent two midnights in a row in the red and went bankrupt on ${this.world.formatDateTime(this.world.bankruptAt!)}.`,
         "You can keep playing this map to see how it goes, borrow from Finances, or start a new one.",
       ],
       [
@@ -1509,7 +1519,7 @@ export class Hud {
   private showEnd(status: GoalStatus): void {
     this.controller.sound.play(status === "won" ? "won" : "lost");
     const goal = this.world.goal!;
-    const when = goal.endedAt === null ? "" : formatDateTime(goal.endedAt);
+    const when = goal.endedAt === null ? "" : this.world.formatDateTime(goal.endedAt);
     const total = this.world.towns.length;
     const body =
       status === "won"
@@ -1518,7 +1528,7 @@ export class Hud {
           ]
         : goal.bankrupt
           ? [`The company spent two midnights in a row in the red and went bankrupt on ${when}, with ${goal.connected.length} of ${total} towns connected.`]
-          : [`Time ran out at the end of ${dayName(goal.deadlineDay)} with ${goal.connected.length} of ${total} towns connected.`];
+          : [`Time ran out at the end of ${this.world.dayName(goal.deadlineDay)} with ${goal.connected.length} of ${total} towns connected.`];
     const title = status === "won" ? "All towns connected!" : goal.bankrupt ? "Bankrupt" : "Time's up";
     const campaign = this.world.campaign;
     if (campaign && CAMPAIGN[campaign.level]) {
@@ -1575,7 +1585,7 @@ export class Hud {
   private showOffer(): void {
     const run = this.world.run!;
     const offer = [...run.offer!];
-    const title = run.cards.length === 0 ? "Pick a card to start your run" : `Pick a card for Year ${yearOf(this.world.time)}`;
+    const title = run.cards.length === 0 ? "Pick a card to start your run" : `Pick a card for ${this.world.calendarYear()}`;
     const paragraphs: Array<string | Node> = [
       `Cards last the whole run. Get through ${RUN_YEARS} years: meet at least ${RUN_TARGETS_NEEDED} of each year's three targets and stay out of bankruptcy. Your score is your net worth at the end.`,
     ];
@@ -1721,7 +1731,7 @@ export class Hud {
     if (!goal) return "";
     const run = this.world.run;
     if (run && run.status !== "playing") return run.status === "won" ? "✓ Run complete" : "✗ Run over";
-    if (run && goal.status === "won") return `Run · Year ${Math.min(yearOf(this.world.time), RUN_YEARS)}/${RUN_YEARS}`;
+    if (run && goal.status === "won") return `Run · ${this.world.calendarYear()} (${Math.min(yearOf(this.world.time), RUN_YEARS)}/${RUN_YEARS})`;
     // Short, to keep the toolbar to one row; the chip's title says it in full.
     const progress = `${goal.connected.length}/${this.world.towns.length}`;
     if (goal.status === "won") return `✓ Won · ${progress} towns`;
@@ -1789,13 +1799,13 @@ export class Hud {
       this.lastTool = this.ui.tool;
       this.firstUseTip(this.ui.tool);
     }
-    // Short, so the toolbar keeps to one row: "Mar Y1 08:00", amber in the rush hours.
+    // Short, so the toolbar keeps to one row: "Mar 1875 08:00", amber in the rush hours.
     const day = Math.floor(this.world.time / MINUTES_PER_DAY);
     const rush = isRushHour(minuteOfDay(this.world.time));
-    const clock = `${MONTHS[day % YEAR_DAYS]!.slice(0, 3)} Y${yearOf(this.world.time)} ${formatClock(this.world.time)}`;
+    const clock = `${MONTHS[day % YEAR_DAYS]!.slice(0, 3)} ${this.world.calendarYear()} ${formatClock(this.world.time)}`;
     if (this.clock.textContent !== clock) this.clock.textContent = clock;
     this.clock.classList.toggle("rush", rush);
-    this.clock.title = `${formatDateTime(this.world.time)}${isRushHour(minuteOfDay(this.world.time)) ? ", rush hour: commuters on the move" : ""}`;
+    this.clock.title = `${this.world.formatDateTime(this.world.time)}${rush ? ", rush hour: commuters on the move" : ""}`;
     const money = this.world.money;
     const unlimited = this.world.unlimitedMoney;
     this.funds.textContent = money === null ? "" : `${formatMoney(money)}${this.world.loan > 0 ? ` · owe ${formatMoney(this.world.loan)}` : ""}${unlimited ? " ∞" : ""}`;
@@ -1874,7 +1884,7 @@ export class Hud {
     if (this.replay) {
       this.ui.paused = true;
       if (this.replay.replay.tick(performance.now())) {
-        const caption = `Watching ${this.replay.label}: ${dayName(this.replay.replay.day)}`;
+        const caption = `Watching ${this.replay.label}: ${this.world.dayName(this.replay.replay.day)}`;
         if (this.replay.caption.textContent !== caption) this.replay.caption.textContent = caption;
         return;
       }
@@ -2015,7 +2025,7 @@ export class Hud {
       if (growing > 0) parts.push(`${growing} ${growing === 1 ? "town" : "towns"} growing`);
     }
     if (parts.length === 0) return;
-    this.daySummary.replaceChildren(`${dayName(day.day)}: `, ...parts.flatMap((p, i) => (i === 0 ? [p] : [" · ", p])));
+    this.daySummary.replaceChildren(`${this.world.dayName(day.day)}: `, ...parts.flatMap((p, i) => (i === 0 ? [p] : [" · ", p])));
     this.daySummary.classList.toggle("loss", day.profit < 0);
     this.daySummary.hidden = false;
     clearTimeout(this.daySummaryTimer);
@@ -2747,7 +2757,7 @@ export class Hud {
       el("h2", {}, ["Reports"]),
       this.reportTabs("finances"),
       el("table", { className: "ledger" }, [
-        el("thead", {}, [el("tr", {}, [el("th"), el("th", {}, ["Today"]), el("th", {}, ["Yesterday"]), el("th", {}, [`Year ${yearOf(world.time)}`])])]),
+        el("thead", {}, [el("tr", {}, [el("th"), el("th", {}, ["Today"]), el("th", {}, ["Yesterday"]), el("th", {}, [`${world.calendarYear()}`])])]),
         el("tbody", {}, [
           ...cells.map((c) => el("tr", {}, [...c])),
           el("tr", { className: "total" }, [...profit]),
@@ -2804,7 +2814,7 @@ export class Hud {
       el(
         "ol",
         { className: "milestones" },
-        reached.map((m) => el("li", {}, [`★ ${m.text} `, el("span", { className: "hint" }, [dayName(m.day!)])])),
+        reached.map((m) => el("li", {}, [`★ ${m.text} `, el("span", { className: "hint" }, [this.world.dayName(m.day!)])])),
       ),
     );
   }
@@ -2821,7 +2831,7 @@ export class Hud {
     }
     const money = world.money !== null;
     type Pick = { id: string; label: string; make: (days: DaySnapshot[]) => HTMLElement };
-    const labels = (days: DaySnapshot[]) => days.map((d) => dayName(d.day));
+    const labels = (days: DaySnapshot[]) => days.map((d) => world.dayName(d.day));
     const kinds: Pick[] = [
       ...(money
         ? [
@@ -2899,7 +2909,7 @@ export class Hud {
       const days = range === "year" ? all.slice(-YEAR_DAYS) : all;
       const made = kind.make(days);
       body.replaceChildren(made);
-      legend.textContent = `${days.length === 1 ? "1 day" : `${days.length} days`}: ${dayName(days[0]!.day)} to ${dayName(days.at(-1)!.day)}. Tap the chart for a day's numbers.`;
+      legend.textContent = `${days.length === 1 ? "1 day" : `${days.length} days`}: ${world.dayName(days[0]!.day)} to ${world.dayName(days.at(-1)!.day)}. Tap the chart for a day's numbers.`;
     };
     this.panel.append(
       this.chartStrip("history.chart", kinds, kind.id, (id) => ((kind = kinds.find((k) => k.id === id)!), draw())),
@@ -2976,8 +2986,8 @@ export class Hud {
     const draw = () => {
       const hourly = range === "hours";
       const points = hourly
-        ? world.populationHours.map((h) => ({ label: formatDateTime(h.hour * 60), population: h.population }))
-        : (range === "year" ? world.history.slice(-YEAR_DAYS) : world.history).map((d) => ({ label: dayName(d.day), population: d.population }));
+        ? world.populationHours.map((h) => ({ label: world.formatDateTime(h.hour * 60), population: h.population }))
+        : (range === "year" ? world.history.slice(-YEAR_DAYS) : world.history).map((d) => ({ label: world.dayName(d.day), population: d.population }));
       if (points.length === 0) {
         body.replaceChildren(
           el("p", { className: "hint" }, [hourly ? "Hourly figures start at the top of the next hour." : "Daily figures start after the first midnight: come back tomorrow."]),
@@ -3124,7 +3134,7 @@ export class Hud {
               {},
               [...world.years].reverse().map((y) =>
                 el("tr", { className: "line-row", onclick: () => this.showYear(y) }, [
-                  el("td", {}, [el("button", { className: "link" }, [`Year ${y.year}`])]),
+                  el("td", {}, [el("button", { className: "link" }, [`${world.startYear + y.year - 1}`])]),
                   ...(money
                     ? [
                         el("td", { className: y.operatingProfit < 0 ? "neg" : "" }, [formatMoney(y.operatingProfit)]),
@@ -3288,22 +3298,24 @@ export class Hud {
     );
   }
 
+  /** Why model `m` can't be bought now, as a short note after its name: "(Jan 1863)", "(no longer built)"; "" when it can. */
+  private saleNote(m: TrainModel): string {
+    if (this.world.modelOnSale(m.id)) return "";
+    return this.world.reached(m.onSale) ? " (no longer built)" : ` (${this.world.dayName(dayOfDate(this.world.startYear, m.onSale), true)})`;
+  }
+
   /** The Train tool's model list, rebuilt when the kind changes or a model comes on sale. */
   private syncModels(): void {
     const kind = this.ui.trainKind;
     const models = modelsOf(kind);
-    const key = `${kind}:${models.map((m) => this.world.modelUnlocked(m.id)).join(",")}`;
+    const key = `${kind}:${models.map((m) => this.world.modelOnSale(m.id)).join(",")}`;
     if (key !== this.modelsFor) {
       this.modelsFor = key;
       this.modelSelect.replaceChildren(
-        ...models.map((m) =>
-          el("option", { value: m.id, disabled: !this.world.modelUnlocked(m.id) }, [
-            this.world.modelUnlocked(m.id) ? m.name : `${m.name} (${dayName(m.unlockDay, true)})`,
-          ]),
-        ),
+        ...models.map((m) => el("option", { value: m.id, disabled: !this.world.modelOnSale(m.id) }, [`${m.name}${this.saleNote(m)}`])),
       );
     }
-    if (!this.world.modelUnlocked(this.ui.models[kind])) this.ui.models[kind] = defaultModel(kind);
+    if (!this.world.modelOnSale(this.ui.models[kind])) this.ui.models[kind] = this.world.defaultModel(kind);
     if (this.modelSelect.value !== this.ui.models[kind]) this.modelSelect.value = this.ui.models[kind];
   }
 
@@ -3315,12 +3327,10 @@ export class Hud {
       "select",
       { title: "Model to change to" },
       others.map((m) =>
-        el("option", { value: m.id, disabled: !this.world.modelUnlocked(m.id) }, [
-          `${m.name}: ${modelSummary(m, train.cars)}${this.world.modelUnlocked(m.id) ? "" : ` (from ${dayName(m.unlockDay)})`}`,
-        ]),
+        el("option", { value: m.id, disabled: !this.world.modelOnSale(m.id) }, [`${m.name}: ${modelSummary(m, train.cars)}${this.saleNote(m)}`]),
       ),
     );
-    pick.value = others.find((m) => this.world.modelUnlocked(m.id))?.id ?? "";
+    pick.value = others.find((m) => this.world.modelOnSale(m.id))?.id ?? "";
     const go = el("button", {
       onclick: () => {
         const result = this.world.changeModel(train.id, pick.value as ModelId);
@@ -3337,9 +3347,9 @@ export class Hud {
     const price = el("span", { className: "meta" });
     const refresh = () => {
       if (!isModelId(pick.value)) {
-        // Early in a game the other models aren't on sale yet.
-        const next = others[0];
-        price.textContent = next ? `No other model on sale yet: the ${next.name} comes in ${dayName(next.unlockDay)}` : "";
+        // Early on the other models may not be on sale yet.
+        const next = others.find((m) => !this.world.reached(m.onSale));
+        price.textContent = next ? `No other model on sale now: the ${next.name} comes in ${this.world.dayName(dayOfDate(this.world.startYear, next.onSale))}` : "No other model on sale now";
         go.disabled = true;
         return;
       }
@@ -3488,8 +3498,8 @@ export class Hud {
       commuting,
       ...world.requests
         .filter((r) => r.townId === id)
-        .map((r) => el("p", { className: "status" }, [`✉ ${requestTitle(world, r)}: ${requestTerms(r)}`])),
-      ...world.events.filter((e) => e.townId === id).map((e) => el("p", { className: "status" }, [`★ ${eventTitle(world, e)}, ${eventUntil(e)}.`])),
+        .map((r) => el("p", { className: "status" }, [`✉ ${requestTitle(world, r)}: ${requestTerms(world, r)}`])),
+      ...world.events.filter((e) => e.townId === id).map((e) => el("p", { className: "status" }, [`★ ${eventTitle(world, e)}, ${eventUntil(world, e)}.`])),
       ...(owned.length === 0
         ? []
         : [
@@ -3624,12 +3634,12 @@ export class Hud {
       status.textContent = factory.closed
         ? "Closed for good: it has run out. Its yards keep what they hold"
         : event?.kind === "strike"
-          ? `Stopped work until the end of ${dayName(Math.round(event.until / MINUTES_PER_DAY))}: no output`
+          ? `Stopped work until the end of ${this.world.dayName(Math.round(event.until / MINUTES_PER_DAY))}: no output`
           : yards.length === 0
             ? "Idle: no station collects from it"
             : yards.every((s) => s.stock[factory.cargo] >= STOCKPILE_CAPACITY)
               ? "Yard full: output is lost until a freight train loads"
-              : `Producing ${factoryOutput(this.world, factory)} t of ${factory.cargo} an hour${event?.kind === "boom" ? `: double shifts until the end of ${dayName(Math.round(event.until / MINUTES_PER_DAY))}` : ""}`;
+              : `Producing ${factoryOutput(this.world, factory)} t of ${factory.cargo} an hour${event?.kind === "boom" ? `: double shifts until the end of ${this.world.dayName(Math.round(event.until / MINUTES_PER_DAY))}` : ""}`;
       const towns = this.world.factoryTowns(factory);
       const target = factoryLevelFor(towns.length);
       size.hidden = outlook.hidden = factory.closed;
@@ -3673,13 +3683,12 @@ function bestText(best: number | null): string {
   return best === null ? "" : ` Your best: ${formatMoney(best)}.`;
 }
 
-/** "Prices this year: 50% of full price, 60% from Year 2…": the price level, for Finances. */
+/** "Prices: 59% of list in 1875, 55% in 1876…": the price level, for Finances. */
 function priceLevelText(world: World): string {
-  const year = yearOf(world.time);
+  const year = world.calendarYear();
   const now = Math.round(priceLevel(year) * 100);
   const next = Math.round(priceLevel(year + 1) * 100);
-  const rise = next > now ? `, ${next}% from Year ${year + 1}` : ", as high as they go";
-  return `Prices this year: ${now}% of full price${rise}. Building, trains, running costs and upkeep get dearer each January until ${Math.round(PRICE_LEVEL_MAX * 100)}%; fares, freight pay and contract bonuses stay the same.`;
+  return `Prices: ${now}% of list in ${year}, ${next}% in ${year + 1}. Building, trains, running costs and upkeep follow the historical market each January; fares, freight pay and contract bonuses stay the same.`;
 }
 
 /** "You placed 3rd of 41 completed today (97 played).", or how many played for a run that was lost. */

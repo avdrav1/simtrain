@@ -11,9 +11,9 @@ import { Hud } from "./ui/hud";
 import { Sound } from "./ui/sound";
 import { downloadBlob, downloadSave, importSaveFile, loadFromBrowser, saveToBrowser } from "./ui/persistence";
 import { playerStations } from "./ui/objectives";
-import { parseSize } from "./ui/scenario";
+import { parseSize, parseStartYear } from "./ui/scenario";
 import { mapSalt } from "./sim/requests";
-import { MINUTES_PER_DAY } from "./sim/time";
+import { DEFAULT_START_YEAR, DEVELOPED_START_YEAR, MINUTES_PER_DAY } from "./sim/time";
 import { telemetry } from "./telemetry/client";
 import { dailySeed, utcDay } from "./leaderboard/shared";
 import { dailyEntry } from "./ui/progress";
@@ -106,7 +106,8 @@ function startingWorld(): { world: World; fresh: boolean; notice: string | null;
     const funds =
       moneyParam === "free" ? null : moneyParam !== null && Number.isFinite(Number(moneyParam)) ? Math.round(Number(moneyParam)) : SHOWCASE_FUNDS;
     const size = parseSize(params.get("size"));
-    const { world, unserved, islandNotice } = islandAware((config) => createShowcase(seed, config, developed, funds), islands, MAP_SIZES[size]);
+    const startYear = parseStartYear(params.get("year"), developed ? DEVELOPED_START_YEAR : DEFAULT_START_YEAR);
+    const { world, unserved, islandNotice } = islandAware((config) => createShowcase(seed, config, developed, funds), islands, { ...MAP_SIZES[size], startYear });
     const missed = unserved.length > 0 ? ` (no room for a freight line to ${unserved.join(", ")})` : "";
     const lines = Math.ceil(world.trains.filter((t) => t.kind === "passenger").length / 2);
     const split = lines > 1 ? ` On a map this size the ${world.towns.length} towns are on ${lines} separate passenger lines.` : "";
@@ -126,7 +127,8 @@ function startingWorld(): { world: World; fresh: boolean; notice: string | null;
     history.replaceState(null, "", location.pathname);
     // &size=small|large|huge: a smaller or bigger map, with fewer or more towns.
     const size = parseSize(params.get("size"));
-    const { world, islandNotice } = islandAware((config) => ({ world: createScenario(seed, config) }), islands, MAP_SIZES[size]);
+    const startYear = parseStartYear(params.get("year"), DEFAULT_START_YEAR);
+    const { world, islandNotice } = islandAware((config) => ({ world: createScenario(seed, config) }), islands, { ...MAP_SIZES[size], startYear });
     const sized = size === "normal" ? "" : ` A ${size} map: ${world.towns.length} towns.`;
     return { world, fresh: true, notice: (sized + islandNotice).trim() || null, kind: "new", seed, menu: null };
   }
@@ -168,6 +170,7 @@ telemetry.track("session_start", {
   cheat: world.unlimitedMoney,
   goal: world.goal?.status ?? null,
   day: Math.floor(world.time / MINUTES_PER_DAY) + 1,
+  startYear: world.startYear,
   touch: matchMedia("(pointer: coarse)").matches,
   screen: `${innerWidth}x${innerHeight}`,
 });
@@ -186,7 +189,7 @@ const ui: UiState = {
   stationTurn: 0,
   cars: 1,
   trainKind: "passenger",
-  models: { passenger: "local", freight: "hauler" },
+  models: { passenger: world.defaultModel("passenger"), freight: world.defaultModel("freight") },
   businessKind: "shop",
   speed: 1,
   paused: false,

@@ -1,4 +1,3 @@
-import { dayName } from "../sim/time";
 import { DIRS, bit } from "../sim/dir";
 import { operatingProfit, serviceOf } from "../sim/economy";
 import type { TrainKind } from "../sim/train";
@@ -146,7 +145,7 @@ export function objectives(world: World): Objectives {
       id: "all",
       title: `Connect every town (${connected}/${total})`,
       detail: goal
-        ? `Get all ${total} towns on a train's route before the end of ${dayName(goal.deadlineDay)}. Tap a town below to look at it.`
+        ? `Get all ${total} towns on a train's route before the end of ${world.dayName(goal.deadlineDay)}. Tap a town below to look at it.`
         : "",
       done: total > 0 && connected === total,
       action: null,

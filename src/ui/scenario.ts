@@ -2,13 +2,15 @@
  * The address that starts a game or showcase, from the choices in the New scenario dialog. main.ts
  * reads the same parameters back: `?seed=N` for a game, `?showcase` or `?showcase=developed` with an
  * optional `&seed=N` and `&money=N` or `&money=free` for a showcase; `&islands` on either asks for a
- * map with a town on an island, and `&size=small|large|huge` on either a smaller or bigger map with
- * fewer or more towns. `?campaign=N` starts the campaign's Nth map. `?run&seed=N` starts a five-year
- * run on that map, with no cheats, and `&heat=N` sets its heat. `?daily` starts today's daily run.
- * `&cheat=money` on any of the others turns on the Unlimited money cheat.
+ * map with a town on an island, `&size=small|large|huge` on either a smaller or bigger map with
+ * fewer or more towns, and `&year=N` on either the calendar year it starts in. `?campaign=N` starts
+ * the campaign's Nth map. `?run&seed=N` starts a five-year run on that map, with no cheats, and
+ * `&heat=N` sets its heat. `?daily` starts today's daily run. `&cheat=money` on any of the others
+ * turns on the Unlimited money cheat.
  */
 
 import type { MapSize } from "../sim/scenario";
+import { DEFAULT_START_YEAR, DEVELOPED_START_YEAR, FIRST_START_YEAR, LAST_START_YEAR } from "../sim/time";
 
 export type ScenarioMode = "campaign" | "daily" | "run" | "game" | "showcase" | "developed";
 
@@ -28,6 +30,8 @@ export interface ScenarioChoice {
   cheat?: boolean;
   /** Runs only: how hard, from 0. */
   heat?: number;
+  /** Games and showcases: the calendar year it starts in; that mode's default when unset. */
+  year?: number;
 }
 
 export const MONEY_PRESETS: ReadonlyArray<number | "free"> = ["free", 250_000, 1_000_000, 5_000_000];
@@ -43,9 +47,23 @@ export function scenarioQuery(choice: ScenarioChoice, randomSeed: () => number):
   if (choice.mode === "run") return `?run&seed=${seed}${choice.heat ? `&heat=${choice.heat}` : ""}`;
   const islands = choice.islands ? "&islands" : "";
   const size = choice.size && choice.size !== "normal" ? `&size=${choice.size}` : "";
-  if (choice.mode === "game") return `?seed=${seed}${size}${islands}${cheat}`;
+  const startYear = choice.year ?? defaultStartYear(choice.mode);
+  const year = startYear !== defaultStartYear(choice.mode) ? `&year=${startYear}` : "";
+  if (choice.mode === "game") return `?seed=${seed}${size}${year}${islands}${cheat}`;
   const kind = choice.mode === "developed" ? "showcase=developed" : "showcase";
-  return `?${kind}&seed=${seed}&money=${choice.money}${size}${islands}${cheat}`;
+  return `?${kind}&seed=${seed}&money=${choice.money}${size}${year}${islands}${cheat}`;
+}
+
+/** The year a game of `mode` starts in unless another is asked for: developed showcases in 1890, the rest in 1875. */
+export function defaultStartYear(mode: ScenarioMode): number {
+  return mode === "developed" ? DEVELOPED_START_YEAR : DEFAULT_START_YEAR;
+}
+
+/** A start year given in a link: a whole year from FIRST_START_YEAR to LAST_START_YEAR, else `fallback`. */
+export function parseStartYear(text: string | null, fallback: number): number {
+  if (text === null || !/^\d+$/.test(text.trim())) return fallback;
+  const n = Number(text.trim());
+  return n >= FIRST_START_YEAR && n <= LAST_START_YEAR ? n : fallback;
 }
 
 /** A map number typed into the dialog, or null when the box is empty or not a whole number. */

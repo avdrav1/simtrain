@@ -30,11 +30,11 @@ function railway(money: number | null = 5_000_000) {
 
 describe("the calendar", () => {
   it("counts each day as a month, twelve to a year", () => {
-    expect(formatDateTime(0)).toBe("Jan, Year 1 00:00");
-    expect(formatDateTime(2 * MINUTES_PER_DAY + 8 * 60)).toBe("Mar, Year 1 08:00");
-    expect(formatDateTime(YEAR_DAYS * MINUTES_PER_DAY)).toBe("Jan, Year 2 00:00");
-    expect(dayName(9)).toBe("September, Year 1");
-    expect(dayName(13)).toBe("January, Year 2");
+    expect(formatDateTime(0, 1875)).toBe("Jan 1875 00:00");
+    expect(formatDateTime(2 * MINUTES_PER_DAY + 8 * 60, 1875)).toBe("Mar 1875 08:00");
+    expect(formatDateTime(YEAR_DAYS * MINUTES_PER_DAY, 1875)).toBe("Jan 1876 00:00");
+    expect(dayName(9, 1875)).toBe("September 1875");
+    expect(dayName(13, 1875)).toBe("January 1876");
   });
 });
 

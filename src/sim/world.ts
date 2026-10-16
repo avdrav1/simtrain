@@ -61,8 +61,8 @@ import {
   addLedger,
   emptyTrainYear,
   operatingProfit,
-  priceLevel,
 } from "./economy";
+import { type HistDate, TECH, priceLevel } from "./history";
 import {
   BUILD_INTERVAL,
   DISTRICT_RADIUS,
@@ -104,7 +104,7 @@ import type { GrowthDay } from "./growthlog";
 import { type Arrivals, BUSINESSES, BUSINESS_REACH, type BusinessKind, LAND_PRICE, hourlyIncome, landValue, saleValue } from "./business";
 import { type RouteStep, findClearing, findRoute, flip } from "./route";
 import type { Terrain } from "./terrain";
-import { MINUTES_PER_DAY, YEAR_DAYS, dayName, minuteOfDay, nextDeparture, yearOf } from "./time";
+import { DEFAULT_START_YEAR, MINUTES_PER_DAY, YEAR_DAYS, calendarYear, dayName, dayOfDate, formatDateTime, minuteOfDay, nextDeparture, yearOf } from "./time";
 import {
   CARDS,
   NO_MODS,
@@ -253,7 +253,7 @@ class MinHeap {
 }
 
 /** List price of a train of `cars` cars of `model` (a Local unless said); what it costs is this at the year's price level (World.trainPrice). */
-export function trainCost(cars: number, model: ModelId = "local"): number {
+export function trainCost(cars: number, model: ModelId = "american"): number {
   const m = MODELS[model];
   return m.price + m.pricePerCar * cars;
 }
@@ -503,6 +503,8 @@ export class World implements TrainWorld {
   /** Where a train standing at a platform will go next, kept while nothing changes (see willEnter). */
   private readonly nextRoutes = new Map<number, { key: string; route: RouteStep[] | null }>();
   time = 6 * 60;
+  /** The calendar year day 1 falls in: dates, prices and technology follow history from there. */
+  startYear: number = DEFAULT_START_YEAR;
   /** Cash in hand. null: building is free and nothing earns or costs money (showcases and tests). */
   money: number | null = null;
   /** Borrowed and not yet repaid. */
@@ -589,11 +591,38 @@ export class World implements TrainWorld {
     return this.index((tile % this.width) + dx(d), Math.floor(tile / this.width) + dy(d));
   }
 
+  // ---- calendar ----
+
+  /** The calendar year this game's day 1 falls in. */
+  calendarYear(at = this.time): number {
+    return calendarYear(this.startYear, at);
+  }
+
+  /** Today's game day, from 1. */
+  today(): number {
+    return Math.floor(this.time / MINUTES_PER_DAY) + 1;
+  }
+
+  /** Whether month `date` has come. */
+  reached(date: HistDate): boolean {
+    return this.today() >= dayOfDate(this.startYear, date);
+  }
+
+  /** "September 1875" for game day `day`; "Sep 1875" when `short`. */
+  dayName(day: number, short = false): string {
+    return dayName(day, this.startYear, short);
+  }
+
+  /** "Mar 1875 08:00" for game time `time`. */
+  formatDateTime(time: number): string {
+    return formatDateTime(time, this.startYear);
+  }
+
   // ---- money ----
 
-  /** The share of list prices everything the company pays costs now (see priceLevel): it rises each January. */
+  /** The share of list prices everything the company pays costs now (see priceLevel): it follows the historical market each January. */
   priceLevel(): number {
-    return priceLevel(yearOf(this.time));
+    return priceLevel(this.calendarYear());
   }
 
   /** A list price at this year's price level, in whole dollars. */
@@ -602,17 +631,17 @@ export class World implements TrainWorld {
   }
 
   /** What a new train of `cars` cars of `model` costs this year. */
-  trainPrice(cars: number, model: ModelId = "local"): number {
+  trainPrice(cars: number, model: ModelId = "american"): number {
     return this.price(trainCost(cars, model));
   }
 
   /** What a train of `cars` cars of `model` sells back for this year: COSTS.trainRefund of a new one's price. */
-  trainResale(cars: number, model: ModelId = "local"): number {
+  trainResale(cars: number, model: ModelId = "american"): number {
     return Math.floor(this.trainPrice(cars, model) * COSTS.trainRefund);
   }
 
   /** What a new train of `cars` cars of `model` costs an hour to run this year, with the run's cards. */
-  runningPrice(cars: number, model: ModelId = "local"): number {
+  runningPrice(cars: number, model: ModelId = "american"): number {
     return Math.round(runningCost(cars, model) * this.mods().running * this.priceLevel());
   }
 
@@ -1992,7 +2021,7 @@ export class World implements TrainWorld {
     return this.trains.find((t) => t !== train && t.status !== "away" && t.path.some((s) => s.tile === tile));
   }
 
-  checkTrain(stationId: number, cars: number, kind: TrainKind, model: ModelId = defaultModel(kind)): string | null {
+  checkTrain(stationId: number, cars: number, kind: TrainKind, model: ModelId = this.defaultModel(kind)): string | null {
     const station = this.stations.get(stationId);
     if (!station) return "No such station";
     if (this.onMainLine(station)) return `${station.name} ${MAIN_LINE_STOP}`;
@@ -2011,16 +2040,23 @@ export class World implements TrainWorld {
     if (!isModelId(model)) return "There is no such train model";
     const m = MODELS[model];
     if (m.kind !== kind) return `The ${m.name} is a ${m.kind} train`;
-    if (!this.modelUnlocked(model)) return `The ${m.name} is on sale from ${dayName(m.unlockDay)}`;
+    if (!this.reached(m.onSale)) return `The ${m.name} is on sale from ${this.dayName(dayOfDate(this.startYear, m.onSale))}`;
+    if (!this.modelOnSale(model)) return `The ${m.name} is no longer built`;
     return null;
   }
 
-  /** Whether a model can be bought yet: from its day on, or any time where there is no goal (showcases). */
-  modelUnlocked(model: ModelId): boolean {
-    return this.goal === null || Math.floor(this.time / MINUTES_PER_DAY) + 1 >= MODELS[model].unlockDay;
+  /** Whether a model can be bought now: from the month it was first built until the month it stopped being built. */
+  modelOnSale(model: ModelId): boolean {
+    const m = MODELS[model];
+    return this.reached(m.onSale) && (!m.offSale || !this.reached(m.offSale));
   }
 
-  addTrain(stationId: number, cars: number, kind: TrainKind = "passenger", model: ModelId = defaultModel(kind)): Result<Train> {
+  /** The model a new train of `kind` gets unless another is chosen: the usual one on sale now. */
+  defaultModel(kind: TrainKind): ModelId {
+    return defaultModel(kind, (id) => this.modelOnSale(id));
+  }
+
+  addTrain(stationId: number, cars: number, kind: TrainKind = "passenger", model: ModelId = this.defaultModel(kind)): Result<Train> {
     const reason = this.checkTrain(stationId, cars, kind, model);
     if (reason) return fail(reason);
     const id = this.nextTrainId;
@@ -2119,7 +2155,7 @@ export class World implements TrainWorld {
     return ok(train);
   }
 
-  private placeTrain(station: Station, cars: number, kind: TrainKind, color: number, model: ModelId = defaultModel(kind)): Train {
+  private placeTrain(station: Station, cars: number, kind: TrainKind, color: number, model: ModelId = this.defaultModel(kind)): Train {
     const train = createTrainAt(this.nextTrainId++, color, cars, kind, station.tiles, station.axis === "x" ? E : S, model);
     train.builtAt = this.time;
     // A train starts out as having last called where it was placed.
@@ -2946,7 +2982,7 @@ export class World implements TrainWorld {
       }
       if (this.money === null) continue;
       // For the hour just gone, at its prices.
-      const cost = this.trainRunning(train, priceLevel(yearOf(at - 1)));
+      const cost = this.trainRunning(train, priceLevel(this.calendarYear(at - 1)));
       this.charge("running", cost);
       train.stats.today.running += cost;
     }
@@ -3032,7 +3068,7 @@ export class World implements TrainWorld {
         .filter((s) => !this.onMainLine(s))
         .reduce((sum, s) => sum + UPKEEP_PER_STATION + (s.level > 0 ? STATION_UPGRADES[s.level - 1]!.upkeep : 0), 0);
       // At the prices of the day being closed: December's are last year's.
-      const level = priceLevel(yearOf(at - 1));
+      const level = priceLevel(this.calendarYear(at - 1));
       this.charge(
         "upkeep",
         Math.round(
@@ -3059,6 +3095,7 @@ export class World implements TrainWorld {
       lines,
     });
     if (this.history.length > HISTORY_DAYS) this.history.splice(0, this.history.length - HISTORY_DAYS);
+    this.announceHistory(Math.round(at / MINUTES_PER_DAY) + 1);
     const today = Math.round(at / MINUTES_PER_DAY);
     if (this.growthToday.length > 0) {
       this.growth.push({ day: today, changes: this.growthToday });
@@ -3087,6 +3124,14 @@ export class World implements TrainWorld {
       }
     }
     this.version++;
+  }
+
+  /** The news of the month that begins as game day `day` does: locomotives going on sale, and technology arriving. */
+  private announceHistory(day: number): void {
+    for (const m of Object.values(MODELS)) {
+      if (dayOfDate(this.startYear, m.onSale) === day) this.announce(`The ${m.name} is on sale: ${m.blurb}`, "good");
+    }
+    for (const t of TECH) if (dayOfDate(this.startYear, t.at) === day) this.announce(t.text, "info");
   }
 
   /**
@@ -3181,9 +3226,11 @@ export class World implements TrainWorld {
     for (const town of this.towns) this.yearStartPopulation[town.id] = this.population(town);
     this.yearTargets = null;
     this.setYearTargets();
-    if (this.money !== null && priceLevel(year + 1) > priceLevel(year)) {
+    const thisYear = this.calendarYear(at - 1);
+    const next = priceLevel(thisYear + 1);
+    if (this.money !== null && next !== priceLevel(thisYear)) {
       this.announce(
-        `Prices go up for Year ${year + 1}: building, trains, running costs and upkeep now cost ${Math.round(priceLevel(year + 1) * 100)}% of full price`,
+        `Prices ${next > priceLevel(thisYear) ? "rise" : "fall"} for ${thisYear + 1}: building, trains, running costs and upkeep cost ${Math.round(next * 100)}% of list`,
         "info",
       );
     }

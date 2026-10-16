@@ -9,7 +9,7 @@ import { serviceOf } from "./economy";
 import { CARGOES, FACTORY_KINDS, FACTORY_OUTPUT, FACTORY_SIZE, FACTORY_SPACING, type Factory, distanceToFactory, factoryCargo } from "./industry";
 import { createRng } from "./rng";
 import { inBusiness, mapSalt } from "./requests";
-import { MINUTES_PER_DAY, YEAR_DAYS, dayName } from "./time";
+import { MINUTES_PER_DAY, YEAR_DAYS } from "./time";
 import { roll } from "./wear";
 import { FACTORY_TOWN_GAP, type World } from "./world";
 
@@ -75,9 +75,9 @@ export function eventTitle(world: World, e: MapEvent): string {
   return e.kind === "boom" ? `${factory} works double shifts: twice the output` : `${factory} has stopped work: no output`;
 }
 
-/** How long a happening lasts, "until the end of May, Year 2", to follow its title. */
-export function eventUntil(e: MapEvent): string {
-  const end = dayName(Math.round(e.until / MINUTES_PER_DAY));
+/** How long a happening lasts, "until the end of May 1876", to follow its title. */
+export function eventUntil(world: World, e: MapEvent): string {
+  const end = world.dayName(Math.round(e.until / MINUTES_PER_DAY));
   if (e.kind === "festival") return "until midnight";
   if (e.kind === "coaches") return `until its service is Good, or the end of ${end}`;
   return `until the end of ${end}`;

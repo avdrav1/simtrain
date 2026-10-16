@@ -116,7 +116,6 @@ describe("holding land", () => {
     }
     const extra = held.world.ledger.yesterday.upkeep - bare.world.ledger.yesterday.upkeep;
     expect(extra).toBe(2 * UPKEEP_PER_PLOT * held.world.priceLevel());
-    expect(extra).toBe(200);
   });
 
   it("counts in net worth at what it would sell for", () => {

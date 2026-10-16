@@ -1,6 +1,6 @@
 /** The daily run's result as a few lines to share, and the place words it uses. */
 import { RUN_TARGETS_NEEDED, RUN_YEARS } from "../sim/cards";
-import { yearOf } from "../sim/time";
+import { calendarYear } from "../sim/time";
 import type { World } from "../sim/world";
 import { formatMoney } from "./format";
 import type { DailyEntry } from "./progress";
@@ -26,7 +26,7 @@ export function dailyShareText(world: World, entry: DailyEntry | null): string {
     if (report.targets.length === 0) return "⬜";
     return met === report.targets.length ? "🟩" : met >= RUN_TARGETS_NEEDED ? "🟨" : "🟥";
   }).join("");
-  const result = run.status === "won" ? formatMoney(run.score!) : `Run over in Year ${yearOf(Math.max(0, (run.endedAt ?? world.time) - 1))}`;
+  const result = run.status === "won" ? formatMoney(run.score!) : `Run over in ${calendarYear(world.startYear, Math.max(0, (run.endedAt ?? world.time) - 1))}`;
   const place = entry?.rank ? ` · ${ordinal(entry.rank)} of ${entry.completed}` : "";
   return [`Carnegie daily ${run.daily}`, squares, `${result}${place}`, `${location.host}/?daily`].join("\n");
 }

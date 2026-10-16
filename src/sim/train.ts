@@ -1,6 +1,6 @@
 import { type Dir, opposite } from "./dir";
 import { type TrainDay, type TrainYear, emptyTrainDay, emptyTrainYear } from "./economy";
-import { MODELS, type ModelId, defaultModel } from "./models";
+import { MODELS, type ModelId } from "./models";
 import { type RouteStep, type Seg, type TrackView, findRoute, flip, isBerth, segIsValid } from "./route";
 import { nextDeparture } from "./time";
 import type { Cargo } from "./industry";
@@ -10,9 +10,9 @@ export const CAR_LENGTH = 1;
 export const MAX_CARS = 3;
 /** Tonnes of materials one freight car holds. */
 /** Tonnes in each wagon of a Hauler, the first freight train; other models differ (see models.ts). */
-export const WAGON_CAPACITY = MODELS.hauler.perCar;
+export const WAGON_CAPACITY = MODELS.american_freight.perCar;
 /** Cruising speed of a Local or Hauler in tiles per game minute; other models differ (see models.ts). */
-export const TRAIN_SPEED = MODELS.local.speed;
+export const TRAIN_SPEED = MODELS.american.speed;
 /** How long a train that found no route waits before searching again. */
 const ROUTE_RETRY_MINUTES = 1;
 
@@ -322,7 +322,7 @@ export function createTrainAt(
   kind: TrainKind,
   tilesTailToHead: readonly number[],
   dir: Dir,
-  model: ModelId = defaultModel(kind),
+  model: ModelId,
 ): Train {
   const path = tilesTailToHead.map((tile) => ({ tile, entry: opposite(dir), exit: dir })).reverse();
   const train: Train = {

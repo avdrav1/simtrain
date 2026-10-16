@@ -111,7 +111,7 @@ export const STATION_UPGRADES = [
   { name: "Concourse", cost: 300_000, room: 600, patience: 480, upkeep: 2_000 },
 ] as const;
 /** Riders in each car of a Local, the first passenger train; other models differ (see models.ts). */
-export const SEATS_PER_CAR = MODELS.local.perCar;
+export const SEATS_PER_CAR = MODELS.american.perCar;
 
 /** A fare is a flat part plus a part per tile, straight line, between the two stations. */
 export const FARE_BASE = 40;
@@ -135,21 +135,6 @@ export const LOAN_LIMIT = 2_000_000;
 export const LOAN_INTEREST_PER_DAY = 0.01;
 /** In the red at this many midnights in a row, the railway company is bankrupt. */
 export const RED_MIDNIGHTS_TO_BANKRUPTCY = 2;
-
-/**
- * Everything the company pays (building, trains, upgrades, businesses, running costs, repairs and
- * upkeep) costs this share of its list price in Year 1, a tenth of the list price more each year
- * after, up to PRICE_LEVEL_MAX: cheap while the towns are small, dearer as they grow. Fares, freight
- * pay and contract bonuses don't change; neither do loans.
- */
-export const PRICE_LEVEL_START = 0.5;
-export const PRICE_LEVEL_PER_YEAR = 0.1;
-export const PRICE_LEVEL_MAX = 1.5;
-
-/** The share of list prices everything costs in `year` (from 1): 50% in Year 1, list prices in Year 6, at most 150%. */
-export function priceLevel(year: number): number {
-  return Math.min(PRICE_LEVEL_MAX, Math.round((PRICE_LEVEL_START + PRICE_LEVEL_PER_YEAR * (year - 1)) * 100) / 100);
-}
 
 /**
  * A town's service rating runs from 0 to 1. Each hour with any riders served or lost, it moves this
@@ -186,7 +171,7 @@ export function freightPay(distance: number): number {
 }
 
 /** Hourly cost of running a train of `cars` cars of `model` (a Local or Hauler unless said). */
-export function runningCost(cars: number, model: ModelId = "local"): number {
+export function runningCost(cars: number, model: ModelId = "american"): number {
   const m = MODELS[model];
   return m.running + m.runningPerCar * cars;
 }
