@@ -22,6 +22,7 @@ const KINDS = [
   ["campaign", "Campaign"],
   ["resumed", "Resumed"],
   ["showcase", "Showcase"],
+  ["showcase-developed", "Developed showcase"],
   ["run", "Run"],
   ["daily", "Daily run"],
   ["menu", "Start menu only"],
@@ -35,6 +36,24 @@ const LENGTHS = [
   [Infinity, "30 min or more"],
 ] as const;
 
+/**
+ * How far a game on a new or campaign map got, in the order the checklist walks a player through it.
+ * Each stage is the event that marks it, as a condition on an events row.
+ */
+const STAGES = [
+  ["Started a map", "name = 'session_start'"],
+  ["Built a station", "name = 'step_done' AND json_extract(props, '$.step') = 'station'"],
+  ["Built a second station", "name = 'step_done' AND json_extract(props, '$.step') = 'second'"],
+  ["Laid track between them", "name = 'step_done' AND json_extract(props, '$.step') = 'track'"],
+  ["Put a train on", "name = 'step_done' AND json_extract(props, '$.step') = 'train'"],
+  ["Gave it stops in both towns", "name = 'step_done' AND json_extract(props, '$.step') = 'timetable'"],
+  ["Ran it from town to town", "name = 'step_done' AND json_extract(props, '$.step') = 'run'"],
+  ["Earned the first fare", "name = 'first_fare'"],
+  ["Turned a profit for a day", "name = 'step_done' AND json_extract(props, '$.step') = 'profit'"],
+  ["Won the goal", "name = 'goal_end' AND json_extract(props, '$.status') = 'won'"],
+  ["Closed a year's books", "name = 'year_closed'"],
+] as const;
+
 // Every query but hosts takes ?1 = earliest received_at and ?2 = host ('' for every host).
 const WHERE = "received_at >= ?1 AND (?2 = '' OR host = ?2)";
 /**
@@ -43,6 +62,11 @@ const WHERE = "received_at >= ?1 AND (?2 = '' OR host = ?2)";
  * maximum, so `props` is the state of play at that moment.
  */
 const VISITS = `SELECT session, max(json_extract(props, '$.seconds')) AS seconds, props FROM events WHERE ${WHERE} AND name IN ('session_end', 'heartbeat') GROUP BY session`;
+/** Each event that marks a stage, with the stage's index and when in the visit it came (ms since the page loaded). */
+const STAGE_ROWS = `SELECT session, t, CASE ${STAGES.map(([, when], i) => `WHEN ${when} THEN ${i}`).join(" ")} END AS stage
+  FROM events WHERE ${WHERE} AND name IN ('session_start', 'step_done', 'first_fare', 'goal_end', 'year_closed')`;
+/** Visits that started a new or campaign map: the ones with the checklist and a goal. */
+const GAME_STARTS = `SELECT session FROM events WHERE ${WHERE} AND name = 'session_start' AND json_extract(props, '$.kind') IN ('new', 'campaign')`;
 const QUERIES = {
   hosts: `SELECT host, count(DISTINCT session) AS visits FROM events WHERE received_at >= ?1 GROUP BY host ORDER BY visits DESC`,
   overview: `SELECT count(DISTINCT session) AS visits, sum(name = 'error') AS errors,
@@ -61,6 +85,18 @@ const QUERIES = {
     FROM (${VISITS}) v JOIN (SELECT session, json_extract(props, '$.kind') AS kind FROM events WHERE ${WHERE} AND name = 'session_start') s
       ON s.session = v.session
     GROUP BY s.kind`,
+  // The first time each game-starting visit reached each stage.
+  progress: `SELECT p.session, p.stage, min(p.t) AS t FROM (${STAGE_ROWS}) p JOIN (${GAME_STARTS}) s ON s.session = p.session
+    WHERE p.stage IS NOT NULL GROUP BY p.session, p.stage`,
+  recent: `SELECT s.received_at, s.country, s.kind, s.campaign, s.touch, s.towns, v.seconds,
+      json_extract(v.props, '$.day') AS day, json_extract(v.props, '$.connected') AS connected, json_extract(v.props, '$.stations') AS stations,
+      json_extract(v.props, '$.trains') AS trains, json_extract(v.props, '$.goal') AS goal, f.furthest
+    FROM (SELECT session, received_at, country, json_extract(props, '$.kind') AS kind, json_extract(props, '$.campaign') AS campaign,
+        json_extract(props, '$.touch') AS touch, json_extract(props, '$.towns') AS towns
+      FROM events WHERE ${WHERE} AND name = 'session_start') s
+    LEFT JOIN (${VISITS}) v ON v.session = s.session
+    LEFT JOIN (SELECT session, max(stage) AS furthest FROM (${STAGE_ROWS}) GROUP BY session) f ON f.session = s.session
+    ORDER BY s.received_at DESC LIMIT 50`,
   tour: `SELECT json_extract(props, '$.tour') AS tour, json_extract(props, '$.full') AS full, json_extract(props, '$.completed') AS completed,
       json_extract(props, '$.stop') AS stop, json_extract(props, '$.stops') AS stops, count(*) AS n
     FROM events WHERE ${WHERE} AND name = 'tour_end' GROUP BY 1, 2, 3, 4, 5 ORDER BY tour, full DESC, stop`,
@@ -116,9 +152,19 @@ function dollars(value: unknown): string {
 }
 
 function duration(seconds: number): string {
-  if (seconds < 60) return `${Math.round(seconds)} s`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ${Math.round(seconds % 60)} s`;
-  return `${Math.floor(seconds / 3600)} h ${Math.round((seconds % 3600) / 60)} min`;
+  const s = Math.round(seconds);
+  if (s < 60) return `${s} s`;
+  if (s < 3600) return `${Math.floor(s / 60)} min ${s % 60} s`;
+  const minutes = Math.round(s / 60);
+  return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
+/** The median of `values`, or null for none. */
+function medianOf(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
 function when(ms: unknown): string {
@@ -226,6 +272,51 @@ function render(r: Results, params: URLSearchParams): string {
       ];
     });
 
+  // How far each game got: the stages it reached, when, and the furthest. Only games whose start is in
+  // the period count, so every stage is a share of the same starts.
+  const reached = new Map<string, Map<number, number>>();
+  for (const row of r.progress) {
+    const stages = reached.get(String(row.session)) ?? new Map<number, number>();
+    stages.set(num(row.stage), num(row.t));
+    reached.set(String(row.session), stages);
+  }
+  const games = [...reached.values()].filter((stages) => stages.has(0));
+  const furthest = games.map((stages) => Math.max(...stages.keys()));
+  const progressRows = STAGES.map(([label], i) => {
+    const times = games.flatMap((stages) => (stages.has(i) ? [stages.get(i)!] : []));
+    const before = i === 0 ? null : games.filter((stages) => stages.has(i - 1)).length;
+    const typical = medianOf(times);
+    return [
+      label,
+      int(times.length),
+      pct(times.length, games.length),
+      before === null ? "–" : pct(times.length, before),
+      i === 0 || typical === null ? "–" : duration(typical / 1000),
+      int(furthest.filter((f) => f === i).length),
+      bar(times.length, games.length),
+    ];
+  });
+
+  const kindLabels: Record<string, string> = Object.fromEntries(KINDS);
+  const GOALS: Record<string, string> = { playing: "Playing", won: "Won", lost: "Lost" };
+  const recentRows = r.recent.map((row) => {
+    const checklist = row.kind === "new" || row.kind === "campaign";
+    // The start menu's map is scenery: its state of play says nothing about the visitor.
+    const played = row.kind !== "menu" && row.seconds !== null;
+    return [
+      new Date(num(row.received_at)).toISOString().slice(5, 16).replace("T", " "),
+      esc(kindLabels[String(row.kind)] ?? row.kind) + (row.campaign === null ? "" : ` ${esc(row.campaign)}`),
+      num(row.touch) ? "Touch" : "Mouse",
+      esc(row.country || "–"),
+      row.seconds === null ? "–" : duration(num(row.seconds)),
+      checklist && row.furthest !== null ? esc(STAGES[num(row.furthest)]?.[0]) : "–",
+      played ? `${int(row.stations)} / ${int(row.trains)}` : "–",
+      played && row.connected !== null ? `${int(row.connected)} of ${int(row.towns)}` : "–",
+      played && row.day !== null ? `day ${int(row.day)}` : "–",
+      played ? esc(GOALS[String(row.goal)] ?? "–") : "–",
+    ];
+  });
+
   const yearRows = r.years.map((row) => [esc(row.year), int(row.visits), dollars(row.profit), dollars(row.netWorth), int(row.riders)]);
 
   const touchTotal = r.devices.reduce((a, row) => a + num(row.n), 0);
@@ -285,7 +376,7 @@ td:has(.bar), td:has(.stack) { width: 40%; }
 .key { margin-right: 14px; font-size: 13px; }
 .swatch { display: inline-block; width: 10px; height: 10px; margin-right: 5px; border-radius: 2px; }
 .k-new { background: #5b8fd0; } .k-campaign { background: #e0a43a; } .k-resumed { background: #5fb36b; }
-.k-showcase { background: #b07fd6; } .k-run { background: #d6705b; } .k-daily { background: #4fc1b8; } .k-menu { background: #7d8a95; } .k-other { background: #c95f5f; }
+.k-showcase { background: #b07fd6; } .k-showcase-developed { background: #8a5fb8; } .k-run { background: #d6705b; } .k-daily { background: #4fc1b8; } .k-menu { background: #7d8a95; } .k-other { background: #c95f5f; }
 details summary { cursor: pointer; }
 pre { white-space: pre-wrap; font-size: 12px; background: #11181d; padding: 8px; border-radius: 6px; max-height: 240px; overflow: auto; }
 </style>
@@ -296,6 +387,14 @@ pre { white-space: pre-wrap; font-size: 12px; background: #11181d; padding: 8px;
 <p class="muted">${range} Visits are page loads; players who turned off Share play statistics, or whose browser asks not to be tracked, send nothing.</p>
 <nav class="filters"><div>${periodLinks}</div><div>${hostLinks}</div></nav>
 <div class="cards">${cards}</div>
+
+<h2>How far players get</h2>
+<p class="muted">Every visit that started a new or campaign map (${int(games.length)}), by the steps of the checklist and beyond. “Of those before” is the share of visits that reached the step above and went on to this one; “Typical time” is the median time on the page when it happened; “Stopped here” counts the visits for which this was the furthest they got.</p>
+${table(["Step", "Visits", "Of starts", "Of those before", "Typical time", "Stopped here", ""], games.length ? progressRows : [])}
+
+<h2>Recent visits</h2>
+<p class="muted">The latest 50 page loads, newest first, as their last heartbeat or leaving the page left them. Stations and trains are the player’s own.</p>
+${table(["Started (UTC)", "How", "Device", "Country", "Time on page", "Furthest step", "Stations / trains", "Towns linked", "Game day", "Goal"], recentRows)}
 
 <h2>Visits by day (UTC)</h2>
 <p>${legend}</p>
