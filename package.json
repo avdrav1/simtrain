@@ -9,6 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "playtest": "vitest run --config playtest/vitest.config.ts playtest/playtest.test.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p functions",
     "deploy:pages": "pnpm test && VITE_BUILD=$(git rev-parse --short HEAD) pnpm build && wrangler pages deploy dist --project-name simtrain --branch master"
   },
