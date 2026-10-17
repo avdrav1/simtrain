@@ -54,8 +54,9 @@ const STAGES = [
   ["Closed a year's books", "name = 'year_closed'"],
 ] as const;
 
-// Every query but hosts takes ?1 = earliest received_at and ?2 = host ('' for every host).
-const WHERE = "received_at >= ?1 AND (?2 = '' OR host = ?2)";
+// Every query but hosts and testers takes ?1 = earliest received_at, ?2 = host ('' for every host),
+// ?3 = tester tag ('' for everyone) and ?4 = one visit's id ('' for every visit).
+const WHERE = "received_at >= ?1 AND (?2 = '' OR host = ?2) AND (?3 = '' OR tester = ?3) AND (?4 = '' OR session = ?4)";
 /**
  * One row per visit: its longest time on the page, from session_end or the latest heartbeat, so a
  * visit whose tab was killed still counts. A bare column beside max() comes from the row holding the
@@ -69,6 +70,8 @@ const STAGE_ROWS = `SELECT session, t, CASE ${STAGES.map(([, when], i) => `WHEN 
 const GAME_STARTS = `SELECT session FROM events WHERE ${WHERE} AND name = 'session_start' AND json_extract(props, '$.kind') IN ('new', 'campaign')`;
 const QUERIES = {
   hosts: `SELECT host, count(DISTINCT session) AS visits FROM events WHERE received_at >= ?1 GROUP BY host ORDER BY visits DESC`,
+  testers: `SELECT tester, count(DISTINCT session) AS visits, max(received_at) AS last FROM events
+    WHERE received_at >= ?1 AND tester IS NOT NULL GROUP BY tester ORDER BY last DESC`,
   overview: `SELECT count(DISTINCT session) AS visits, sum(name = 'error') AS errors,
       count(DISTINCT CASE WHEN name = 'error' THEN session END) AS errorVisits, sum(name = 'bankrupt') AS bankrupt,
       min(received_at) AS first, max(received_at) AS last
@@ -124,6 +127,11 @@ const QUERIES = {
   errors: `SELECT json_extract(props, '$.message') AS message, count(*) AS n, count(DISTINCT session) AS visits,
       group_concat(DISTINCT build) AS builds, max(received_at) AS last, json_extract(props, '$.stack') AS stack
     FROM events WHERE ${WHERE} AND name = 'error' GROUP BY message ORDER BY n DESC LIMIT 20`,
+  reports: `SELECT id, received_at, country, build, session, tester, note, context, length(save) AS saveBytes
+    FROM reports WHERE ${WHERE} ORDER BY received_at DESC LIMIT 50`,
+  // Event by event, only when looking at one tester or one visit.
+  log: `SELECT session, received_at, t, name, props FROM events WHERE ${WHERE} AND (?3 <> '' OR ?4 <> '')
+    ORDER BY session, t LIMIT 3000`,
 };
 
 type Results = { [K in keyof typeof QUERIES]: Row[] };
@@ -335,8 +343,57 @@ function render(r: Results, params: URLSearchParams): string {
     when(row.last),
   ]);
 
+  const reportRows = r.reports.map((row) => {
+    const context = JSON.parse(String(row.context)) as Record<string, unknown>;
+    const visit = new URLSearchParams({ days: "all", host: "all", visit: String(row.session) });
+    return [
+      when(row.received_at),
+      row.tester === null ? "–" : `<code>${esc(row.tester)}</code>`,
+      `<div class="note-text">${esc(row.note)}</div>`,
+      Object.entries(context)
+        .map(([key, value]) => `${esc(key)}: ${esc(value)}`)
+        .join(" · "),
+      row.saveBytes === null ? "–" : `<a href="/admin/reports/${num(row.id)}">Download</a> <span class="muted">(${Math.ceil(num(row.saveBytes) / 1024)} KB zipped)</span>`,
+      `<a href="?${esc(visit)}">Events</a> <code>${esc(String(row.session).slice(0, 8))}</code><br><code>${esc(row.build)}</code> ${esc(row.country || "")}`,
+    ];
+  });
+
+  // The visit log: each visit's events in order, newest visit first.
+  const visits = new Map<string, Row[]>();
+  for (const row of r.log) {
+    const list = visits.get(String(row.session));
+    if (list) list.push(row);
+    else visits.set(String(row.session), [row]);
+  }
+  const logBlocks = [...visits]
+    .map(([session, rows]) => ({ session, rows, first: Math.min(...rows.map((row) => num(row.received_at))) }))
+    .sort((a, b) => b.first - a.first)
+    .map(({ session, rows, first }, i) => {
+      const start = rows.find((row) => row.name === "session_start");
+      const kind = start ? String((JSON.parse(String(start.props)) as Record<string, unknown>).kind) : "?";
+      const longest = Math.max(...rows.map((row) => num(row.t)));
+      const only = new URLSearchParams({ days: "all", host: "all", visit: session });
+      const eventRows = rows.map((row) => {
+        const props = JSON.parse(String(row.props)) as Record<string, unknown>;
+        const { stack, ...rest } = props;
+        const details = Object.entries(rest)
+          .map(([key, value]) => `${esc(key)}: ${esc(value)}`)
+          .join(" · ");
+        return [duration(num(row.t) / 1000), `<code>${esc(row.name)}</code>`, stack ? `<details><summary>${details}</summary><pre>${esc(stack)}</pre></details>` : details];
+      });
+      return `<details${i === 0 ? " open" : ""}><summary>${when(first)} · ${esc(kindLabels[kind] ?? kind)} · ${duration(longest / 1000)} on the page · ${int(rows.length)} events · <code>${esc(session.slice(0, 8))}</code> <a href="?${esc(only)}">only this visit</a></summary>${table(["Time on page", "Event", "Details"], eventRows)}</details>`;
+    })
+    .join("");
+
   const periodLinks = PERIODS.map(([value, label]) => link(params, "days", value, label)).join("");
   const hostLinks = [link(params, "host", "all", "All hosts"), ...r.hosts.map((row) => link(params, "host", String(row.host), `${row.host} (${int(row.visits)})`))].join("");
+  const testerLinks = r.testers.length
+    ? [link(params, "tester", "", "Everyone"), ...r.testers.map((row) => link(params, "tester", String(row.tester), `${row.tester} (${int(row.visits)})`))].join("")
+    : "";
+  const everyVisit = new URLSearchParams(params);
+  everyVisit.delete("visit");
+  const visitNote = params.get("visit") ? `<p>Showing one visit, <code>${esc(params.get("visit"))}</code>: <a href="?${esc(everyVisit)}">show every visit</a></p>` : "";
+  const filtered = params.get("tester") || params.get("visit");
   const range = overview.first === null || overview.first === undefined ? "No events in this period." : `Events from ${when(overview.first)} to ${when(overview.last)}.`;
 
   return `<!doctype html>
@@ -379,14 +436,28 @@ td:has(.bar), td:has(.stack) { width: 40%; }
 .k-showcase { background: #b07fd6; } .k-showcase-developed { background: #8a5fb8; } .k-run { background: #d6705b; } .k-daily { background: #4fc1b8; } .k-menu { background: #7d8a95; } .k-other { background: #c95f5f; }
 details summary { cursor: pointer; }
 pre { white-space: pre-wrap; font-size: 12px; background: #11181d; padding: 8px; border-radius: 6px; max-height: 240px; overflow: auto; }
+.note-text { white-space: pre-wrap; max-width: 420px; }
+details > table { margin: 4px 0 16px; }
 </style>
 </head>
 <body>
 <main>
 <h1>Carnegie play statistics</h1>
 <p class="muted">${range} Visits are page loads; players who turned off Share play statistics, or whose browser asks not to be tracked, send nothing.</p>
-<nav class="filters"><div>${periodLinks}</div><div>${hostLinks}</div></nav>
+<nav class="filters"><div>${periodLinks}</div><div>${hostLinks}</div>${testerLinks ? `<div><span class="muted">Playtesters:</span> ${testerLinks}</div>` : ""}</nav>
+${visitNote}
 <div class="cards">${cards}</div>
+
+<h2>Problem reports</h2>
+<p class="muted">Sent from the game’s Game menu → Report a problem, newest first. Download a report’s save and open it with Game → Import to see the game as it was.</p>
+${table(["Received", "Tester", "Note", "State of play", "Save", "Visit"], reportRows, "No reports.")}
+${
+  filtered
+    ? `<h2>Visit log</h2>
+<p class="muted">Every event from ${params.get("visit") ? "this visit" : `the playtester’s visits`}, in order${r.log.length >= 3000 ? " (the first 3,000 only)" : ""}. Time on page counts from when the page loaded.</p>
+${logBlocks || '<p class="empty">Nothing yet.</p>'}`
+    : ""
+}
 
 <h2>How far players get</h2>
 <p class="muted">Every visit that started a new or campaign map (${int(games.length)}), by the steps of the checklist and beyond. “Of those before” is the share of visits that reached the step above and went on to this one; “Typical time” is the median time on the page when it happened; “Stopped here” counts the visits for which this was the furthest they got.</p>
@@ -464,9 +535,10 @@ ${table(["Message", "Times", "Visits", "Builds", "Last seen"], errorRows, "No er
 }
 
 /**
- * GET /admin: the play statistics in D1 (see functions/api/events.ts), drawn as one page.
- * `days` picks the period and `host` the site (production by default, `all` for every host).
- * The password check is in _middleware.ts.
+ * GET /admin: the play statistics in D1 (see functions/api/events.ts) and the problem reports
+ * (functions/api/reports.ts), drawn as one page. `days` picks the period, `host` the site
+ * (production by default, `all` for every host), `tester` one playtester and `visit` one visit,
+ * either of which adds the visit log. The password check is in _middleware.ts.
  */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const params = new URL(request.url).searchParams;
@@ -475,10 +547,18 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const host = hostParam === "all" ? "" : hostParam;
   params.set("days", days);
   params.set("host", hostParam);
+  // `tester` narrows every figure to one playtester's visits, `visit` to one visit.
+  const tester = (params.get("tester") ?? "").trim().toLowerCase();
+  const visit = (params.get("visit") ?? "").trim();
+  params.set("tester", tester);
+  if (visit) params.set("visit", visit);
+  else params.delete("visit");
   const since = days === "all" ? 0 : Date.now() - Number(days) * DAY_MS;
 
   const names = Object.keys(QUERIES) as (keyof typeof QUERIES)[];
-  const results = await env.DB.batch<Row>(names.map((name) => env.DB.prepare(QUERIES[name]).bind(...(name === "hosts" ? [since] : [since, host]))));
+  const results = await env.DB.batch<Row>(
+    names.map((name) => env.DB.prepare(QUERIES[name]).bind(...(name === "hosts" || name === "testers" ? [since] : [since, host, tester, visit]))),
+  );
   const r = Object.fromEntries(names.map((name, i) => [name, results[i]!.results])) as Results;
 
   return new Response(render(r, params), {

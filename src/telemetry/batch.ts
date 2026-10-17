@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TESTER_PATTERN } from "./playtest";
 
 /**
  * The shape of a batch of play events, as the game sends it to /api/events and the Pages Function
@@ -62,6 +63,8 @@ export const batchSchema = z.object({
   session: z.uuid(),
   /** The commit the game was built from. */
   build: z.string().min(1).max(40),
+  /** The tester tag the browser carries, from a `?tester=` link; missing or null for everyone else. */
+  tester: z.string().regex(TESTER_PATTERN).nullish(),
   events: z.array(event).min(1).max(MAX_EVENTS),
 });
 

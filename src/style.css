@@ -1491,6 +1491,44 @@ button.primary:hover {
   font-size: 0.95em;
 }
 
+/* ---- report a problem ---- */
+
+.modal textarea.report-note {
+  display: block;
+  width: 100%;
+  min-height: 120px;
+  resize: vertical;
+  font: inherit;
+  color: inherit;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  margin: 0 0 10px;
+}
+
+.modal textarea.report-note:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
+}
+
+.modal label.report-game {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 10px;
+  cursor: pointer;
+}
+
+.modal label.report-game input {
+  margin-top: 4px;
+  padding: 0;
+}
+
+.modal .report-problem {
+  color: var(--bad);
+}
+
 .scenario-link {
   word-break: break-all;
   color: var(--link);

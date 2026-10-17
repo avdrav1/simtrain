@@ -84,6 +84,7 @@ import { type BoardReply, type ScoreReply, utcDay } from "../leaderboard/shared"
 import { fetchBoard, postScore } from "../leaderboard/client";
 import { dailyShareText, ordinal } from "./daily";
 import { telemetry } from "../telemetry/client";
+import { MAX_NOTE } from "../telemetry/playtest";
 import type { DaySnapshot } from "../sim/economy";
 import { type Objectives, type Step, type StepAction, objectives, playerStations } from "./objectives";
 import { MAX_SEED, MONEY_PRESETS, type ScenarioChoice, type ScenarioMode, defaultStartYear, parseMoney, parseSeed, scenarioQuery } from "./scenario";
@@ -178,6 +179,8 @@ export interface GameActions {
   /** Downloads a picture of the whole map, captioned `caption`. */
   exportPicture(caption: string): void;
   importFile(file: File): void;
+  /** Sends a problem report with the player's note and, if `withGame`, the save; resolves to null once sent, or to why it wasn't. */
+  reportProblem(note: string, withGame: boolean): Promise<string | null>;
   newGame(): void;
   /** Leaves this game for the scenario at `query` (an address's ?… part), first asking if that replaces a game. */
   start(query: string, replacing?: boolean): void;
@@ -462,6 +465,7 @@ export class Hud {
       heading("Help"),
       menuItem("How to play", "The goal, controls and rules", () => this.showIntro()),
       menuItem("Take the tour", "A quick look round the controls", () => this.startTour("full")),
+      menuItem("Report a problem…", "Tell us what went wrong or what confused you, with a copy of this game", () => this.showReport()),
     );
     const menuButton = el("button", { className: "menu-button", title: "New game, reports, save, settings and help", onclick: () => (menu.hidden = !menu.hidden) }, [
       icon("menu"),
@@ -879,6 +883,55 @@ export class Hud {
   private closeModal(resume: boolean): void {
     this.modal.hidden = true;
     if (resume) this.ui.paused = false;
+  }
+
+  /** Game → Report a problem: a note, and a copy of the game unless the player leaves it out. */
+  private showReport(): void {
+    const resume = !this.ui.paused;
+    const note = el("textarea", {
+      className: "report-note",
+      rows: 6,
+      maxLength: MAX_NOTE,
+      placeholder: "What happened, and what did you expect? Where on the map were you, and what were you doing?",
+    });
+    const withGame = el("input", { type: "checkbox", checked: true });
+    const problem = el("p", { className: "report-problem", hidden: true });
+    const cancel = el("button", { onclick: () => this.closeModal(resume) }, ["Cancel"]);
+    const send: HTMLButtonElement = el("button", {
+      className: "primary",
+      disabled: true,
+      onclick: () => {
+        send.disabled = cancel.disabled = note.disabled = withGame.disabled = true;
+        send.textContent = "Sending…";
+        problem.hidden = true;
+        void this.actions.reportProblem(note.value.trim(), withGame.checked).then((reason) => {
+          if (reason === null) {
+            this.openModal("Thank you", ["Your report is in. It helps make the game better."], [
+              el("button", { className: "primary", onclick: () => this.closeModal(resume) }, ["Back to the game"]),
+            ]);
+            return;
+          }
+          problem.textContent = reason;
+          problem.hidden = false;
+          send.textContent = "Send";
+          send.disabled = cancel.disabled = note.disabled = withGame.disabled = false;
+        });
+      },
+    }, ["Send"]);
+    note.oninput = () => (send.disabled = note.value.trim() === "");
+    const tester = telemetry.tester;
+    this.openModal(
+      "Report a problem",
+      [
+        "Something not working, or not making sense? Say what happened and it goes straight to the developer.",
+        note,
+        el("label", { className: "report-game" }, [withGame, "Send a copy of this game too (the map and your progress), so the problem can be seen as it was"]),
+        ...(tester ? [el("p", { className: "hint" }, [`Sent as playtester “${tester}”.`])] : []),
+        problem,
+      ],
+      [cancel, send],
+    );
+    note.focus();
   }
 
   /** The goal briefing: shown at the start of a new game and from the goal chip. */

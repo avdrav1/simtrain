@@ -4,5 +4,5 @@
     "lib": ["ES2022"],
     "types": ["@cloudflare/workers-types"]
   },
-  "include": [".", "../src/telemetry/batch.ts", "../src/leaderboard/shared.ts"]
+  "include": [".", "../src/telemetry/batch.ts", "../src/telemetry/playtest.ts", "../src/leaderboard/shared.ts"]
 }

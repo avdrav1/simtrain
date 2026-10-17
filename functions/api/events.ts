@@ -22,13 +22,13 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
   const parsed = batchSchema.safeParse(json);
   if (!parsed.success) return new Response(null, { status: 400 });
-  const { session, build, events } = parsed.data;
+  const { session, build, tester, events } = parsed.data;
   const now = Date.now();
   const host = new URL(request.url).hostname;
   const country = typeof request.cf?.country === "string" ? request.cf.country : "";
   const insert = env.DB.prepare(
-    "INSERT INTO events (received_at, session, build, host, country, name, t, props) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO events (received_at, session, build, host, country, name, t, props, tester) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
   );
-  await env.DB.batch(events.map((e) => insert.bind(now, session, build, host, country, e.name, e.t, JSON.stringify(e.props))));
+  await env.DB.batch(events.map((e) => insert.bind(now, session, build, host, country, e.name, e.t, JSON.stringify(e.props), tester ?? null)));
   return new Response(null, { status: 204 });
 };

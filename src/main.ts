@@ -5,6 +5,7 @@ import { CAMPAIGN, createCampaignLevel } from "./sim/campaign";
 import { RUN_YEARS } from "./sim/cards";
 import { createRun } from "./sim/run";
 import type { World } from "./sim/world";
+import { serializeWorld } from "./sim/save";
 import { Controller, type UiState } from "./ui/controller";
 import { formatMoney } from "./ui/format";
 import { Hud } from "./ui/hud";
@@ -149,7 +150,8 @@ const { world, fresh, kind, seed, menu } = started;
 if (cheat && kind !== "resumed" && kind !== "menu" && kind !== "run" && kind !== "daily" && world.money !== null) world.unlimitedMoney = true;
 const notice = world.unlimitedMoney && cheat ? `${started.notice ?? ""} Unlimited money is on.`.trim() : started.notice;
 
-telemetry.start(() => ({
+/** The state of play, for the play statistics and problem reports. */
+const playState = () => ({
   day: Math.floor(world.time / MINUTES_PER_DAY) + 1,
   money: world.money,
   goal: world.goal?.status ?? null,
@@ -158,7 +160,8 @@ telemetry.start(() => ({
   stations: playerStations(world).length,
   speed: ui.speed,
   paused: ui.paused,
-}));
+});
+telemetry.start(playState);
 telemetry.track("session_start", {
   kind,
   seed,
@@ -260,6 +263,26 @@ const hud = new Hud(world, ui, controller, {
       leaving = true;
       location.reload();
     });
+  },
+  reportProblem: (note, withGame) => {
+    // The dialog pauses the game, so `paused` would always say so.
+    const { paused: _, ...state } = playState();
+    return telemetry.report(
+      note,
+      {
+        ...state,
+        clock: world.formatDateTime(world.time),
+        started: kind,
+        seed,
+        campaign: world.campaign ? world.campaign.level + 1 : null,
+        selected: ui.selection ? `${ui.selection.kind} ${ui.selection.id}` : null,
+        tool: ui.tool,
+        screen: `${innerWidth}x${innerHeight} @${devicePixelRatio}`,
+        touch: matchMedia("(pointer: coarse)").matches,
+        browser: navigator.userAgent,
+      },
+      withGame ? JSON.stringify(serializeWorld(world)) : null,
+    );
   },
   newGame: () => {
     if (!confirm("Start a new game on a new map? The current game will be replaced.")) return;
