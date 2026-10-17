@@ -4,8 +4,8 @@ interface Env {
 
 type Row = Record<string, string | number | null>;
 
-/** The live game; other hosts are previews and local runs. */
-const PRODUCTION = "simtrain.pages.dev";
+/** The live game; other hosts are previews, local runs, and simtrain.pages.dev before 17 October 2026. */
+const PRODUCTION = "carnegiegame.com";
 const DAY_MS = 86_400_000;
 /** Game minutes in a game day (src/sim/time.ts). */
 const MINUTES_PER_DAY = 1440;

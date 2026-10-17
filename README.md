@@ -1,6 +1,6 @@
 # Carnegie
 
-Isometric railway and city-growth sim. TypeScript + PixiJS, runs in the browser. Inspired by Artdink's *A-Train* series; not affiliated with it. Formerly called SimTrain: the site address, the Cloudflare project and database, the save format and the browser storage keys keep the old `simtrain` name, so links, saves and settings carry over.
+Isometric railway and city-growth sim. TypeScript + PixiJS, runs in the browser. Inspired by Artdink's *A-Train* series; not affiliated with it. Formerly called SimTrain: the Cloudflare project (`simtrain`, so its own address is still simtrain.pages.dev) and database, the save format and the browser storage keys keep the old name. The game's address is **carnegiegame.com** (DNS on Cloudflare, registered at GoDaddy, attached to the Pages project as a custom domain along with www). A script at the top of `index.html` and `notes/index.html` sends visitors on simtrain.pages.dev or www.carnegiegame.com to the same path on carnegiegame.com; preview deployments (`<hash>.simtrain.pages.dev`) are left alone. Browsers keep saves, campaign stars, best scores and settings per address, so they don't follow a player from the old address.
 
 ```bash
 pnpm install
@@ -9,7 +9,7 @@ pnpm test
 pnpm typecheck
 ```
 
-Live at **https://simtrain.pages.dev** (Cloudflare Pages, direct upload). **Every push to `master` deploys**: the GitHub Actions workflow in `.github/workflows/deploy.yml` typechecks, tests, builds and uploads `dist/` as the production deployment, using the `CLOUDFLARE_API_TOKEN` (Cloudflare Pages: Edit) and `CLOUDFLARE_ACCOUNT_ID` repository secrets. It can also be re-run by hand from the Actions tab.
+Live at **https://carnegiegame.com** (Cloudflare Pages, direct upload). **Every push to `master` deploys**: the GitHub Actions workflow in `.github/workflows/deploy.yml` typechecks, tests, builds and uploads `dist/` as the production deployment, using the `CLOUDFLARE_API_TOKEN` (Cloudflare Pages: Edit) and `CLOUDFLARE_ACCOUNT_ID` repository secrets. It can also be re-run by hand from the Actions tab.
 
 To deploy from your own machine instead:
 
@@ -18,7 +18,7 @@ pnpm exec wrangler login --scopes account:read user:read pages:write --use-keyri
 pnpm deploy:pages   # tests, builds, uploads dist/ as the production deployment
 ```
 
-Release notes for players live at **https://simtrain.pages.dev/notes/**, built from `notes/index.html`. Every release that players will notice gets an entry at the top: a plain-language title, the date, what changed in the game, and whether saved games carry over (they don't when the save version changes). The full release checklist is in `CLAUDE.md`.
+Release notes for players live at **https://carnegiegame.com/notes/**, built from `notes/index.html`. Every release that players will notice gets an entry at the top: a plain-language title, the date, what changed in the game, and whether saved games carry over (they don't when the save version changes). The full release checklist is in `CLAUDE.md`.
 
 ## The goal: connect the towns
 
@@ -280,7 +280,7 @@ The game posts anonymous play events to `/api/events`, a Pages Function (`functi
 - **Local run:** `pnpm build && pnpm exec wrangler d1 migrations apply simtrain-telemetry --local && pnpm exec wrangler pages dev` serves the built game with the function and a local database on port 8788. For the dashboard, put `ADMIN_PASSWORD=…` in `.dev.vars` (ignored by git) first.
 - **Dashboard:** **/admin** (`functions/admin/index.ts`) draws the figures as one page. It opens with **Problem reports**, newest first: the note, the state of play and device, a **Download** link for the save (`/admin/reports/:id`, `functions/admin/reports/[id].ts`, unzipped, ready for Game → Import) and an **Events** link to that visit. Then **How far players get**: every visit that started a new or campaign map, step by step from the first station through the checklist to the first fare, a day's profit, winning the goal and closing a year (`STAGES`), with each step's share of the starts and of the visits that reached the step before, the median time on the page when it happened (the event's `t`), and how many visits stopped there. **Recent visits** lists the latest 50 page loads one by one: how they started, device, country, time on the page, the furthest step, and the state of play they were last seen in. Then visits by day and how they started, time on the page and how far visits got (each visit by its last `session_end` or `heartbeat`), the tour, the checklist, when the first money came in, which speeds visits picked, goals per campaign map, years closed, devices, countries, builds and errors. Links at the top pick the period (24 hours to all time), the host (production by default) and, once any have played, a playtester (`?tester=NAME`); `?visit=ID` narrows it to one visit. Either narrows every figure on the page and adds the **Visit log**: each visit's events in order, newest visit first, with the time on the page and the event's details. Everything under `/admin` asks for a password over HTTP Basic auth (`functions/admin/_middleware.ts`; any user name), the Pages secret `ADMIN_PASSWORD`: set it with `pnpm exec wrangler pages secret put ADMIN_PASSWORD --project-name simtrain`, then deploy, since a deployment keeps the secrets it was made with. With no password set, `/admin` answers 503.
 - **Schema changes:** add a numbered file to `migrations/` and run `pnpm exec wrangler d1 migrations apply simtrain-telemetry --remote` before shipping the code that needs it.
-- **Reading it** (`pnpm exec wrangler d1 execute simtrain-telemetry --remote --command "…"`; drop rows whose `host` isn't `simtrain.pages.dev` to leave out previews and local runs):
+- **Reading it** (`pnpm exec wrangler d1 execute simtrain-telemetry --remote --command "…"`; drop rows whose `host` isn't `carnegiegame.com` (or `simtrain.pages.dev`, before 17 October 2026) to leave out previews and local runs):
 
 ```sql
 -- Visits and how they started, by day

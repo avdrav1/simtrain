@@ -2,6 +2,12 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      // The game lives at carnegiegame.com: the old address and www send players there, keeping the rest of the link.
+      if (location.hostname === "simtrain.pages.dev" || location.hostname === "www.carnegiegame.com") {
+        location.replace("https://carnegiegame.com" + location.pathname + location.search + location.hash);
+      }
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>What's new in Carnegie</title>
     <meta name="description" content="Release notes for Carnegie, an isometric railway and city-growth game." />
@@ -184,6 +190,21 @@
 
       <section class="day latest">
         <h2><time datetime="2026-10-17">17 October 2026</time></h2>
+          <article>
+            <h3>Carnegie has its own address: carnegiegame.com</h3>
+            <ul>
+              <li>The game now lives at <a href="https://carnegiegame.com">carnegiegame.com</a>, and these notes at carnegiegame.com/notes.</li>
+              <li>
+                The old address, simtrain.pages.dev, sends you straight to the new one, links and all, so bookmarks
+                and shared daily-run links still work.
+              </li>
+              <li>
+                Your browser keeps games separately for each address, so on the new one you start fresh: campaign
+                stars, best run scores and settings from the old address don't come across.
+              </li>
+            </ul>
+            <span class="saves reset">Saved games from before this update can't be continued; you'll start a new map</span>
+          </article>
           <article>
             <h3>Tell us when something goes wrong</h3>
             <ul>
@@ -1525,7 +1546,7 @@
                 of windows.
               </li>
               <li>
-                Open <a href="/?showcase=developed">simtrain.pages.dev/?showcase=developed</a> for a map whose towns
+                Open <a href="/?showcase=developed">carnegiegame.com/?showcase=developed</a> for a map whose towns
                 have already grown. One is a city with a skyline of towers and houses spreading out round it, and the
                 others range from busy towns down to villages.
               </li>
@@ -1627,7 +1648,7 @@
             <h3>Watch the towns grow</h3>
             <ul>
               <li>
-                Open <a href="/?showcase">simtrain.pages.dev/?showcase</a> for a map that's already up and running:
+                Open <a href="/?showcase">carnegiegame.com/?showcase</a> for a map that's already up and running:
                 a passenger line joins every town, and each town has its own freight line bringing materials in from
                 off the map. Press 8× and watch the towns fill in and build upwards.
               </li>

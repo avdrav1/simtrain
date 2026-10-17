@@ -2,6 +2,12 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      // The game lives at carnegiegame.com: the old address and www send players there, keeping the rest of the link.
+      if (location.hostname === "simtrain.pages.dev" || location.hostname === "www.carnegiegame.com") {
+        location.replace("https://carnegiegame.com" + location.pathname + location.search + location.hash);
+      }
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
