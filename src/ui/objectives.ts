@@ -1,5 +1,6 @@
 import { DIRS, bit } from "../sim/dir";
 import { operatingProfit, serviceOf } from "../sim/economy";
+import { exitsFrom, findRoute } from "../sim/route";
 import type { TrainKind } from "../sim/train";
 import type { Station, World } from "../sim/world";
 
@@ -37,37 +38,30 @@ export function playerStations(world: World): Station[] {
   return [...world.stations.values()].filter((s) => s.kind !== "exit" && !railway.has(s.id));
 }
 
-/** Labels each track tile with the id of the piece of joined-up track it belongs to; -1 off track. */
-function trackPieces(world: World): Int32Array {
-  const piece = new Int32Array(world.track.length).fill(-1);
-  let next = 0;
-  for (let start = 0; start < piece.length; start++) {
-    if (world.track[start] === 0 || piece[start]! >= 0) continue;
-    const stack = [start];
-    piece[start] = next;
-    while (stack.length > 0) {
-      const tile = stack.pop()!;
-      for (const d of DIRS) {
-        if ((world.track[tile]! & bit(d)) === 0) continue;
-        const n = world.neighbor(tile, d);
-        if (n >= 0 && piece[n]! < 0) {
-          piece[n] = next;
-          stack.push(n);
-        }
+/**
+ * Whether a train standing on `from` could run to `to`, by the same rules trains route by: straight
+ * over the main line where track crosses it, and changing ends only at a platform end or buffer stop.
+ * Tiles merely touching isn't enough, or the step ticks for track the train then can't use.
+ */
+function routable(world: World, from: Station, to: Station): boolean {
+  for (const tile of from.tiles) {
+    const mask = world.track[tile] ?? 0;
+    for (const entry of DIRS) {
+      if ((mask & bit(entry)) === 0) continue;
+      for (const exit of exitsFrom(mask, entry)) {
+        if (findRoute(world, [{ tile, entry, exit }], to.id, true) !== null) return true;
       }
     }
-    next++;
   }
-  return piece;
+  return false;
 }
 
-/** Two stations of one kind serving different towns, joined by track, if there are any. */
+/** Two stations of one kind serving different towns, joined by track a train can run on, if there are any. */
 function joinedPair(world: World, stations: Station[]): [Station, Station] | null {
-  const piece = trackPieces(world);
   for (const a of stations) {
     for (const b of stations) {
       if (a.id >= b.id || a.kind !== b.kind || a.townId === null || b.townId === null || a.townId === b.townId) continue;
-      if (piece[a.tiles[0]!] === piece[b.tiles[0]!]) return [a, b];
+      if (routable(world, a, b)) return [a, b];
     }
   }
   return null;

@@ -78,4 +78,28 @@ describe("the goal checklist", () => {
     unwrap(world.setTimetable(train.id, [{ stationId: yard.id, dwell: 1, departures: [], freight: "unload" }]));
     expect(objectives(world).bonus.done).toBe(true);
   });
+  it("waits for track a train can run on, not track that only meets by way of the main line", () => {
+    const world = goalWorld();
+    // The railway's main line runs north to south between the towns.
+    const main = World.trackPath(20, 1, 20, 18);
+    unwrap(world.layTrack(main));
+    for (const [x, y] of main) world.mainLine.add(world.index(x, y));
+    const a = unwrap(world.placeStation(8, 10, "x"));
+    const b = unwrap(world.placeStation(30, 4, "x"));
+    // Each station's line crosses the main line and stops: they touch only through the railway's track.
+    unwrap(world.layTrack(World.trackPath(2, 10, 24, 10)));
+    unwrap(world.layTrack(World.trackPath(16, 4, 36, 4)));
+    expect(todo(world)[0]).toBe("track");
+    // Joining the two lines on the player's own side of the main line is what connects them.
+    unwrap(world.layTrack(World.trackPath(24, 10, 24, 4)));
+    expect(todo(world)[0]).toBe("train");
+    const train = unwrap(world.addTrain(a.id, 1));
+    unwrap(world.setTimetable(train.id, [
+      { stationId: a.id, dwell: 0, departures: [] },
+      { stationId: b.id, dwell: 0, departures: [] },
+    ]));
+    run(world, 60);
+    expect(train.status).not.toBe("noRoute");
+    expect(todo(world)).toEqual(["all"]);
+  });
 });
