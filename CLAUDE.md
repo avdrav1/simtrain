@@ -27,7 +27,7 @@ Commit to a feature branch, never to `master`, and push the branch so nothing is
 
 ### Several features at once: `next`
 
-`next` is a long-lived branch (preview at **https://next.simtrain.pages.dev**) for trying finished feature branches together before they ship. Never commit work on `next` directly; it only takes merges.
+`next` is a long-lived branch for trying finished feature branches together before they ship, played at **https://next.carnegiegame.com** (also https://next.simtrain.pages.dev, which keeps its own saves). Never commit work on `next` directly; it only takes merges.
 
 - **Add a feature:** `git checkout next && git pull origin next && git merge --no-ff <branch>`, resolve, `pnpm typecheck && pnpm test`, `git push origin next`, then watch its `Preview` run and give the user the link. Keep fixing on the feature branch and merge it into `next` again.
 - **Conflicts between branches:** two `SAVE_VERSION` bumps become one (players lose their saves once); two migrations with the same number: renumber the one not yet applied. Previews and production share the database (see `README.md`, *Play statistics*), so applying a branch's migration to try it on a preview changes the live database too: migrations only add, never drop or rename.
