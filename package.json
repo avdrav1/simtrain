@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc --noEmit -p functions",
-    "deploy:pages": "pnpm test && VITE_BUILD=$(git rev-parse --short HEAD) pnpm build && wrangler pages deploy dist --project-name simtrain --branch master"
+    "deploy:pages": "pnpm test && VITE_BUILD=$(git rev-parse --short HEAD) pnpm build && wrangler pages deploy dist --project-name simtrain --branch master",
+    "deploy:preview": "b=${PREVIEW_BRANCH:-$(git branch --show-current)}; if [ -z \"$b\" ] || [ \"$b\" = master ]; then echo 'deploy:preview: check out a branch other than master (production is deploy:pages)' >&2; exit 1; fi; pnpm test && VITE_BUILD=$(git rev-parse --short HEAD) pnpm build && wrangler pages deploy dist --project-name simtrain --branch \"$b\""
   },
   "devEngines": {
     "packageManager": {

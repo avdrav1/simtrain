@@ -1,0 +1,42 @@
+# Every push to a branch other than master uploads a preview: typecheck, test, build, and upload
+# dist/ to Cloudflare Pages under the branch's name, at https://<branch>.simtrain.pages.dev.
+# carnegiegame.com is untouched. Same secrets as deploy.yml.
+name: Preview
+
+on:
+  push:
+    branches-ignore: [master]
+  workflow_dispatch:
+
+# One preview per branch at a time; a newer push to the branch replaces one still running.
+concurrency:
+  group: preview-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    if: github.ref_name != 'master' && !github.event.deleted
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - name: Deploy preview
+        shell: bash
+        run: |
+          pnpm deploy:preview | tee deploy.log
+          {
+            echo "### Preview of \`${{ github.ref_name }}\`"
+            grep -Eo 'https://[^ ]+\.simtrain\.pages\.dev' deploy.log | sort -u | sed 's/^/- /'
+          } >> "$GITHUB_STEP_SUMMARY"
+        env:
+          PREVIEW_BRANCH: ${{ github.ref_name }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

@@ -32,7 +32,8 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
-  # After a successful deploy, delete branches whose work is already in master.
+  # After a successful deploy, delete branches whose work is already in master. `next` stays: it is
+  # the long-lived branch for trying several features together.
   cleanup:
     needs: deploy
     runs-on: ubuntu-latest
@@ -47,7 +48,7 @@ jobs:
           git fetch --prune origin
           for ref in $(git branch -r --merged origin/master --format='%(refname:short)'); do
             branch="${ref#origin/}"
-            case "$branch" in master|HEAD|origin) continue ;; esac
+            case "$branch" in master|next|HEAD|origin) continue ;; esac
             echo "Deleting $branch"
             git push origin --delete "$branch"
           done
