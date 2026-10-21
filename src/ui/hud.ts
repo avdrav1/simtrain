@@ -61,6 +61,7 @@ import { type LineReport, type LineSort, type Tone, compareLines, formatMinutes,
 import { MODELS, type ModelId, type TrainModel, isModelId, modelSummary, modelsOf } from "../sim/models";
 import { BUSINESSES, BUSINESS_KINDS, type BusinessKind, LAND_PRICE } from "../sim/business";
 import { type IconName, icon } from "./icons";
+import { buyersSection } from "./buyers";
 import { type Series, chart, compact } from "./chart";
 import { Overview } from "./overview";
 import { ageYears, reliability, wearFactor } from "../sim/wear";
@@ -2683,6 +2684,7 @@ export class Hud {
           ])
         : "",
       station.kind === "freight" ? stock : "",
+      ...(factory?.kind === "steelWorks" ? buyersSection(this.world, factory, (s) => this.controller.select(s)) : []),
       station.kind === "passenger" && town ? riders : "",
       station.kind === "passenger" && town
         ? el("p", { className: "hint" }, [
@@ -3801,6 +3803,7 @@ export class Hud {
         : el("p", { className: "hint" }, [
             "No freight station yet. Build one with any platform tile inside the orange outline (shown while the Station tool is selected); until then its output is lost.",
           ]),
+      ...(factory.kind === "steelWorks" ? buyersSection(this.world, factory, (s) => this.controller.select(s)) : []),
     );
   }
 }
