@@ -13,7 +13,7 @@ import {
   stockText,
 } from "../sim/industry";
 import { ERAS, MINUTES_PER_DAY, MONTHS, YEAR_DAYS, dayOfDate, departuresEvery, formatClock, minuteOfDay, parseDepartures, yearOf } from "../sim/time";
-import { type FreightAction, MAX_CARS, type Train, type TrainKind, cargoCapacity } from "../sim/train";
+import { CAR_LENGTH, type FreightAction, MAX_CARS, type Train, type TrainKind, cargoCapacity, pointBehindHead } from "../sim/train";
 import {
   COSTS,
   EAST_HAUL_TILES,
@@ -58,6 +58,7 @@ import { MAP_SIZES, type MapSize, SHOWCASE_FUNDS, buildFirstLine, cheapestLink }
 import { Coach, SPOT_RADIUS, type Target, type TourStop } from "./coach";
 import { Replay, hasGrowth } from "./replay";
 import { type LineReport, type LineSort, type Tone, compareLines, formatMinutes, lineReport, routeSummary, shortMinutes } from "./lines";
+import { trainLoad, trainState } from "./trainlist";
 import { MODELS, type ModelId, type TrainModel, isModelId, modelSummary, modelsOf } from "../sim/models";
 import { BUSINESSES, BUSINESS_KINDS, type BusinessKind, LAND_PRICE } from "../sim/business";
 import { type IconName, icon } from "./icons";
@@ -97,7 +98,6 @@ const TOOLS: Array<{ tool: Tool; label: string; key: string; icon: IconName }> =
   { tool: "signal", label: "Signal", key: "G", icon: "signal" },
   { tool: "business", label: "Business", key: "H", icon: "business" },
   { tool: "land", label: "Land", key: "L", icon: "land" },
-  { tool: "train", label: "Train", key: "N", icon: "train" },
 ];
 const SPEEDS = [1, 2, 4, 8];
 const MESSAGE_MS = 4000;
@@ -195,6 +195,8 @@ export interface GameActions {
 /** HTML toolbar, clock and the side panel for the selected train or station. */
 export class Hud {
   private readonly toolButtons = new Map<Tool, HTMLButtonElement>();
+  /** Trains, at the end of the tools: opens the list of your trains, where Buy a train is. */
+  private readonly trainsButton: HTMLButtonElement;
   /** Cycles the game speed through SPEEDS. */
   private readonly speedButton: HTMLButtonElement;
   private readonly speedLabel: HTMLSpanElement;
@@ -244,9 +246,10 @@ export class Hud {
   private linkFor: { key: string; pair: [Town, Town] | null } | null = null;
   /** The pointer text a hidden map spot was last revealed for: each target is revealed once, so it never fights the player's own panning. */
   private revealedFor = "";
-  /** The current step's button in the checklist, and the open train's "+ Add stop". */
+  /** The current step's button in the checklist, the open train's "+ Add stop" and the Trains list's "Buy a train". */
   private stepButton: HTMLButtonElement | null = null;
   private addStopButton: HTMLButtonElement | null = null;
+  private buyTrainButton: HTMLButtonElement | null = null;
   private readonly menuButton: HTMLButtonElement;
   private shownMessage: unknown = null;
   private readonly overview: Overview;
@@ -321,6 +324,13 @@ export class Hud {
       this.toolButtons.set(tool, button);
       tools.append(button);
     }
+    // Managing trains is apart from buying them: Trains lists yours, and buying is a button in the list.
+    this.trainsButton = el("button", {
+      className: "tool",
+      title: "Your trains (N): find one, or buy another",
+      onclick: () => controller.select(ui.selection?.kind === "trains" ? null : { kind: "trains", id: 0 }),
+    }, [icon("train"), el("span", { className: "label" }, ["Trains"]), el("kbd", {}, ["N"])]);
+    tools.append(this.trainsButton);
     build.append(tools);
     this.turnButton = el("button", {
       title: "Station direction (R)",
@@ -987,7 +997,7 @@ export class Hud {
           `A signal (${price(COSTS.signal)} this year) on a straight piece of your track holds a train while the track beyond it has another train on it. Put signals along a long stretch and trains going the same way can follow each other along it.`,
         ]),
         more("Train models", [
-          `Pick a model next to the kind with the Train tool. Each locomotive is on sale from the month it was first built, and some only until they stopped being built: the 4-2-0 Jervis (1832–1855), the 4-4-0 American (from 1837), the roomy 4-6-0 Ten-Wheeler (from 1847), the fast 4-4-2 Atlantic (from 1894) and the 4-6-2 Pacific (from 1902); for freight the 0-4-0 Grasshopper (1832–1850), the 4-4-0 Freight (from 1837), the 0-8-0 Camel (1848–1875), the 2-6-0 Mogul (from 1863) and the 2-8-0 Consolidation (from July 1866). A train's panel can change its model while it stands at a platform.`,
+          `Trains (N) lists your trains; its Buy a train button buys another: pick the kind, the model and the cars, then tap a station. Each locomotive is on sale from the month it was first built, and some only until they stopped being built: the 4-2-0 Jervis (1832–1855), the 4-4-0 American (from 1837), the roomy 4-6-0 Ten-Wheeler (from 1847), the fast 4-4-2 Atlantic (from 1894) and the 4-6-2 Pacific (from 1902); for freight the 0-4-0 Grasshopper (1832–1850), the 4-4-0 Freight (from 1837), the 0-8-0 Camel (1848–1875), the 2-6-0 Mogul (from 1863) and the 2-8-0 Consolidation (from July 1866). A train's panel can change its model while it stands at a platform.`,
         ]),
         more("Businesses", [
           "The Business tool buys a shop, hotel or office on open land near one of your passenger stations (shaded gold). They earn from the riders getting off there, cost upkeep every hour, and are worth more as the town grows. Sell one from its panel or by bulldozing it.",
@@ -1062,7 +1072,7 @@ export class Hud {
       target: () => null,
     };
     const town = this.nextTown([]) ?? this.world.towns[0];
-    const tools = [...this.toolButtons.values()];
+    const tools = [...this.toolButtons.values(), this.trainsButton];
     const checklist: TourStop = {
       title: "Your checklist",
       text: "The next thing to do is always here, and its button picks the tool for it. A glowing pointer shows you where to go.",
@@ -1109,7 +1119,7 @@ export class Hud {
               checklist,
               {
                 title: "Tools",
-                text: `Lay track, build stations and buy trains here. Later on, Signal lets two trains share a line, and Business buys shops and hotels by your stations. The bar at the bottom of the screen shows what something will cost before it is built.`,
+                text: `Lay track and build stations here; Trains lists your trains and buys new ones. Later on, Signal lets two trains share a line, and Business buys shops and hotels by your stations. The bar at the bottom of the screen shows what something will cost before it is built.`,
                 target: () => tools,
               },
               {
@@ -1158,8 +1168,8 @@ export class Hud {
         target: () => [this.toolButtons.get("land")!],
       },
       train: {
-        title: "Trains",
-        text: "Choose passenger or freight, the model and the number of cars here, then tap a station. Bigger and faster models cost more to buy and to run; new ones go on sale in the month they were first built.",
+        title: "Buying a train",
+        text: "Choose passenger or freight, the model and the number of cars here, then tap a station to buy the train and put it there. Bigger and faster models cost more to buy and to run; new ones go on sale in the month they were first built.",
         target: () => [this.kindSelect, this.modelSelect, this.carsSelect],
       },
     };
@@ -1202,7 +1212,10 @@ export class Hud {
       case "train": {
         const a = mine[0];
         if (!a) return null;
-        return pick("train", "Train") ?? { target: centre(a.tiles[1]!), text: `${tap} ${a.name} to put a train there` };
+        if (this.ui.tool !== "train") {
+          return this.buyTrainButton?.isConnected ? { target: [this.buyTrainButton], text: "Buy a train" } : { target: [this.trainsButton], text: "Open Trains" };
+        }
+        return { target: centre(a.tiles[1]!), text: `${tap} ${a.name} to put a train there` };
       }
       case "timetable": {
         const sel = this.ui.selection;
@@ -1854,6 +1867,7 @@ export class Hud {
 
   update(): void {
     for (const [tool, button] of this.toolButtons) button.classList.toggle("active", this.ui.tool === tool);
+    this.trainsButton.classList.toggle("active", this.ui.tool === "train" || this.ui.selection?.kind === "trains");
     const speedText = `${this.ui.speed}×`;
     if (this.speedLabel.textContent !== speedText) this.speedLabel.textContent = speedText;
     this.speedButton.classList.toggle("active", !this.ui.paused);
@@ -2201,6 +2215,7 @@ export class Hud {
       if (current?.kind === "plot") this.buildPlotPanel(current.id);
       if (current?.kind === "finances") this.buildFinancesPanel();
       if (current?.kind === "lines") this.buildLinesPanel();
+      if (current?.kind === "trains") this.buildTrainsPanel();
       if (current?.kind === "population") this.buildPopulationPanel();
       if (current?.kind === "years") this.buildYearsPanel();
       if (current?.kind === "history") this.buildHistoryPanel();
@@ -2506,6 +2521,7 @@ export class Hud {
       }),
     );
     this.panel.append(
+      el("button", { className: "link", onclick: () => this.controller.select({ kind: "trains", id: 0 }) }, ["← All trains"]),
       el("h2", {}, [swatch, train.name, chip]),
       el("label", { className: "field" }, ["Name ", name]),
       colours,
@@ -2707,7 +2723,7 @@ export class Hud {
         : el("p", { className: "hint" }, [
             this.world.onMainLine(station)
               ? "None of yours: the main line belongs to the railway."
-              : "None yet. Use the Train tool (N) on this station, then add stops.",
+              : "None yet. Open Trains (N) and press Buy a train, then tap this station and add stops.",
           ]),
     );
   }
@@ -3401,6 +3417,113 @@ export class Hud {
       el("p", { className: "hint" }, [
         "Carried: riders taken to their town, or tonnes delivered. Full: how full it left its stops (freight: its Load stops). Wait: how long its riders had waited for it.",
       ]),
+    );
+  }
+
+  /**
+   * Trains (N): every train of yours, to find one by, apart from buying one. A row opens the train's
+   * panel and centres the map on it; Buy a train picks the tool that puts a new one on a station.
+   */
+  private buildTrainsPanel(): void {
+    const world = this.world;
+    const money = world.money !== null;
+    const buy = (this.buyTrainButton = el("button", {
+      title: "Pick the kind, model and cars under the tools, then tap a station to buy the train and put it there (N)",
+      onclick: () => this.controller.setTool("train"),
+    }, [icon("train"), "Buy a train"]));
+    const cancel = el("button", { title: "Stop buying (Esc)", onclick: () => this.controller.setTool("select") }, ["Cancel"]);
+    const buying = el("p", { className: "hint" }, [
+      "Choose passenger or freight, the model and the cars under the tools, then tap one of your stations to buy the train and put it there.",
+    ]);
+    const empty = el("p", { className: "hint" });
+    const heads = ["Train", "Doing", "Aboard", ...(money ? ["Yesterday"] : [])].map((h) => el("th", {}, [h]));
+    // Passenger and freight trains in sections of one table, as in Reports → Lines, so the columns line up.
+    const sections = (["passenger", "freight"] as const).map((kind) => {
+      const title = el("span", { className: "section-toggle" });
+      return { kind, title, head: el("tr", { className: "section-row" }, [el("td", { colSpan: heads.length }, [title])]), body: el("tbody") };
+    });
+    const table = el("table", { className: "lines" }, [el("thead", {}, [el("tr", {}, heads)]), ...sections.map((s) => s.body)]);
+    const rows = new Map<number, { route: HTMLElement; state: HTMLElement; where: HTMLElement; load: HTMLElement; cargo: HTMLElement; profit: HTMLElement }>();
+    // Null until the first refresh, so the list (or "No trains yet") is drawn even with no trains.
+    let rowsFor: string | null = null;
+    let last = -1;
+    this.live = () => {
+      const shopping = this.ui.tool === "train";
+      buy.classList.toggle("primary", shopping);
+      cancel.hidden = buying.hidden = !shopping;
+      // Figures move every step; a twice-a-second refresh is plenty.
+      const now = performance.now();
+      if (now - last < 500) return;
+      last = now;
+      const trains = world.trains.filter((t) => !t.railway);
+      const ids = trains.map((t) => t.id).join(",");
+      if (ids !== rowsFor) {
+        rowsFor = ids;
+        rows.clear();
+        for (const sec of sections) {
+          const mine = trains.filter((t) => t.kind === sec.kind);
+          sec.body.hidden = mine.length === 0;
+          sec.title.textContent = `${sec.kind === "passenger" ? "Passenger" : "Freight"} · ${mine.length}`;
+          sec.body.replaceChildren(
+            sec.head,
+            ...mine.map((train) => {
+              const swatch = el("span", { className: "swatch" });
+              swatch.style.background = `#${train.color.toString(16).padStart(6, "0")}`;
+              const cells = {
+                route: el("div", { className: "route" }),
+                state: el("span"),
+                where: el("div", { className: "route" }),
+                load: el("span"),
+                cargo: el("div", { className: "route" }),
+                profit: el("td", { title: "Yesterday's takings less its running costs" }),
+              };
+              rows.set(train.id, cells);
+              return el("tr", {
+                className: "line-row",
+                title: "Open it and find it on the map",
+                onclick: () => {
+                  // Look at the middle of the train, then open its panel.
+                  const at = pointBehindHead(world.width, train, (train.cars * CAR_LENGTH) / 2);
+                  this.controller.centerOn(at.x, at.y);
+                  this.controller.select({ kind: "train", id: train.id });
+                },
+              }, [
+                el("td", {}, [el("div", { className: "line-name" }, [swatch, ` ${train.name}`]), cells.route]),
+                el("td", {}, [cells.state, cells.where]),
+                el("td", {}, [cells.load, cells.cargo]),
+                ...(money ? [cells.profit] : []),
+              ]);
+            }),
+          );
+        }
+        table.hidden = trains.length === 0;
+        empty.textContent =
+          trains.length === 0 ? "No trains yet. Buy a train, then tap one of your stations to put it there." : "Tap a train to open it and find it on the map.";
+      }
+      for (const train of trains) {
+        const c = rows.get(train.id)!;
+        c.route.textContent = `${MODELS[train.model].name}, ${train.cars} car${train.cars > 1 ? "s" : ""} · ${routeSummary(this.routeNames(train))}`;
+        const state = trainState(world, train);
+        c.state.textContent = state.label;
+        c.state.className = `tag ${state.tone}`;
+        c.state.title = describeTrain(world, train);
+        c.where.textContent = state.where;
+        const load = trainLoad(world, train);
+        c.load.textContent = load.text;
+        c.cargo.textContent = load.detail;
+        const day = train.stats.yesterday;
+        const profit = day.earned - day.running;
+        c.profit.textContent = day.departures === 0 && day.running === 0 ? "–" : formatMoney(profit);
+        c.profit.className = profit < 0 ? "neg" : "";
+      }
+    };
+    this.panel.append(
+      el("h2", {}, ["Trains"]),
+      el("div", { className: "actions" }, [buy, cancel]),
+      buying,
+      empty,
+      table,
+      el("button", { className: "link", onclick: () => this.controller.select({ kind: "lines", id: 0 }) }, ["How each line is doing: Reports → Lines →"]),
     );
   }
 

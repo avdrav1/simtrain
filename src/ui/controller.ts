@@ -10,6 +10,7 @@ import { UPKEEP_PER_PLOT } from "../sim/economy";
 import { formatMoney } from "./format";
 import type { Sound } from "./sound";
 
+/** "train" buys a train: it is picked from the Trains list (Buy a train), never straight from the toolbar. */
 export type Tool = "select" | "track" | "station" | "signal" | "business" | "land" | "bulldoze" | "train";
 export type Selection =
   | { kind: "train"; id: number }
@@ -18,6 +19,7 @@ export type Selection =
   | { kind: "town"; id: number }
   | { kind: "business"; id: number }
   | { kind: "plot"; id: number }
+  | { kind: "trains"; id: 0 }
   | { kind: "finances"; id: 0 }
   | { kind: "lines"; id: 0 }
   | { kind: "population"; id: 0 }
@@ -61,7 +63,7 @@ const TAP_SLOP = 10;
 /** Radians two fingers must twist together to turn the map a quarter turn. */
 const TWIST_TURN = Math.PI / 4;
 
-export const TOOL_KEYS: Record<string, Tool> = { q: "select", t: "track", s: "station", g: "signal", b: "bulldoze", n: "train", h: "business", l: "land" };
+export const TOOL_KEYS: Record<string, Tool> = { q: "select", t: "track", s: "station", g: "signal", b: "bulldoze", h: "business", l: "land" };
 
 /** Orientations R cycles through: platform axis and, for a freight station, the side its yard is on. */
 export const STATION_TURNS: ReadonlyArray<{ axis: Axis; yard: Dir }> = [
@@ -309,11 +311,11 @@ export class Controller {
       case "train": {
         const model = this.ui.models[this.ui.trainKind];
         const running = world.money === null ? "" : `, runs ${formatMoney(world.runningPrice(this.ui.cars, model))} an hour`;
-        const price = `${this.ui.cars}-car ${MODELS[model].name} (${MODELS[model].blurb.toLowerCase()}): ${modelSummary(MODELS[model], this.ui.cars)}, ${formatMoney(world.trainPrice(this.ui.cars, model))}${running}`;
+        const price = `Buy a ${this.ui.cars}-car ${MODELS[model].name} (${MODELS[model].blurb.toLowerCase()}): ${modelSummary(MODELS[model], this.ui.cars)}, ${formatMoney(world.trainPrice(this.ui.cars, model))}${running}`;
         const stationId = hover ? world.stationOf[world.index(hover.x, hover.y)]! : -1;
         hint =
           stationId < 0
-            ? `${price}: click a station`
+            ? `${price}: click a station to put it there`
             : (world.checkTrain(stationId, this.ui.cars, this.ui.trainKind, model) ?? price);
         break;
       }
@@ -839,6 +841,10 @@ export class Controller {
     const tool = TOOL_KEYS[key];
     if (tool) {
       this.setTool(tool);
+    } else if (key === "n") {
+      // N opens the Trains list; with it open, N again picks Buy a train.
+      if (this.ui.selection?.kind === "trains") this.setTool("train");
+      else this.select({ kind: "trains", id: 0 });
     } else if (key === "m") {
       this.sound.setMuted(!this.sound.muted);
     } else if (key === "r") {
