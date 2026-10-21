@@ -1,6 +1,6 @@
 # Carnegie: working notes for coding agents
 
-Read `README.md` for the game rules, controls and code layout. This file covers how changes get released.
+Read `README.md` for the game rules, controls and code layout. This file covers how changes get released. `BACKLOG.md` is the playtest backlog: what to work on next.
 
 ## Releasing: every commit, push and deploy
 
@@ -39,3 +39,7 @@ When the user says to ship (ship it, push it, deploy it), do all of this without
 ## Saves
 
 `src/sim/save.ts` refuses any save whose `version` differs from `SAVE_VERSION`. Bump the version whenever the saved shape changes, say so in the release notes entry, and mention it to the user before deploying, since live players lose their game.
+
+## Backlog
+
+`BACKLOG.md` holds the playtest backlog (items `C-NN`, tiered Now / Next / Later / Parked). Its *Now* tier is the next build: work each item on its own branch named for it, merge finished ones into `next` for testing, and ship from there. Keep the item's status in its Notes as the file explains (`[branch: on next]`, then `[shipped YYYY-MM-DD]` and move it to *Shipped* when it ships). Read its "What testers liked" list before changing anything it names. New playtest findings are added to the file by the user; don't re-tier items without asking.
