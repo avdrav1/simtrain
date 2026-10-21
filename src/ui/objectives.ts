@@ -115,9 +115,9 @@ export function objectives(world: World): Objectives {
     {
       id: "train",
       title: "Put a train on a station",
-      detail: `Pick Train and tap one of the stations. A ${kind} train suits ${kind} stations; one car is enough for the goal.`,
+      detail: `Open Trains, press Buy a train and tap one of the stations. A ${kind} train suits ${kind} stations; one car is enough for the goal.`,
       done: started || trains.length > 0,
-      action: { label: "Train tool", do: { kind: "tool", tool: "train", trainKind: kind } },
+      action: { label: "Buy a train", do: { kind: "tool", tool: "train", trainKind: kind } },
     },
     {
       id: "timetable",
