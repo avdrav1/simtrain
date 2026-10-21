@@ -133,6 +133,21 @@ describe("the connect-the-towns goal", () => {
     expect(world.goal!.status).toBe("playing");
   });
 
+  it("counts a run already under way when the timetable is changed mid-run", () => {
+    const world = goalWorld();
+    const { a, b, c } = line(world);
+    const train = unwrap(world.addTrain(a.id, 1));
+    unwrap(world.setTimetable(train.id, [a, b].map((s) => ({ stationId: s.id, dwell: 1, departures: [] }))));
+    run(world, 5);
+    expect(train.status).toBe("running");
+    // Another stop, put first, and longer dwells: it carries on to Brookvale rather than turning back.
+    unwrap(world.setTimetable(train.id, [c, a, b].map((s) => ({ stationId: s.id, dwell: 2, departures: [] }))));
+    expect(train.stops[train.stopIndex]!.stationId).toBe(b.id);
+    for (let t = 0; t < 60 && train.status !== "dwelling"; t += 0.25) world.step(0.25);
+    expect(world.stationOf[train.path[0]!.tile]).toBe(b.id);
+    expect(world.goal!.connected).toEqual([1, 2]);
+  });
+
   it("is won the moment the last town is connected", () => {
     const world = goalWorld();
     const { a, b, c } = line(world);
