@@ -265,6 +265,12 @@ kbd {
   box-shadow: var(--shadow);
 }
 
+/* The Game menu opens from the company island: over the time pill when that takes the second row. */
+.toolbar .group.company {
+  position: relative;
+  z-index: 1;
+}
+
 .toolbar .group > *,
 .toolbar .group .menu-anchor > button {
   flex-shrink: 0;

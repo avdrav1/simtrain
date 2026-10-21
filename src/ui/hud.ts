@@ -88,6 +88,7 @@ import { MAX_NOTE } from "../telemetry/playtest";
 import type { DaySnapshot } from "../sim/economy";
 import { type Objectives, type Step, type StepAction, objectives, playerStations } from "./objectives";
 import { MAX_SEED, MONEY_PRESETS, type ScenarioChoice, type ScenarioMode, defaultStartYear, parseMoney, parseSeed, scenarioQuery } from "./scenario";
+import { nextMapQuery, restartQuery } from "./restart";
 
 const TOOLS: Array<{ tool: Tool; label: string; key: string; icon: IconName }> = [
   { tool: "select", label: "Select", key: "Q", icon: "select" },
@@ -184,6 +185,8 @@ export interface GameActions {
   newGame(): void;
   /** Leaves this game for the scenario at `query` (an address's ?… part), first asking if that replaces a game. */
   start(query: string, replacing?: boolean): void;
+  /** Starts this goal game over on the same map from day 1 (see restart.ts), first asking if `ask`. */
+  restart(ask: boolean): void;
   /** Turns the map's night shading on or off; returns whether it is now on. */
   toggleNight(): boolean;
   nightShading(): boolean;
@@ -442,8 +445,17 @@ export class Hud {
       controller.sound.setMuted(!controller.sound.muted);
       return !controller.sound.muted;
     });
+    // Shown once this campaign map is won, so it is there after choosing to keep building.
+    const nextItem = menuItem("Next map", "Go on to the next campaign map", () => this.nextMap());
+    const showNext = () => {
+      const level = this.world.campaign?.level;
+      nextItem.hidden = nextMapQuery(this.world) === null;
+      if (!nextItem.hidden) nextItem.textContent = `Next map: ${CAMPAIGN[level! + 1]!.name}`;
+    };
     menu.append(
+      nextItem,
       menuItem("New game…", "Pick a game or showcase, a map and the money to start with", () => this.showScenario()),
+      ...(restartQuery(world) ? [menuItem("Restart this map", "Start this map again from the beginning, with the same towns, money and deadline", () => actions.restart(true))] : []),
       menuItem("Reports", "Finances, lines and past years", () =>
         controller.select({ kind: this.world.money === null ? "lines" : "finances", id: 0 }),
       ),
@@ -467,7 +479,14 @@ export class Hud {
       menuItem("Take the tour", "A quick look round the controls", () => this.startTour("full")),
       menuItem("Report a problem…", "Tell us what went wrong or what confused you, with a copy of this game", () => this.showReport()),
     );
-    const menuButton = el("button", { className: "menu-button", title: "New game, reports, save, settings and help", onclick: () => (menu.hidden = !menu.hidden) }, [
+    const menuButton = el("button", {
+      className: "menu-button",
+      title: "New game, reports, save, settings and help",
+      onclick: () => {
+        showNext();
+        menu.hidden = !menu.hidden;
+      },
+    }, [
       icon("menu"),
       el("span", { className: "label" }, ["Game"]),
     ]);
@@ -745,17 +764,27 @@ export class Hud {
     list.append(allItem);
     const run = this.world.run;
     if (goal.status === "won") {
-      list.append(
-        el("li", { className: "done won" }, [
-          run ? `Every town linked. Now meet ${RUN_TARGETS_NEEDED} of each year's three targets.` : "You won! Keep building, or start a new game from the Game menu.",
-        ]),
-      );
+      const next = this.world.campaign ? CAMPAIGN[this.world.campaign.level + 1] : undefined;
+      const won = el("li", { className: "done won" }, [
+        run
+          ? `Every town linked. Now meet ${RUN_TARGETS_NEEDED} of each year's three targets.`
+          : next
+            ? "You won! Keep building, or go on to the next map."
+            : "You won! Keep building, or start a new game from the Game menu.",
+      ]);
+      if (next && nextMapQuery(this.world)) won.append(el("button", { className: "primary", onclick: () => this.nextMap() }, [`Next map: ${next.name}`]));
+      list.append(won);
     }
     if (goal.status === "lost") {
-      const lost = !run
-        ? "Time ran out. You can keep playing this map without a goal."
-        : `${goal.bankrupt ? "The company went bankrupt" : "Time ran out"}: the run is over. You can keep playing this map.`;
-      list.append(el("li", { className: "lost" }, [lost]));
+      const why = goal.bankrupt ? "The company went bankrupt" : "Time ran out";
+      const again = restartQuery(this.world) !== null;
+      const lost = el("li", { className: "lost" }, [
+        run
+          ? `${why}: the run is over. You can keep playing this map.`
+          : `${why}. ${again ? "Try this map again, or keep" : "You can keep"} playing it without a goal.`,
+      ]);
+      if (again) lost.append(el("button", { className: "primary", onclick: () => this.actions.restart(true) }, ["Try this map again"]));
+      list.append(lost);
     }
     if (walkthrough.every((s) => s.done)) {
       if (obj.profit) list.append(this.stepItem(obj.profit, !obj.profit.done && all.done, liveTrains));
@@ -764,6 +793,11 @@ export class Hud {
     }
 
     const help = el("button", { className: "link", onclick: () => this.showIntro() }, ["How to play"]);
+    // Lost, the line above offers it already.
+    const restart =
+      goal.status !== "lost" && restartQuery(this.world)
+        ? [" · ", el("button", { className: "link", onclick: () => this.actions.restart(true) }, ["Restart this map"])]
+        : [];
     const year = this.world.yearTargets;
     let targetsLive: (() => void) | null = null;
     if (year && goal.status !== "playing") {
@@ -800,12 +834,18 @@ export class Hud {
       }
     }
     const business = this.businessLists();
-    this.guide.append(...business.nodes, el("div", { className: "guide-foot" }, [help]));
+    this.guide.append(...business.nodes, el("div", { className: "guide-foot" }, [help, ...restart]));
     this.guideLive = () => {
       for (const f of liveTrains) f();
       targetsLive?.();
       business.live();
     };
+  }
+
+  /** Leaves this won campaign map for the next one, asking first since this game is replaced. */
+  private nextMap(): void {
+    const query = nextMapQuery(this.world);
+    if (query) this.actions.start(query);
   }
 
   private stepItem(step: Step, current: boolean, live: Array<() => void>, bonus = false): HTMLLIElement {
@@ -1664,16 +1704,23 @@ export class Hud {
           lines.push("That's the last map of the campaign. Well done!");
         }
       } else {
-        lines.push("Try the map again, or keep playing it without a goal.");
-        buttons.push(el("button", { className: "primary", onclick: () => this.actions.start(query(level)) }, ["Try again"]));
+        lines.push("Try the map again from the start, or keep playing it without a goal.");
+        buttons.push(el("button", { className: "primary", onclick: () => this.actions.restart(false) }, ["Try this map again"]));
       }
       this.openModal(`${this.mapName()}: ${status === "won" ? "won!" : title.toLowerCase()}`, lines, buttons);
       return;
     }
-    const after = status === "won" ? "Keep playing, or start a new map." : "You can keep playing this map without a goal, or start a new one.";
+    const again = status === "lost" && restartQuery(this.world) !== null;
+    const after =
+      status === "won"
+        ? "Keep playing, or start a new map."
+        : again
+          ? "Try this map again from the start, keep playing it without a goal, or start a new one."
+          : "You can keep playing this map without a goal, or start a new one.";
     this.openModal(title, [...body, after], [
       el("button", { onclick: () => this.closeModal(true) }, ["Keep playing"]),
-      el("button", { className: "primary", onclick: () => this.actions.newGame() }, ["New game"]),
+      el("button", { className: again ? "" : "primary", onclick: () => this.actions.newGame() }, ["New game"]),
+      ...(again ? [el("button", { className: "primary", onclick: () => this.actions.restart(false) }, ["Try this map again"])] : []),
     ]);
   }
 

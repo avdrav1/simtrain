@@ -13,6 +13,7 @@ import { Sound } from "./ui/sound";
 import { downloadBlob, downloadSave, importSaveFile, loadFromBrowser, saveToBrowser } from "./ui/persistence";
 import { playerStations } from "./ui/objectives";
 import { parseSize, parseStartYear } from "./ui/scenario";
+import { rememberStart, restartQuery } from "./ui/restart";
 import { mapSalt } from "./sim/requests";
 import { DEFAULT_START_YEAR, DEVELOPED_START_YEAR, MINUTES_PER_DAY } from "./sim/time";
 import { telemetry } from "./telemetry/client";
@@ -143,9 +144,12 @@ function startingWorld(): { world: World; fresh: boolean; notice: string | null;
 }
 
 // &cheat=money on a link to a new game: the Unlimited money cheat. Read before startingWorld() tidies the address.
-const cheat = new URLSearchParams(location.search).get("cheat") === "money";
+const startParams = new URLSearchParams(location.search);
+const cheat = startParams.get("cheat") === "money";
 const started = startingWorld();
 const { world, fresh, kind, seed, menu } = started;
+// A new game's link, so Restart this map can follow it again once startingWorld() has tidied the address.
+if (kind === "new") rememberStart(`?${startParams}`, world);
 // Not for a resumed game, nor a run, nor a showcase on Free, which has no money to cheat with.
 if (cheat && kind !== "resumed" && kind !== "menu" && kind !== "run" && kind !== "daily" && world.money !== null) world.unlimitedMoney = true;
 const notice = world.unlimitedMoney && cheat ? `${started.notice ?? ""} Unlimited money is on.`.trim() : started.notice;
@@ -311,6 +315,12 @@ const hud = new Hud(world, ui, controller, {
   seasons: () => renderer.seasons,
   start: (query, replacing = true) => {
     if (replacing && !confirm("Start this scenario? The current game will be replaced.")) return;
+    leaving = true;
+    location.search = query;
+  },
+  restart: (ask) => {
+    const query = restartQuery(world);
+    if (query === null || (ask && !confirm("Restart this map from the beginning? Everything you've done on it will be lost."))) return;
     leaving = true;
     location.search = query;
   },
