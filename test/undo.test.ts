@@ -74,7 +74,7 @@ describe("undo", () => {
     expect(world.businessOf.every((b) => b === -1)).toBe(true);
   });
 
-  it("won't take back a train that has been running, and skips what was sold or bulldozed since", () => {
+  it("won't take back a train that has been running, and skips what was sold since", () => {
     const world = map();
     unwrap(world.layTrack(World.trackPath(2, 10, 30, 10)));
     const a = unwrap(world.placeStation(4, 10, "x"));
@@ -87,8 +87,6 @@ describe("undo", () => {
     // Sold, the train has nothing left to undo; next back is station b.
     unwrap(world.removeTrain(train.id));
     expect(world.nextUndo()!.label).toBe(b.name);
-    unwrap(world.bulldoze(28, 10));
-    expect(world.nextUndo()!.label).toBe(a.name);
   });
 
   it("refuses track that has been changed or built on since, other than by what Undo takes back first", () => {
@@ -97,10 +95,71 @@ describe("undo", () => {
     // The railway's own building isn't the player's to undo, but it sits on the track.
     unwrap(world.placeStation(4, 10, "x", null, true));
     expect(world.nextUndo()!.reason).toMatch(/station/);
-    const other = map();
-    unwrap(other.layTrack(World.trackPath(2, 10, 30, 10)));
-    unwrap(other.bulldoze(10, 10));
-    expect(other.nextUndo()!.reason).toMatch(/changed/);
+  });
+
+  it("takes back a bulldozing before the track laid just before it, paying back the refund", () => {
+    const world = map();
+    const first = unwrap(world.layTrack(World.trackPath(2, 12, 8, 12)));
+    unwrap(world.layTrack(World.trackPath(2, 10, 30, 10)));
+    const laid = snapshot(world);
+    unwrap(world.bulldoze(10, 10));
+    expect(world.money).toBeGreaterThan(laid.money!);
+    expect(world.nextUndo()!.label).toBe("bulldozing 1 tile of track");
+    const back = unwrap(world.undo());
+    expect(back.refund).toBeLessThan(0);
+    expect(snapshot(world)).toEqual(laid);
+    // Then the track, newest first, and the line laid before it is still there to take back.
+    unwrap(world.undo());
+    expect(world.track[world.index(10, 10)]).toBe(0);
+    expect(unwrap(world.undo()).refund).toBe(first);
+    expect(world.track.every((m) => m === 0)).toBe(true);
+  });
+
+  it("takes a station's platform track with it unless the line runs on through, and puts both back", () => {
+    const world = map();
+    // A station on open ground: its platform is a stub of its own, which goes with it.
+    const stub = unwrap(world.placeStation(10, 4, "x"));
+    const built = snapshot(world);
+    expect(unwrap(world.bulldoze(10, 4))).toBe("station");
+    expect(stub.tiles.every((t) => world.track[t] === 0)).toBe(true);
+    expect(world.money).toBeGreaterThan(built.money!);
+    unwrap(world.undo());
+    expect(snapshot(world)).toEqual(built);
+    expect(world.stations.get(stub.id)).toBe(stub);
+    expect(stub.tiles.every((t) => world.stationOf[t] === stub.id)).toBe(true);
+    // A station the line runs through keeps the line; its trains call there again after Undo.
+    unwrap(world.layTrack(World.trackPath(2, 10, 30, 10)));
+    const a = unwrap(world.placeStation(4, 10, "x"));
+    const b = unwrap(world.placeStation(16, 10, "x"));
+    const train = unwrap(world.addTrain(a.id, 1));
+    unwrap(
+      world.setTimetable(train.id, [
+        { stationId: a.id, dwell: 0, departures: [] },
+        { stationId: b.id, dwell: 0, departures: [] },
+      ]),
+    );
+    const line = snapshot(world);
+    expect(unwrap(world.bulldoze(16, 10))).toBe("station");
+    expect([...world.track]).toEqual(line.track);
+    expect(train.stops.map((s) => s.stationId)).toEqual([a.id]);
+    unwrap(world.undo());
+    expect(world.stations.has(b.id)).toBe(true);
+    expect(train.stops.map((s) => s.stationId)).toEqual([a.id, b.id]);
+  });
+
+  it("puts back a whole bulldozing drag with one Undo, and won't once its ground is built on", () => {
+    const world = map();
+    unwrap(world.layTrack(World.trackPath(2, 10, 12, 10)));
+    const laid = snapshot(world);
+    for (let x = 4; x <= 8; x++) unwrap(world.bulldoze(x, 10, x > 4));
+    expect(world.nextUndo()!.label).toBe("bulldozing 5 tiles of track");
+    unwrap(world.undo());
+    expect(snapshot(world)).toEqual(laid);
+    unwrap(world.bulldoze(6, 10));
+    // The railway's building, which Undo doesn't take back, now covers the gap.
+    unwrap(world.placeStation(6, 10, "x", null, true));
+    expect(world.nextUndo()!.reason).toMatch(/station/);
+    expect(world.undo().ok).toBe(false);
   });
 
   it("forgets things built more than two game hours ago", () => {
