@@ -377,16 +377,43 @@ export const UNDO_MINUTES = 120;
 /** How many recent things Undo remembers. */
 const UNDO_DEPTH = 20;
 
-/** Something just built that Undo can take back: what it was, what it cost, and how to take it away. */
+/** Something just done that Undo can take back: what it was, what it gives back, and how to take it away. */
 interface UndoEntry {
   at: number;
   label: string;
+  /** Money Undo gives back: what it cost to build, or, for a bulldozing, less than nothing: what it brought in. */
   cost: number;
   /** Why it can't be taken back now, or null if it can. */
   check(): string | null;
   /** Whether what it built has gone some other way (sold, bulldozed), leaving nothing to undo. */
   gone?(): boolean;
   revert(): void;
+  /** For a bulldozing: what it took away, which the rest of the same drag adds to. */
+  demolition?: Demolition;
+}
+
+/** Puts tiles' track and ground back as they were (see World.tileRestorer). */
+interface TileRestorer {
+  /** Remembers how more tiles are now; tiles it already holds keep how they were first. */
+  add(tiles: readonly number[]): void;
+  snapshot(): void;
+  check(): string | null;
+  restore(): void;
+}
+
+/** What one bulldozing, a click or a whole drag, took away, so Undo can put it all back. */
+interface Demolition {
+  /** The track and ground of every tile it touched, as they were before. */
+  tiles: TileRestorer;
+  /** Stations removed, in order, with the timetables they were taken out of: as they were, and as that left them. */
+  stations: Array<{ station: Station; timetables: Array<{ train: Train; stops: Stop[]; left: Stop[] }> }>;
+  signals: number[];
+  businesses: Business[];
+  plots: Plot[];
+  /** Tiles of track taken up, besides stations' platforms. */
+  track: number;
+  /** What it brought in: track refunds and sales. */
+  received: number;
 }
 
 /** A business the player owns beside one of their passenger stations (see business.ts). */
@@ -981,9 +1008,11 @@ export class World implements TrainWorld {
 
   // ---- undo ----
 
-  private remember(entry: Omit<UndoEntry, "at">): void {
-    this.undoStack.push({ ...entry, at: this.time });
+  private remember<T extends Omit<UndoEntry, "at">>(entry: T): T & { at: number } {
+    const stored = { ...entry, at: this.time };
+    this.undoStack.push(stored);
     if (this.undoStack.length > UNDO_DEPTH) this.undoStack.shift();
+    return stored;
   }
 
   /** Forgets everything Undo could take back; for a map just generated or loaded. */
@@ -1002,10 +1031,12 @@ export class World implements TrainWorld {
   nextUndo(): { label: string; cost: number; reason: string | null } | null {
     this.undoStack = this.undoStack.filter((e) => this.time - e.at <= UNDO_MINUTES && !e.gone?.());
     const last = this.undoStack.at(-1);
-    return last ? { label: last.label, cost: last.cost, reason: last.check() } : null;
+    if (!last) return null;
+    // Undoing a bulldozing pays back what it brought in.
+    return { label: last.label, cost: last.cost, reason: last.check() ?? (last.cost < 0 ? this.unaffordable(-last.cost) : null) };
   }
 
-  /** Takes back the last thing built, refunding what it cost. Returns what was undone. */
+  /** Takes back the last thing built or bulldozed, refunding what it cost or paying back what it brought in. Returns what was undone. */
   undo(): Result<{ label: string; refund: number }> {
     const next = this.nextUndo();
     if (!next) return fail("Nothing to undo");
@@ -1013,7 +1044,7 @@ export class World implements TrainWorld {
     const entry = this.undoStack.pop()!;
     entry.revert();
     const refund = this.money === null ? 0 : entry.cost;
-    if (refund > 0) this.spend(-refund);
+    if (refund !== 0) this.spend(-refund);
     this.version++;
     this.buildingsVersion++;
     return ok({ label: entry.label, refund });
@@ -1024,11 +1055,21 @@ export class World implements TrainWorld {
    * the track on them is still as `after` leaves it, with no train, platform or signal brought onto
    * a tile whose track would change.
    */
-  private tileRestorer(tiles: readonly number[]): { snapshot(): void; check(): string | null; restore(): void } {
-    const before = tiles.map((t) => ({ t, mask: this.track[t]!, ground: this.terrain[t]!, iron: this.ironRails.get(t) }));
+  private tileRestorer(tiles: readonly number[]): TileRestorer {
+    const before: Array<{ t: number; mask: number; ground: Terrain; iron: number | undefined }> = [];
+    const held = new Set<number>();
+    const add = (more: readonly number[]) => {
+      for (const t of more) {
+        if (held.has(t)) continue;
+        held.add(t);
+        before.push({ t, mask: this.track[t]!, ground: this.terrain[t]!, iron: this.ironRails.get(t) });
+      }
+    };
+    add(tiles);
     let after: Array<{ mask: number; station: number }> = [];
     return {
-      snapshot: () => (after = tiles.map((t) => ({ mask: this.track[t]!, station: this.stationOf[t]! }))),
+      add,
+      snapshot: () => (after = before.map(({ t }) => ({ mask: this.track[t]!, station: this.stationOf[t]! }))),
       check: () => {
         for (const [i, { t, mask }] of before.entries()) {
           if (this.stationOf[t] !== after[i]!.station) return "A station has been built or removed there since";
@@ -1797,21 +1838,32 @@ export class World implements TrainWorld {
   // ---- demolition ----
 
   /**
-   * Removes a business (selling it), else the station on a tile or its yard (leaving its track), else
-   * a signal, else the track, refunding COSTS.trackRefund of what each of its connections costs this year.
+   * Removes a business (selling it), else the station on a tile or its yard, else a signal, else the
+   * track, refunding COSTS.trackRefund of what each of its connections costs this year. A station takes
+   * its platform track with it, refunded the same way, unless the line runs on past both ends of the
+   * platform. Undo puts it back; `join` adds it to the bulldozing just before (the rest of a drag), so
+   * one Undo puts back the lot.
    */
-  bulldoze(x: number, y: number): Result<"station" | "signal" | "track" | "business" | "plot" | "nothing"> {
+  bulldoze(x: number, y: number, join = false): Result<"station" | "signal" | "track" | "business" | "plot" | "nothing"> {
     const tile = this.index(x, y);
     if (tile < 0) return ok("nothing");
     const business = this.businesses.find((b) => b.id === this.businessOf[tile]);
     if (business) {
       const sold = this.sellBusiness(business.id);
-      return sold.ok ? ok("business") : sold;
+      if (!sold.ok) return sold;
+      const entry = this.demolition(join);
+      entry.demolition.businesses.push(business);
+      entry.demolition.received += sold.value;
+      return this.demolished(entry, "business");
     }
     const plot = this.plots.find((p) => p.id === this.plotOf[tile]);
     if (plot) {
       const sold = this.sellPlot(plot.id);
-      return sold.ok ? ok("plot") : sold;
+      if (!sold.ok) return sold;
+      const entry = this.demolition(join);
+      entry.demolition.plots.push(plot);
+      entry.demolition.received += sold.value;
+      return this.demolished(entry, "plot");
     }
     const station = this.stations.get(this.stationOf[tile]!) ?? this.stations.get(this.yardOf[tile]!);
     if (station) {
@@ -1819,12 +1871,24 @@ export class World implements TrainWorld {
       const railway = this.trains.find((t) => t.railway && t.stops.some((s) => s.stationId === station.id));
       if (railway) return fail(`${railway.name} calls at ${station.name}; it cannot be removed`);
       if (station.tiles.some((t) => this.trainOnTile(t))) return fail(`A train is standing in ${station.name}`);
+      const entry = this.demolition(join);
+      const along = station.axis === "x" ? E : S;
+      const first = station.tiles[0]!;
+      const last = station.tiles[station.tiles.length - 1]!;
+      const beyond = [this.neighbor(first, opposite(along)), this.neighbor(last, along)].filter((t) => t >= 0);
+      entry.demolition.tiles.add([...station.tiles, ...station.yard, ...beyond]);
       for (const t of station.tiles) this.stationOf[t] = -1;
       for (const t of station.yard) this.yardOf[t] = -1;
       this.stations.delete(station.id);
+      // A platform the line runs on through keeps its track; any other goes with the station.
+      const through = (this.track[first]! & bit(opposite(along))) !== 0 && (this.track[last]! & bit(along)) !== 0;
+      if (!through) for (const t of station.tiles) entry.demolition.received += this.takeUp(t);
+      const timetables: Demolition["stations"][number]["timetables"] = [];
       for (const train of this.trains) {
         const target = train.stops[train.stopIndex];
+        const stops = train.stops;
         train.stops = train.stops.filter((s) => s.stationId !== station.id);
+        if (train.stops.length < stops.length) timetables.push({ train, stops, left: train.stops });
         if (target?.stationId === station.id || train.stopIndex >= train.stops.length) {
           train.stopIndex = 0;
           // A train off the map picks its route when it comes back.
@@ -1833,17 +1897,28 @@ export class World implements TrainWorld {
           train.stopIndex = train.stops.indexOf(target!);
         }
       }
-      this.version++;
-      return ok("station");
+      entry.demolition.stations.push({ station, timetables });
+      return this.demolished(entry, "station");
     }
     if (this.signals.has(tile)) {
+      const entry = this.demolition(join);
+      entry.demolition.tiles.add([tile]);
       this.signals.delete(tile);
-      this.version++;
-      return ok("signal");
+      entry.demolition.signals.push(tile);
+      return this.demolished(entry, "signal");
     }
     if (this.track[tile] === 0) return ok("nothing");
     if (this.mainLine.has(tile)) return fail("The main line belongs to the railway; it cannot be removed");
     if (this.trainOnTile(tile)) return fail("A train is on that track");
+    const entry = this.demolition(join);
+    entry.demolition.tiles.add([tile, ...DIRS.map((d) => this.neighbor(tile, d)).filter((n) => n >= 0)]);
+    entry.demolition.received += this.takeUp(tile);
+    entry.demolition.track++;
+    return this.demolished(entry, "track");
+  }
+
+  /** Takes up the track on `tile`, refunding COSTS.trackRefund of what its connections cost this year. Returns the refund. */
+  private takeUp(tile: number): number {
     let refund = 0;
     for (const d of DIRS) {
       if ((this.track[tile]! & bit(d)) === 0) continue;
@@ -1854,9 +1929,79 @@ export class World implements TrainWorld {
     }
     this.track[tile] = 0;
     this.ironRails.delete(tile);
-    this.spend(-Math.round(refund * COSTS.trackRefund));
+    const back = this.money === null ? 0 : Math.round(refund * COSTS.trackRefund);
+    this.spend(-back);
+    return back;
+  }
+
+  /** The Undo entry for a bulldozing: with `join`, the one just before if it was a bulldozing, else a new one. */
+  private demolition(join: boolean): UndoEntry & { demolition: Demolition } {
+    const last = this.undoStack.at(-1);
+    if (join && last?.demolition) return last as UndoEntry & { demolition: Demolition };
+    const demolition: Demolition = { tiles: this.tileRestorer([]), stations: [], signals: [], businesses: [], plots: [], track: 0, received: 0 };
+    return this.remember({
+      label: "bulldozing",
+      cost: 0,
+      demolition,
+      check: () => this.rebuildReason(demolition),
+      revert: () => this.rebuild(demolition),
+    });
+  }
+
+  /** Brings a bulldozing's Undo entry up to date with what it has now taken away. */
+  private demolished<T>(entry: UndoEntry & { demolition: Demolition }, value: T): Result<T> {
+    const d = entry.demolition;
+    d.tiles.snapshot();
+    const parts = [
+      ...d.stations.map((s) => s.station.name),
+      ...(d.track > 0 ? [`${d.track} ${d.track === 1 ? "tile" : "tiles"} of track`] : []),
+      ...(d.signals.length > 0 ? [d.signals.length === 1 ? "a signal" : `${d.signals.length} signals`] : []),
+      ...d.businesses.map((b) => `the ${BUSINESSES[b.kind].name.toLowerCase()}`),
+      ...(d.plots.length > 0 ? [d.plots.length === 1 ? "the plot" : `${d.plots.length} plots`] : []),
+    ];
+    entry.label = `bulldozing ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0]}`;
+    entry.cost = -d.received;
     this.version++;
-    return ok("track");
+    return ok(value);
+  }
+
+  /** Why Undo can't put back what a bulldozing took away, or null if it can. */
+  private rebuildReason(d: Demolition): string | null {
+    const taken = (t: number) => this.buildingReason(t) !== null || this.track[t] !== 0 || this.stationOf[t] !== -1 || this.yardOf[t] !== -1;
+    for (const { station } of d.stations) {
+      if (station.tiles.some((t) => this.trainOnTile(t))) return "A train is on that track";
+      if (station.yard.some(taken)) return `Something has been built where the yard of ${station.name} was`;
+    }
+    for (const b of d.businesses) if (b.tiles.some(taken)) return `Something has been built where the ${BUSINESSES[b.kind].name.toLowerCase()} was`;
+    for (const p of d.plots) if (taken(p.tile)) return "Something has been built on that land";
+    return d.tiles.check();
+  }
+
+  /** Puts back what a bulldozing took away: track, stations and their places in timetables, signals, businesses and land. */
+  private rebuild(d: Demolition): void {
+    d.tiles.restore();
+    for (const { station, timetables } of [...d.stations].reverse()) {
+      for (const t of station.tiles) this.stationOf[t] = station.id;
+      for (const t of station.yard) this.yardOf[t] = station.id;
+      this.stations.set(station.id, station);
+      // Only into timetables nobody has changed since.
+      for (const { train, stops, left } of timetables) {
+        if (!this.trains.includes(train) || train.stops !== left) continue;
+        const target = train.stops[train.stopIndex];
+        train.stops = stops;
+        train.stopIndex = target ? stops.indexOf(target) : 0;
+        if (!target && train.status !== "away") planRoute(this, train);
+      }
+    }
+    for (const t of d.signals) this.signals.add(t);
+    for (const b of d.businesses) {
+      for (const t of b.tiles) this.businessOf[t] = b.id;
+      this.businesses.push(b);
+    }
+    for (const p of d.plots) {
+      this.plotOf[p.tile] = p.id;
+      this.plots.push(p);
+    }
   }
 
   // ---- signals ----

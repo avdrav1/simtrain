@@ -77,6 +77,8 @@ export class Controller {
   private trackStart: { x: number; y: number } | null = null;
   private bulldozing = false;
   private lastBulldozed = -1;
+  /** Whether this bulldozing drag has taken something away yet: the rest of the drag joins it, so one Undo puts back the lot. */
+  private bulldozed = false;
   /** What the track taken up in this bulldozing drag has brought back. */
   private refunded = 0;
   /** Plots sold in this bulldozing drag, and what they fetched. */
@@ -352,7 +354,7 @@ export class Controller {
         break;
       }
       case "bulldoze":
-        hint = `Demolition is free. Track taken up gives back ${Math.round(COSTS.trackRefund * 100)}% of what it costs this year, but not what clearing woods or rough ground cost; stations give nothing back, your businesses are sold for what they are worth, and your land is sold for what it is worth`;
+        hint = `Demolition is free. Track taken up gives back ${Math.round(COSTS.trackRefund * 100)}% of what it costs this year, but not what clearing woods or rough ground cost; a station takes its platform track with it unless the line runs on through it, but gives nothing back for itself; your businesses are sold for what they are worth, and your land is sold for what it is worth. Undo puts back what you bulldozed`;
         break;
       case "select":
         break;
@@ -439,9 +441,10 @@ export class Controller {
       return;
     }
     const { label, refund } = result.value;
-    this.say(`Undid ${label}${refund > 0 ? `: ${formatMoney(refund)} back` : ""}`);
+    this.say(`Undid ${label}${refund > 0 ? `: ${formatMoney(refund)} back` : refund < 0 ? `: paid ${formatMoney(-refund)}` : ""}`);
     this.sound.play("bulldoze");
     this.trackStart = null;
+    this.bulldozed = false;
     if (this.ui.selection?.kind === "station" && !this.world.stations.has(this.ui.selection.id)) this.select(null);
     if (this.ui.selection?.kind === "train" && !this.world.trains.some((t) => t.id === this.ui.selection!.id)) this.select(null);
   }
@@ -562,6 +565,7 @@ export class Controller {
   /** Ends a bulldozing drag, saying what the land sold and the track taken up brought back. */
   private endBulldoze(): void {
     this.bulldozing = false;
+    this.bulldozed = false;
     const parts: string[] = [];
     if (this.plotsSold > 0) parts.push(`Sold ${this.plotsSold} plot${this.plotsSold === 1 ? "" : "s"} for ${formatMoney(this.landSold)}`);
     if (this.refunded > 0) parts.push(`Took up track: ${formatMoney(this.refunded)} back`);
@@ -747,12 +751,13 @@ export class Controller {
     const business = this.world.businesses.find((b) => b.id === this.world.businessOf[index]);
     const value = business && this.world.money !== null ? this.world.businessValue(business) : null;
     const before = this.world.money;
-    const result = this.world.bulldoze(tile.x, tile.y);
+    const result = this.world.bulldoze(tile.x, tile.y, this.bulldozed);
     if (!result.ok) {
       this.refuse(result.reason);
       return;
     }
-    if (result.value === "track" && before !== null) this.refunded += this.world.money! - before;
+    if (result.value !== "nothing") this.bulldozed = true;
+    if ((result.value === "track" || result.value === "station") && before !== null) this.refunded += this.world.money! - before;
     if (result.value === "plot" && before !== null) {
       this.landSold += this.world.money! - before;
       this.plotsSold++;

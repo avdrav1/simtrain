@@ -1012,7 +1012,7 @@ export class Hud {
           "New game… offers Small, Normal, Large and Huge maps: from 3 towns to 12, with longer to link them up on a bigger map. Showcases come in every size too; on Large and Huge maps their towns are on separate lines of about four, meeting in towns where riders change. On a big map the overview in the corner shows all of it: tap or drag on it to look somewhere else, pick a town to go straight there, or press Whole map to zoom right out. It steps aside while a panel is open. Turn it on or off under Settings in the Game menu.",
         ]),
         more("Undo, night and seasons", [
-          "Undo (or U) takes back the last thing you built, with all the money back, within two game hours and while it is unused.",
+          "Undo (or U) takes back the last thing you built, with all the money back, within two game hours and while it is unused. It puts back what you bulldozed too, a whole drag at once, for what that brought in.",
           "The map darkens through the evening and town windows light up; turn it off with Night shading in the Game menu.",
           "Each month the land changes with the seasons: snow from December to February, blossom in April, turning leaves in autumn. Turn it off with Seasons in the Game menu to keep it summer.",
         ]),
@@ -1114,7 +1114,7 @@ export class Hud {
               },
               {
                 title: "Undo",
-                text: "Built something in the wrong place? Undo takes back the last thing you built, with all your money back, while it is still unused.",
+                text: "Built something in the wrong place, or bulldozed the wrong thing? Undo takes back the last thing you did, with all your money back for what you built, while it is still unused.",
                 target: () => [this.undoButton],
               },
               {
@@ -1866,7 +1866,10 @@ export class Hud {
     }
     const next = this.world.nextUndo();
     this.undoButton.disabled = next === null;
-    this.undoButton.title = next === null ? "Nothing to undo (U, Ctrl/⌘+Z)" : next.reason ?? `Undo ${next.label}: ${formatMoney(next.cost)} back (U, Ctrl/⌘+Z)`;
+    this.undoButton.title =
+      next === null
+        ? "Nothing to undo (U, Ctrl/⌘+Z)"
+        : next.reason ?? `Undo ${next.label}${next.cost > 0 ? `: ${formatMoney(next.cost)} back` : next.cost < 0 ? `: costs ${formatMoney(-next.cost)}` : ""} (U, Ctrl/⌘+Z)`;
     this.pauseButton.classList.toggle("active", this.ui.paused);
     const { axis, yard } = STATION_TURNS[this.ui.stationTurn]!;
     const axisArrow = axis === "x" ? "↘" : "↙";
