@@ -43,7 +43,7 @@ export function playerStations(world: World): Station[] {
  * over the main line where track crosses it, and changing ends only at a platform end or buffer stop.
  * Tiles merely touching isn't enough, or the step ticks for track the train then can't use.
  */
-function routable(world: World, from: Station, to: Station): boolean {
+export function routable(world: World, from: Station, to: Station): boolean {
   for (const tile of from.tiles) {
     const mask = world.track[tile] ?? 0;
     for (const entry of DIRS) {

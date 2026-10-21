@@ -1,5 +1,6 @@
 import { AlphaFilter, Container, Graphics, Rectangle, type Renderer as PixiRenderer, Text } from "pixi.js";
 import { type Dir, E, N, S, W, bit, edgesOf, opposite } from "../sim/dir";
+import { metalBuyers } from "../sim/buyers";
 import { CARGOES, type Cargo, FACTORY_CATCHMENT, FACTORY_SIZE, type Factory, factoryCargo, stockText } from "../sim/industry";
 import { MODELS } from "../sim/models";
 import { CAR_LENGTH, type Train, WAGON_CAPACITY, pointBehindHead, segPoint } from "../sim/train";
@@ -1115,18 +1116,20 @@ export class Renderer {
       const reach = FACTORY_CATCHMENT;
       outline(f.x - reach, f.y - reach, f.x + FACTORY_SIZE + reach, f.y + FACTORY_SIZE + reach, FACTORY_OUTLINE);
     };
+    const townCatchment = (town: Town) => {
+      outline(town.x - CATCHMENT, town.y - CATCHMENT, town.x + CATCHMENT + 1, town.y + CATCHMENT + 1, TOWN_OUTLINE);
+    };
+    // Where a freight station takes materials from the railway's depot.
+    const depotReach = (depot: Station) => {
+      const xs = depot.tiles.map((t) => t % this.world.width);
+      const ys = depot.tiles.map((t) => Math.floor(t / this.world.width));
+      const r = INTERCHANGE_REACH;
+      outline(Math.min(...xs) - r, Math.min(...ys) - r, Math.max(...xs) + 1 + r, Math.max(...ys) + 1 + r, DEPOT_OUTLINE);
+    };
     if (overlay.showCatchments) {
-      for (const town of this.world.towns) {
-        outline(town.x - CATCHMENT, town.y - CATCHMENT, town.x + CATCHMENT + 1, town.y + CATCHMENT + 1, TOWN_OUTLINE);
-      }
+      for (const town of this.world.towns) townCatchment(town);
       for (const factory of this.world.factories) if (!factory.closed) factoryCatchment(factory);
-      // Where a freight station takes materials from the railway's depot.
-      for (const depot of this.world.depots()) {
-        const xs = depot.tiles.map((t) => t % this.world.width);
-        const ys = depot.tiles.map((t) => Math.floor(t / this.world.width));
-        const r = INTERCHANGE_REACH;
-        outline(Math.min(...xs) - r, Math.min(...ys) - r, Math.max(...xs) + 1 + r, Math.max(...ys) + 1 + r, DEPOT_OUTLINE);
-      }
+      for (const depot of this.world.depots()) depotReach(depot);
     }
     const land = this.landLayer.clear();
     if (overlay.showBusinessLand) {
@@ -1152,6 +1155,15 @@ export class Renderer {
     // A selected factory shows its catchment even when the Station tool is not drawing them all.
     const selected = this.world.factories.find((f) => f.id === overlay.selectedFactoryId);
     if (selected && !selected.closed && !overlay.showCatchments) factoryCatchment(selected);
+    // A steel works, or a yard collecting from it, outlines where its metal sells (see metalBuyers).
+    const yard = overlay.selectedStationId === null ? undefined : this.world.stations.get(overlay.selectedStationId);
+    const works = selected?.kind === "steelWorks" ? selected : yard && this.world.worksOf(yard);
+    if (works && !overlay.showCatchments) {
+      for (const buyer of metalBuyers(this.world, works)) {
+        if (buyer.town) townCatchment(buyer.town);
+        if (buyer.depot) depotReach(buyer.depot);
+      }
+    }
     const plot = this.world.plots.find((p) => p.id === overlay.selectedPlotId);
     if (plot) g.poly(this.tileCorners(plot.tile)).stroke({ width: 2, color: 0xffffff });
     if (overlay.hover !== null) {
