@@ -20,10 +20,13 @@ export type IconName =
   | "money"
   | "flag"
   | "people"
-  | "close";
+  | "close"
+  | "clock"
+  | "rising"
+  | "cargo";
 
-/** Each icon as SVG path data (stroked, round caps and joins). */
-const PATHS: Record<IconName, string[]> = {
+/** Each icon as SVG path data (stroked, round caps and joins); the map's markers draw them too. */
+export const PATHS: Record<IconName, string[]> = {
   select: ["M5 3l13 8-6 1.5L9.5 19z"],
   track: ["M8 3L6 21", "M16 3l2 18", "M6.5 7h11", "M6 12h12", "M5.5 17h13"],
   station: ["M3 21h18", "M5 21V10l7-6 7 6v11", "M9 21v-6h6v6"],
@@ -41,6 +44,9 @@ const PATHS: Record<IconName, string[]> = {
   flag: ["M5 21V4", "M5 4h12l-2 4 2 4H5"],
   people: ["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2", "M5 7a4 4 0 1 0 8 0a4 4 0 1 0-8 0", "M22 21v-2a4 4 0 0 0-3-3.87", "M16 3.13a4 4 0 0 1 0 7.75"],
   close: ["M6 6l12 12", "M18 6L6 18"],
+  clock: ["M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0", "M12 7v5l3 2"],
+  rising: ["M12 20V5", "M5 11l7-7 7 7"],
+  cargo: ["M12 3l8 4.5v9L12 21l-8-4.5v-9z", "M4 7.5l8 4.5 8-4.5", "M12 12v9"],
 };
 
 const SVG_NS = "http://www.w3.org/2000/svg";

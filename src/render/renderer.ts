@@ -4,7 +4,7 @@ import { CARGOES, type Cargo, FACTORY_CATCHMENT, FACTORY_SIZE, type Factory, fac
 import { MODELS } from "../sim/models";
 import { CAR_LENGTH, type Train, WAGON_CAPACITY, pointBehindHead, segPoint } from "../sim/train";
 import { CATCHMENT, INTERCHANGE_REACH, type Station, type Town, type World } from "../sim/world";
-import { type Service, serviceOf } from "../sim/economy";
+import { type MarkerSpot, type MarkerTarget, Markers } from "./markers";
 import { drawBuilding, drawBusiness } from "./buildings";
 import { BUSINESSES, BUSINESS_REACH } from "../sim/business";
 import { NIGHT_TINT, daylight, multiply, skyTint } from "./daylight";
@@ -30,6 +30,8 @@ export interface Overlay {
   selectedStationId: number | null;
   selectedFactoryId: number | null;
   selectedPlotId: number | null;
+  /** Where the pointer rests, or a finger last tapped, in the camera's pixels: a status marker there shows what it means. */
+  pointer: Pt | null;
 }
 
 type Pt = { x: number; y: number };
@@ -157,7 +159,6 @@ const CANOPY_CONCOURSE = 0xc9a66b;
 const CANOPY_POST = 0x4d5862;
 /** Pixels a canopy stands above its platform. */
 const CANOPY_HEIGHT = 14;
-const SERVICE_COLORS: Record<Service, number> = { good: 0x5fd35f, fair: 0xffc04d, poor: 0xff5b4d, none: 0x9aa0a6 };
 /** Pixel height of a car body above the rails. */
 const CAR_HEIGHT = 7;
 /** Freight wagons are open and lower than passenger cars. */
@@ -222,7 +223,7 @@ export class Renderer {
   /** Stockpiled materials; redrawn every frame because stock changes without World.version moving. */
   private readonly materialLayer = new Graphics();
   private readonly overlayLayer = new Graphics();
-  /** Riders waiting on platforms and each town's service dot; redrawn every frame. */
+  /** Riders waiting on platforms; redrawn every frame. */
   private readonly crowdLayer = new Graphics();
   private readonly trainLayer = new Graphics();
   private readonly labelLayer = new Container();
@@ -242,11 +243,17 @@ export class Renderer {
   private stationLabels: Text[] = [];
   /** Stockpile labels under each freight station; their text follows the stock every frame. */
   private stockLabels: Array<{ station: Station; label: Text }> = [];
+  /** What is wrong at towns, stations and factories, as badges by their names. */
+  private readonly markers: Markers;
+  /** Where each status marker goes (keyed `kind:id`), and a count of the times they were placed. */
+  private markerSpots = new Map<string, MarkerSpot>();
+  private markersPlaced = 0;
   /** Brief things on the map: takings rising over stations, above the map and its names. */
   private readonly effects: Effects;
 
   constructor(private readonly world: World) {
     this.effects = new Effects(world);
+    this.markers = new Markers(world);
     this.camera.addChild(
       this.terrainLayer,
       this.stationLayer,
@@ -261,6 +268,7 @@ export class Renderer {
       this.overlayLayer,
       this.trainLayer,
       this.labelLayer,
+      this.markers.layer,
       // Above the names, so a float rising through a station's name can be read.
       this.effects.floats,
       this.previewText,
@@ -392,6 +400,7 @@ export class Renderer {
     const grow = zoom < LABEL_ZOOM ? LABEL_ZOOM / zoom : 1;
     for (const label of this.townLabels) if (label.scale.x !== grow) label.scale.set(grow);
     for (const label of this.stationLabels) label.visible = zoom >= STATION_LABEL_ZOOM;
+    this.markers.update(this.markerSpots, this.markersPlaced, zoom, grow, zoom >= STATION_LABEL_ZOOM, overlay.pointer);
     for (const people of this.peopleLabels) {
       const now = this.world.population(people.town);
       if (now === people.shown) continue;
@@ -403,6 +412,12 @@ export class Renderer {
       if (label.text !== text) label.text = text;
       label.visible = text !== "";
     }
+  }
+
+  /** The town, station or factory whose status marker is at `p`, in the camera's pixels, if any. */
+  markerAt(p: Pt): MarkerTarget | undefined {
+    const zoom = this.camera.scale.x || 1;
+    return this.markers.targetAt(p, zoom < LABEL_ZOOM ? LABEL_ZOOM / zoom : 1);
   }
 
   /**
@@ -437,7 +452,7 @@ export class Renderer {
   picture(pixi: PixiRenderer): HTMLCanvasElement {
     const { x, y } = this.camera.position;
     const scale = this.camera.scale.x;
-    const hidden = [this.overlayLayer, this.landLayer, this.previewText, this.effects.floats, this.effects.sites].filter((d) => d.visible);
+    const hidden = [this.overlayLayer, this.landLayer, this.previewText, this.effects.floats, this.effects.sites, this.markers.tip].filter((d) => d.visible);
     this.camera.position.set(0, 0);
     this.camera.scale.set(1);
     for (const d of hidden) d.visible = false;
@@ -823,6 +838,9 @@ export class Renderer {
     this.peopleLabels = [];
     this.stationLabels = [];
     this.stockLabels = [];
+    // Status markers sit left of station and factory names, and above town names.
+    const spots = new Map<string, MarkerSpot>();
+    const besideName = (label: Text, lift: number): MarkerSpot => ({ x: label.x - label.width / 2 - 12, y: label.y - lift, lift: 0, grows: false });
     for (const factory of this.world.factories) {
       const anchor = toScreen(factory.x + FACTORY_SIZE / 2, factory.y + FACTORY_SIZE / 2);
       const label = new Text({
@@ -834,6 +852,7 @@ export class Renderer {
       label.position.set(anchor.x, anchor.y - 50 - 5 * (factory.level - 1));
       this.labelLayer.addChild(label);
       this.stationLabels.push(label);
+      spots.set(`factory:${factory.id}`, besideName(label, 10));
     }
     const connected = new Set(this.world.goal?.connected ?? []);
     for (const town of this.world.towns) {
@@ -853,6 +872,8 @@ export class Renderer {
       label.position.set(anchor.x, anchor.y - 34);
       this.labelLayer.addChild(label);
       this.townLabels.push(label);
+      // Where the service dot always sat: as high again above the name as the name above the town, rising as the name grows.
+      spots.set(`town:${town.id}`, { x: anchor.x, y: anchor.y - 34, lift: 34, grows: true });
       const people = new Text({
         text: `${this.world.population(town).toLocaleString("en-US")} people`,
         style: { fontFamily: LABEL_FONT, fontSize: 13, fontWeight: "600", fill: 0xe8e8e8, stroke: { color: 0x1b1f24, width: 4 } },
@@ -902,6 +923,7 @@ export class Renderer {
       placed.push({ x0: anchor.x - half, x1: anchor.x + half, y0: anchor.y - rise - tall, y1: anchor.y - rise });
       label.position.set(anchor.x, anchor.y - rise);
       this.labelLayer.addChild(label);
+      spots.set(`station:${station.id}`, besideName(label, 9));
       if (station.kind !== "freight") continue;
       const stock = new Text({
         text: "",
@@ -913,6 +935,8 @@ export class Renderer {
       this.labelLayer.addChild(stock);
       this.stockLabels.push({ station, label: stock });
     }
+    this.markerSpots = spots;
+    this.markersPlaced++;
   }
 
   /** Each plot: its tile inset a little, edged in gold, with a stake at each corner. */
@@ -1031,7 +1055,7 @@ export class Renderer {
    * A canopy over an upgraded station's platform, and riders waiting on a platform as figures, in
    * proportion to how full it is (a full platform shows MAX_FIGURES), coloured by how long the longest
    * has waited: green, then amber, then red as they near giving up, or when some have just given up.
-   * Above each town's name, a dot in the colour of its service.
+   * Each town's service shows in its status marker (see markers.ts), which also says what a crowd means when pointed at.
    */
   private drawCrowds(): void {
     const g = this.crowdLayer.clear();
@@ -1048,13 +1072,18 @@ export class Renderer {
         g.poly(corners.flatMap((p) => [p.x, p.y - CANOPY_HEIGHT])).fill({ color, alpha: 0.85 });
       }
     }
+    const crowds: typeof this.markers.crowds = [];
     for (const station of this.world.stations.values()) {
       if (station.kind !== "passenger" || station.waiting.length === 0) continue;
       const count = this.world.waitingAt(station);
       const figures = Math.min(MAX_FIGURES, Math.ceil((MAX_FIGURES * count) / this.world.waitingRoom(station)));
       const waited = (this.world.time - station.waiting[0]!.since) / this.world.patience(station);
-      const color =
-        waited >= 0.8 || this.effects.recentlyLost(station.id, performance.now()) ? CROWD_LEAVING : waited < 0.5 ? CROWD_CALM : CROWD_RESTLESS;
+      const lost = this.effects.recentlyLost(station.id, performance.now());
+      const color = waited >= 0.8 || lost ? CROWD_LEAVING : waited < 0.5 ? CROWD_CALM : CROWD_RESTLESS;
+      // What the figures mean, for pointing at them: how many wait and how close they are to giving up.
+      const riders = `${count.toLocaleString("en-US")} ${count === 1 ? "rider" : "riders"}`;
+      const mood = lost ? `${riders} waiting; some just gave up` : waited >= 0.8 ? `${riders} waiting, about to give up` : waited < 0.5 ? `${riders} waiting for a train` : `${riders} waiting, growing impatient`;
+      const crowd = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity, text: count >= this.world.waitingRoom(station) ? `${mood}. Platform full` : mood };
       const first = station.tiles[0]!;
       const [x0, y0] = [first % w, Math.floor(first / w)];
       const length = station.tiles.length;
@@ -1067,14 +1096,14 @@ export class Renderer {
         const p = alongViewX ? project(v.x0 + along, v.y0 + across) : project(v.x0 + across, v.y0 + along);
         g.roundRect(p.x - 2.5, p.y - 10, 5, 9, 1.5).fill(color).stroke({ width: 1, color: 0x1b1f24 });
         g.circle(p.x, p.y - 12.5, 2.6).fill(color).stroke({ width: 1, color: 0x1b1f24 });
+        crowd.x0 = Math.min(crowd.x0, p.x - 6);
+        crowd.x1 = Math.max(crowd.x1, p.x + 6);
+        crowd.y0 = Math.min(crowd.y0, p.y - 18);
+        crowd.y1 = Math.max(crowd.y1, p.y + 2);
       }
+      crowds.push(crowd);
     }
-    for (const town of this.world.towns) {
-      if (town.rating === null) continue;
-      const p = toScreen(town.x + 0.5, town.y + 0.5);
-      // Clear above the town's name.
-      g.circle(p.x, p.y - 68, 6).fill(SERVICE_COLORS[serviceOf(town.rating)]).stroke({ width: 2, color: 0x1b1f24 });
-    }
+    this.markers.crowds = crowds;
   }
 
   /** Each signal as a post beside the track with a lamp: red while a train is in the track it guards. */

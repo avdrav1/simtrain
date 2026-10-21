@@ -60,6 +60,8 @@ const PICK_RADIUS = 0.7;
 const TAP_SLOP = 10;
 /** Radians two fingers must twist together to turn the map a quarter turn. */
 const TWIST_TURN = Math.PI / 4;
+/** Real milliseconds a tapped status marker keeps showing what it means. */
+const TAP_TIP_MS = 4000;
 
 export const TOOL_KEYS: Record<string, Tool> = { q: "select", t: "track", s: "station", g: "signal", b: "bulldoze", n: "train", h: "business", l: "land" };
 
@@ -74,6 +76,8 @@ export const STATION_TURNS: ReadonlyArray<{ axis: Axis; yard: Dir }> = [
 /** Turns pointer and keyboard input into camera moves and World commands. */
 export class Controller {
   private hover: { x: number; y: number } | null = null;
+  /** Where the mouse rests, or a finger last tapped (until `until`, real time), in client pixels: a status marker there shows what it means. */
+  private pointer: { x: number; y: number; until: number } | null = null;
   private trackStart: { x: number; y: number } | null = null;
   private bulldozing = false;
   private lastBulldozed = -1;
@@ -116,9 +120,10 @@ export class Controller {
     canvas.addEventListener("pointerdown", (e) => this.onDown(e));
     canvas.addEventListener("pointermove", (e) => this.onMove(e));
     canvas.addEventListener("pointerup", (e) => this.onUp(e));
-    canvas.addEventListener("pointercancel", (e) => this.onCancel(e));
-    canvas.addEventListener("pointerleave", () => {
+    canvas.addEventListener("pointerleave", (e) => {
       this.hover = null;
+      // A finger's tap leaves the canvas as it lifts; its marker's meaning stays up a while.
+      if (e.pointerType === "mouse") this.pointer = null;
     });
     canvas.addEventListener("wheel", (e) => this.onWheel(e), { passive: false });
     window.addEventListener("keydown", (e) => this.onKey(e, true));
@@ -371,12 +376,18 @@ export class Controller {
       selectedStationId: sel?.kind === "station" ? sel.id : null,
       selectedFactoryId: sel?.kind === "factory" ? sel.id : null,
       selectedPlotId: sel?.kind === "plot" ? sel.id : null,
+      pointer: this.pointer && performance.now() < this.pointer.until ? this.localAt(this.pointer.x, this.pointer.y) : null,
     };
   }
 
-  private gridAt(e: PointerEvent | WheelEvent): { x: number; y: number } {
+  /** A point on the screen, in client pixels, in the camera's pixels. */
+  private localAt(clientX: number, clientY: number): { x: number; y: number } {
     const rect = this.canvas.getBoundingClientRect();
-    const local = this.renderer.camera.toLocal({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+    return this.renderer.camera.toLocal({ x: clientX - rect.left, y: clientY - rect.top });
+  }
+
+  private gridAt(e: PointerEvent | WheelEvent): { x: number; y: number } {
+    const local = this.localAt(e.clientX, e.clientY);
     return toGrid(local.x, local.y);
   }
 
@@ -723,6 +734,7 @@ export class Controller {
       return;
     }
     this.hover = this.tileAt(e);
+    this.pointer = { x: e.clientX, y: e.clientY, until: Infinity };
     if (this.bulldozing) this.bulldozeAt(this.hover);
     if (this.buying) this.buyAt(this.hover);
   }
@@ -768,6 +780,14 @@ export class Controller {
   }
 
   private pick(e: PointerEvent): void {
+    // A finger has no hover: a tap on a status marker or a waiting crowd shows what it means for a while.
+    if (e.pointerType !== "mouse") this.pointer = { x: e.clientX, y: e.clientY, until: performance.now() + TAP_TIP_MS };
+    // A status marker floats above the map: tapping it opens what it stands over.
+    const marker = this.renderer.markerAt(this.localAt(e.clientX, e.clientY));
+    if (marker) {
+      this.select(marker);
+      return;
+    }
     const g = this.gridAt(e);
     let best: { id: number; dist: number } | null = null;
     for (const train of this.world.trains) {
