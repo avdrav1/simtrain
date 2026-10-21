@@ -88,6 +88,7 @@ import { MAX_NOTE } from "../telemetry/playtest";
 import type { DaySnapshot } from "../sim/economy";
 import { type Objectives, type Step, type StepAction, objectives, playerStations } from "./objectives";
 import { MAX_SEED, MONEY_PRESETS, type ScenarioChoice, type ScenarioMode, defaultStartYear, parseMoney, parseSeed, scenarioQuery } from "./scenario";
+import { FundsWatch, type FundsWarning, LOW_FUNDS_DAYS, canBorrow } from "../sim/funds";
 
 const TOOLS: Array<{ tool: Tool; label: string; key: string; icon: IconName }> = [
   { tool: "select", label: "Select", key: "Q", icon: "select" },
@@ -265,6 +266,9 @@ export class Hud {
   private wasRed = false;
   /** When the company went bankrupt, as last seen, so that is announced once. */
   private seenBankruptAt: number | null;
+  /** Warns as the money heads for bankruptcy; an in-the-red warning waits here while another card is open. */
+  private readonly fundsWatch: FundsWatch;
+  private fundsPending: FundsWarning | null = null;
   /** The tab last picked in each kind of panel. */
   private readonly panelTabs = new Map<string, string>();
   /** The tool picked last frame, to notice a tool being picked for the first time. */
@@ -498,6 +502,7 @@ export class Hud {
     this.coach = new Coach(root);
     this.seenGoalStatus = world.goal?.status ?? null;
     this.seenBankruptAt = world.bankruptAt;
+    this.fundsWatch = new FundsWatch(world);
     this.seenYears = world.years.length;
     this.seenRunStatus = world.run?.status ?? null;
     this.seenNews = world.news.at(-1)?.id ?? 0;
@@ -1612,6 +1617,47 @@ export class Hud {
     );
   }
 
+  /**
+   * The warnings on the way to bankruptcy, once each time the money crosses into trouble: a toast as
+   * cash falls below LOW_FUNDS_DAYS of bills, and a card when a midnight leaves the company in the red
+   * with one more to go (held back while another card is open).
+   */
+  private warnFunds(): void {
+    const warning = this.fundsWatch.check(this.world);
+    if (warning?.kind === "low") {
+      this.controller.sound.play("error");
+      const remedy = canBorrow(this.world) ? "Tap your money to borrow." : "Two midnights in a row in the red and the company is bankrupt.";
+      this.toast(`Money is running low: less than ${LOW_FUNDS_DAYS} days of bills left. ${biggestBill(warning)}${remedy}`, "error");
+    } else if (warning) this.fundsPending = warning;
+    if (!this.fundsPending || !this.modal.hidden) return;
+    const pending = this.fundsPending;
+    this.fundsPending = null;
+    if (this.world.bankruptAt !== null || this.world.redMidnights === 0) return;
+    const wasPaused = this.ui.paused;
+    const money = this.world.money ?? 0;
+    this.controller.sound.play("error");
+    this.openModal(
+      "In the red",
+      [
+        `${money < 0 ? `The company is ${formatMoney(-money)} in the red after midnight.` : "The company ended the day in the red."} If it is still in the red at the next midnight, it goes bankrupt.`,
+        `${biggestBill(pending)}Bills come to ${formatMoney(pending.bills.total)} a day in all.`,
+        canBorrow(this.world)
+          ? `Borrow from Finances to get back above zero: ${formatMoney(LOAN_STEP)} at a time, at ${LOAN_INTEREST_PER_DAY * 100}% interest a day.`
+          : `You have borrowed all you can (${formatMoney(LOAN_LIMIT)}): bring in fares and freight before midnight, or bulldoze track you don't need, which gives back half its cost and ends its upkeep.`,
+      ],
+      [
+        el("button", { onclick: () => this.closeModal(!wasPaused) }, ["Carry on"]),
+        el("button", {
+          className: "primary",
+          onclick: () => {
+            this.closeModal(!wasPaused);
+            this.controller.select({ kind: "finances", id: 0 });
+          },
+        }, ["Open Finances"]),
+      ],
+    );
+  }
+
   private showEnd(status: GoalStatus): void {
     this.controller.sound.play(status === "won" ? "won" : "lost");
     const goal = this.world.goal!;
@@ -1916,10 +1962,14 @@ export class Hud {
     const unlimited = this.world.unlimitedMoney;
     this.funds.textContent = money === null ? "" : `${formatMoney(money)}${this.world.loan > 0 ? ` · owe ${formatMoney(this.world.loan)}` : ""}${unlimited ? " ∞" : ""}`;
     this.funds.hidden = money === null;
+    const low = money !== null && money >= 0 && this.fundsWatch.low(this.world);
     this.funds.title = unlimited
       ? "Unlimited money (cheat): nothing is refused and you can't go bankrupt. Tap for your finances"
-      : "Cash in hand: tap for your finances";
+      : low
+        ? `Cash in hand, running low: less than ${LOW_FUNDS_DAYS} days of bills. Tap for your finances`
+        : "Cash in hand: tap for your finances";
     this.funds.classList.toggle("red", money !== null && money < 0 && !unlimited);
+    this.funds.classList.toggle("low", low);
     const people = this.world.towns.reduce((sum, t) => sum + this.world.population(t), 0);
     const hours = this.world.populationHours;
     const shown = `${people}:${hours.at(-1)?.hour}`;
@@ -2064,6 +2114,7 @@ export class Hud {
         this.showBankrupt();
       }
     }
+    this.warnFunds();
 
     for (const train of this.world.trains) {
       const until = train.brokenUntil;
@@ -3808,6 +3859,12 @@ export class Hud {
 /** " Your best: $4,200,000." after a run's description, or nothing before the first. */
 function bestText(best: number | null): string {
   return best === null ? "" : ` Your best: ${formatMoney(best)}.`;
+}
+
+/** "Biggest cost: track upkeep, $30,000 a day. " for a money warning, or nothing when there are no bills. */
+function biggestBill(warning: FundsWarning): string {
+  const top = warning.bills.bills[0];
+  return top ? `Biggest cost: ${top.label}, ${formatMoney(top.amount)} a day. ` : "";
 }
 
 /** "Prices: 59% of list in 1875, 55% in 1876…": the price level, for Finances. */

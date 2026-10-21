@@ -3134,6 +3134,44 @@ export class World implements TrainWorld {
     endEvents(this, at);
   }
 
+  /**
+   * The upkeep the next midnight charges for the player's track as it stands (bridges, tunnels and
+   * the marsh extra included), stations with their upgrades, and land: list dollars by kind, to be
+   * multiplied by the card modifier and the price level of the year at game time `at`.
+   */
+  upkeepDue(at = this.time): { track: number; stations: number; land: number; modifier: number; level: number } {
+    let trackTiles = 0;
+    let bridgeTiles = 0;
+    let ironBridgeTiles = 0;
+    let tunnelTiles = 0;
+    let marshTiles = 0;
+    for (let t = 0; t < this.track.length; t++) {
+      if (this.track[t] === 0 || this.mainLine.has(t)) continue;
+      if (this.terrain[t] === "water") {
+        if (this.ironRails.has(t)) ironBridgeTiles++;
+        else bridgeTiles++;
+      } else if (this.terrain[t] === "mountain") tunnelTiles++;
+      else trackTiles++;
+      if (this.terrain[t] === "marsh") marshTiles++;
+    }
+    // Each station's upkeep, and the extra for its upgrade.
+    const stations = [...this.stations.values()]
+      .filter((s) => !this.onMainLine(s))
+      .reduce((sum, s) => sum + UPKEEP_PER_STATION + (s.level > 0 ? STATION_UPGRADES[s.level - 1]!.upkeep : 0), 0);
+    return {
+      track:
+        trackTiles * UPKEEP_PER_TRACK_TILE +
+        bridgeTiles * UPKEEP_PER_BRIDGE_TILE +
+        ironBridgeTiles * UPKEEP_PER_BRIDGE_TILE * IRON_BRIDGE_UPKEEP +
+        tunnelTiles * UPKEEP_PER_TUNNEL_TILE +
+        marshTiles * UPKEEP_MARSH_EXTRA,
+      stations,
+      land: this.plots.length * UPKEEP_PER_PLOT,
+      modifier: this.mods().upkeep,
+      level: priceLevel(this.calendarYear(at)),
+    };
+  }
+
   /** At midnight: people move between linked towns, upkeep and interest are paid, the day's books close, and a company in the red too long goes bankrupt. */
   private closeDay(at: number): void {
     for (const town of this.towns) {
@@ -3184,40 +3222,9 @@ export class World implements TrainWorld {
         this.charge("upkeep", cost);
         this.announce(`Relaid ${relaid} tiles of worn iron rail in ${relayKind}: ${formatDollars(cost)}`, "info");
       }
-      let trackTiles = 0;
-      let bridgeTiles = 0;
-      let ironBridgeTiles = 0;
-      let tunnelTiles = 0;
-      let marshTiles = 0;
-      for (let t = 0; t < this.track.length; t++) {
-        if (this.track[t] === 0 || this.mainLine.has(t)) continue;
-        if (this.terrain[t] === "water") {
-          if (this.ironRails.has(t)) ironBridgeTiles++;
-          else bridgeTiles++;
-        } else if (this.terrain[t] === "mountain") tunnelTiles++;
-        else trackTiles++;
-        if (this.terrain[t] === "marsh") marshTiles++;
-      }
-      // Each station's upkeep, and the extra for its upgrade.
-      const stationUpkeep = [...this.stations.values()]
-        .filter((s) => !this.onMainLine(s))
-        .reduce((sum, s) => sum + UPKEEP_PER_STATION + (s.level > 0 ? STATION_UPGRADES[s.level - 1]!.upkeep : 0), 0);
       // At the prices of the day being closed: December's are last year's.
-      const level = priceLevel(this.calendarYear(at - 1));
-      this.charge(
-        "upkeep",
-        Math.round(
-          (trackTiles * UPKEEP_PER_TRACK_TILE +
-            bridgeTiles * UPKEEP_PER_BRIDGE_TILE +
-            ironBridgeTiles * UPKEEP_PER_BRIDGE_TILE * IRON_BRIDGE_UPKEEP +
-            tunnelTiles * UPKEEP_PER_TUNNEL_TILE +
-            marshTiles * UPKEEP_MARSH_EXTRA +
-            stationUpkeep +
-            this.plots.length * UPKEEP_PER_PLOT) *
-            this.mods().upkeep *
-            level,
-        ),
-      );
+      const due = this.upkeepDue(at - 1);
+      this.charge("upkeep", Math.round((due.track + due.stations + due.land) * due.modifier * due.level));
       this.charge("interest", Math.ceil(this.loan * LOAN_INTEREST_PER_DAY));
     }
     this.history.push({

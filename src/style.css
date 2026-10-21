@@ -1388,6 +1388,11 @@ button.primary:hover {
   color: var(--bad);
 }
 
+/* Under two days of bills in hand (see src/sim/funds.ts). */
+.toolbar .funds.low {
+  color: var(--warn);
+}
+
 .panel table.ledger {
   width: 100%;
   border-collapse: collapse;
