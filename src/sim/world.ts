@@ -2502,7 +2502,10 @@ export class World implements TrainWorld {
     return fail(reason);
   }
 
-  /** Replaces a train's timetable and sends it towards the first stop. */
+  /**
+   * Replaces a train's timetable. A train keeps heading for (or standing at) the stop it was at if
+   * the new timetable still calls there, else it heads for the first stop.
+   */
   setTimetable(trainId: number, stops: readonly StopInput[]): Result {
     const train = this.trains.find((t) => t.id === trainId);
     if (!train) return fail("No such train");
@@ -2540,13 +2543,17 @@ export class World implements TrainWorld {
         return fail(`Trains fill up off the map at ${station.name}; it takes no Load or Unload`);
       }
     }
+    // An edit doesn't turn a train back mid-run: after adding a stop or changing a dwell it carries on
+    // where it was going, so a run under way (to another town, say) still counts for the goal.
+    const heading = train.stops[train.stopIndex]?.stationId;
     train.stops = stops.map((s) => ({
       stationId: s.stationId,
       dwell: s.dwell,
       departures: [...new Set(s.departures)].sort((a, b) => a - b),
       freight: s.freight ?? "none",
     }));
-    train.stopIndex = 0;
+    const kept = train.stops[train.stopIndex]?.stationId === heading ? train.stopIndex : train.stops.findIndex((s) => s.stationId === heading);
+    train.stopIndex = Math.max(0, kept);
     // A train off the map picks its route when it comes back.
     if (train.status !== "away") planRoute(this, train);
     this.version++;
