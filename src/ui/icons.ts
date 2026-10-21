@@ -23,7 +23,8 @@ export type IconName =
   | "close"
   | "clock"
   | "rising"
-  | "cargo";
+  | "cargo"
+  | "lock";
 
 /** Each icon as SVG path data (stroked, round caps and joins); the map's markers draw them too. */
 export const PATHS: Record<IconName, string[]> = {
@@ -47,6 +48,7 @@ export const PATHS: Record<IconName, string[]> = {
   clock: ["M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0", "M12 7v5l3 2"],
   rising: ["M12 20V5", "M5 11l7-7 7 7"],
   cargo: ["M12 3l8 4.5v9L12 21l-8-4.5v-9z", "M4 7.5l8 4.5 8-4.5", "M12 12v9"],
+  lock: ["M6 11h12v10H6z", "M8.5 11V7.5a3.5 3.5 0 0 1 7 0V11"],
 };
 
 const SVG_NS = "http://www.w3.org/2000/svg";

@@ -1,16 +1,25 @@
 /**
  * The campaign: a run of goal maps, each harder than the last, on fixed seeds so every player gets the
- * same maps. Each win earns up to three stars (campaignStars); progress is kept by the HUD.
+ * same maps. Each win earns up to three stars (campaignStars); progress is kept by the HUD. Missions
+ * (mission.ts) are built here too, and so is what a map lets the player use (offers).
  */
-import { DEFAULT_SCENARIO, type ScenarioConfig, createScenario } from "./scenario";
+import { MISSIONS, type MissionId } from "./mission";
+import { DEFAULT_SCENARIO, type ScenarioConfig, createMap, createScenario } from "./scenario";
 import { MINUTES_PER_DAY } from "./time";
 import type { World } from "./world";
+
+/** The tools on the bar: "train" is the Trains list, where trains are bought, and the mode that puts one on a station. */
+export type Tool = "select" | "track" | "station" | "signal" | "business" | "land" | "bulldoze" | "train";
+/** What a map can keep back until it is taught: a tool, or borrowing from Finances. */
+export type Feature = Tool | "loan";
 
 export interface Level {
   name: string;
   blurb: string;
   seed: number;
   config: ScenarioConfig;
+  /** What the map offers; absent, everything. */
+  features?: readonly Feature[];
 }
 
 const level = (name: string, blurb: string, seed: number, config: Partial<ScenarioConfig>): Level => ({
@@ -39,6 +48,33 @@ export function createCampaignLevel(index: number): World {
   const world = createScenario(lvl.seed, lvl.config);
   world.campaign = { level: index };
   return world;
+}
+
+/** A mission's map, with its money and its goal of making steel by the deadline. */
+export function createMission(id: MissionId): World {
+  const mission = MISSIONS[id];
+  const world = createMap(mission.seed, mission.config);
+  world.mission = id;
+  world.money = mission.funds;
+  world.goal = {
+    deadlineDay: mission.config.deadlineDay,
+    startingFunds: mission.funds,
+    status: "playing",
+    connected: [],
+    endedAt: null,
+    bankrupt: false,
+    steel: { target: mission.steel, made: 0 },
+  };
+  return world;
+}
+
+/**
+ * Whether this map lets the player use `feature`: a mission or campaign map that lists what it
+ * offers keeps the rest back, for the whole game; every other game offers everything.
+ */
+export function offers(world: World, feature: Feature): boolean {
+  const list = world.mission ? MISSIONS[world.mission].features : world.campaign ? CAMPAIGN[world.campaign.level]?.features : undefined;
+  return !list || list.includes(feature);
 }
 
 /**

@@ -7,13 +7,13 @@ import { TESTER_PATTERN } from "./playtest";
  */
 
 export const EVENT_NAMES = [
-  /** The page loaded a game: new, resumed (under the start menu), campaign or showcase, or "menu" for the start menu with no saved game. */
+  /** The page loaded a game: new, resumed (under the start menu), campaign, mission or showcase, or "menu" for the start menu with no saved game. */
   "session_start",
   /** The opening tour closed, at the end or skipped part way. */
   "tour_end",
-  /** A checklist step was ticked off. */
+  /** A checklist step, or a mission's tip ("steel-…"), was ticked off. */
   "step_done",
-  /** The connect goal was won or lost. */
+  /** The goal was won or lost: connecting the towns, or a mission's. */
   "goal_end",
   /** Bankrupt with no goal in play (a showcase, or after winning). */
   "bankrupt",

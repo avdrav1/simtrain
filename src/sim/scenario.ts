@@ -961,6 +961,22 @@ export function createScenario(seed: number, config: ScenarioConfig = DEFAULT_SC
   throw new Error(`could not generate a winnable map from seed ${seed}`);
 }
 
+/**
+ * A map laid out as a new game's is (towns, factories, the steel industry and the main line) with no
+ * goal and no money yet: for a mission, which sets its own (see mission.ts). The same seed always
+ * gives the same map.
+ */
+export function createMap(seed: number, config: ScenarioConfig): World {
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    const world = layOut(seed + attempt * 7919, config);
+    if (!world) continue;
+    world.clearUndo();
+    world.beginRecords();
+    return world;
+  }
+  throw new Error(`could not lay out a map from seed ${seed}`);
+}
+
 /** A tile on the grid as [x, y]. */
 function xy(world: World, t: number): [number, number] {
   return [t % world.width, Math.floor(t / world.width)];

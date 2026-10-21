@@ -1,4 +1,5 @@
 import { type Dir, DIRS, E, N, S, W, bit, dirBetween, dx, dy, edgesOf, opposite } from "./dir";
+import type { MissionId } from "./mission";
 import { type FactoryKind, CARGO_INFO, STANDS_IN, stockTotal } from "./industry";
 import {
   freightPay,
@@ -439,12 +440,17 @@ export interface Goal {
   deadlineDay: number;
   startingFunds: number;
   status: GoalStatus;
-  /** Ids of towns a train has run to or from, sorted. */
+  /** Ids of towns a train has run to or from, sorted. Not kept on a mission, whose goal is something else. */
   connected: number[];
   /** Game time the goal was won or lost. */
   endedAt: number | null;
   /** Lost by going bankrupt rather than by running out of time. */
   bankrupt: boolean;
+  /**
+   * A mission's goal of making steel: tonnes to make, and made so far (counted as the works make it into
+   * a yard; what a full yard loses doesn't count). Absent: the goal is to connect every town.
+   */
+  steel?: { target: number; made: number };
 }
 
 /** Something the player should hear about: a town's request made, met or missed, or a happening on the map. */
@@ -575,6 +581,8 @@ export class World implements TrainWorld {
   goal: Goal | null = null;
   /** Which campaign map this is, if it is one (src/sim/campaign.ts). */
   campaign: { level: number } | null = null;
+  /** Which mission this is, if it is one (src/sim/mission.ts). */
+  mission: MissionId | null = null;
   /** The run this game is, if it is one (src/sim/cards.ts). */
   run: Run | null = null;
   /** What towns have asked for and not yet had or missed (see requests.ts). */
@@ -2579,14 +2587,26 @@ export class World implements TrainWorld {
 
   private markConnected(townId: number): void {
     const goal = this.goal;
-    if (!goal || goal.status !== "playing" || goal.connected.includes(townId)) return;
+    if (!goal || goal.status !== "playing" || goal.steel || goal.connected.includes(townId)) return;
     goal.connected = [...goal.connected, townId].sort((a, b) => a - b);
-    if (goal.connected.length === this.towns.length) {
-      goal.status = "won";
-      goal.endedAt = this.time;
-      // With the goal won, the rest of the year has targets of its own.
-      this.setYearTargets();
-    }
+    if (goal.connected.length === this.towns.length) this.winGoal();
+    this.version++;
+  }
+
+  /** The goal is won: from now the rest of the year has targets of its own. */
+  private winGoal(): void {
+    const goal = this.goal!;
+    goal.status = "won";
+    goal.endedAt = this.time;
+    this.setYearTargets();
+  }
+
+  /** Counts steel the works have made into their yards towards a mission's goal, and wins it once there is enough. */
+  private countSteel(tonnes: number): void {
+    const steel = this.goal?.steel;
+    if (!steel || this.goal!.status !== "playing" || tonnes <= 0) return;
+    steel.made += tonnes;
+    if (steel.made >= steel.target) this.winGoal();
     this.version++;
   }
 
@@ -3507,7 +3527,8 @@ export class World implements TrainWorld {
     for (const factory of this.factories) {
       const cargo = factoryCargo(factory, this);
       const yards = [...this.stations.values()].filter((s) => s.factoryId === factory.id);
-      let output = factory.kind === "steelWorks" ? this.smelt(factory, yards) : factoryOutput(this, factory);
+      const made = factory.kind === "steelWorks" ? this.smelt(factory, yards) : factoryOutput(this, factory);
+      let output = made;
       factory.madeToday += output;
       let open = yards.filter((s) => s.stock[cargo] < STOCKPILE_CAPACITY);
       while (output > 0 && open.length > 0) {
@@ -3523,6 +3544,7 @@ export class World implements TrainWorld {
       }
       // With nowhere to put it, output isn't piling up unused: there is no line to keep up with.
       if (yards.length > 0) factory.lostToday += output;
+      if (cargo === "steel") this.countSteel(made - output);
     }
   }
 
