@@ -26,6 +26,7 @@ export function rememberStart(query: string, world: World): void {
 export function restartQuery(world: World): string | null {
   if (!world.goal || world.run) return null;
   if (world.campaign) return scenarioQuery({ mode: "campaign", seed: null, money: "free", level: world.campaign.level, cheat: world.unlimitedMoney }, () => 0);
+  if (world.mission) return scenarioQuery({ mode: "mission", seed: null, money: "free" }, () => 0);
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? "null") as { query?: unknown; map?: unknown; year?: unknown } | null;
     if (raw && typeof raw.query === "string" && raw.map === mapSalt(world) && raw.year === world.startYear) return raw.query;

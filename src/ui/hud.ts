@@ -6,6 +6,8 @@ import {
   FACTORY_MAX_LEVEL,
   FACTORY_OUTPUT,
   FACTORY_SHRINK_DAYS,
+  FACTORY_SIZE,
+  type Factory,
   OFF_MAP_MINUTES,
   STOCKPILE_CAPACITY,
   factoryCargo,
@@ -31,7 +33,7 @@ import {
 } from "../sim/world";
 import { COACH_RIDERS, eventTitle, eventUntil, factoryOutput } from "../sim/events";
 import { CONTRACT_FORFEIT, inBusiness, requestProgress, requestTerms, requestTitle } from "../sim/requests";
-import { type Controller, STATION_TURNS, type Tool, type UiState } from "./controller";
+import { type Controller, STATION_TURNS, type UiState } from "./controller";
 import { formatMoney } from "./format";
 import {
   FREIGHT_BASE,
@@ -67,7 +69,8 @@ import { type Series, chart, compact } from "./chart";
 import { Overview } from "./overview";
 import { ageYears, reliability, wearFactor } from "../sim/wear";
 import { CARDS, HEAT_TARGETS, KIND_LABEL, RUN_TARGETS_NEEDED, RUN_YEARS, combosOf } from "../sim/cards";
-import { CAMPAIGN, STAR_FUNDS_SHARE, campaignStars } from "../sim/campaign";
+import { CAMPAIGN, STAR_FUNDS_SHARE, type Tool, campaignStars, offers } from "../sim/campaign";
+import { MISSIONS, MISSION_KEEP_SHARE, missionStars } from "../sim/mission";
 import {
   bestRunScore,
   campaignProgress,
@@ -88,7 +91,8 @@ import { dailyShareText, ordinal } from "./daily";
 import { telemetry } from "../telemetry/client";
 import { MAX_NOTE } from "../telemetry/playtest";
 import type { DaySnapshot } from "../sim/economy";
-import { type Objectives, type Step, type StepAction, objectives, playerStations } from "./objectives";
+import { type Objectives, type Step, type StepAction, objectives, playerStations, routable } from "./objectives";
+import { type Tip, type TipId, steelLesson } from "./lesson";
 import { MAX_SEED, MONEY_PRESETS, type ScenarioChoice, type ScenarioMode, defaultStartYear, parseMoney, parseSeed, scenarioQuery } from "./scenario";
 import { nextMapQuery, restartQuery } from "./restart";
 import { FundsWatch, type FundsWarning, LOW_FUNDS_DAYS, canBorrow } from "../sim/funds";
@@ -119,8 +123,8 @@ const SERVICE_LABEL: Record<Service, string> = {
 const GUIDE_FOLDED_KEY = "simtrain.guide.folded";
 /** Set once the player has finished or skipped the tour, so later new games only get a short welcome. */
 const TOUR_SEEN_KEY = "simtrain.tour.seen";
-/** The first game's three stops, the one-card welcome for later games, or the full look round from the Game menu. */
-type TourKind = "first" | "welcome" | "full";
+/** The first game's three stops, the one-card welcome for later games, a mission's own card, or the full look round from the Game menu. */
+type TourKind = "first" | "welcome" | "mission" | "full";
 /** Set once the player has been shown, or found for themselves, the faster speeds. */
 const SPEED_TIP_KEY = "simtrain.tip.speed";
 /** The speed tip shows after this long without a key or a touch, at 1× with a train on the move. */
@@ -247,6 +251,11 @@ export class Hud {
   private doneSteps: Set<string> | null = null;
   /** The checklist as last worked out, for the in-play pointer. */
   private obj: Objectives | null = null;
+  /** On a mission: the lesson's tip at hand, for the panel and the pointer, and the tips done so far (null until the first look). */
+  private tip: Tip | null = null;
+  private tipsDone: Set<TipId> | null = null;
+  /** On a mission, while the tip at hand is the freight train: a mine's station no track joins to the works' yet, for the pointer. */
+  private looseMine: Station | null = null;
   /** The checklist's cheapest link, worked out once per set of served towns (pricing routes is too slow for every frame). */
   private linkFor: { key: string; pair: [Town, Town] | null } | null = null;
   /** The pointer text a hidden map spot was last revealed for: each target is revealed once, so it never fights the player's own panning. */
@@ -323,22 +332,25 @@ export class Hud {
     toolbar.append(build, time, company);
     this.fitBar(toolbar, [build, time, company]);
     const tools = el("div", { className: "tools" });
-    for (const { tool, label, key, icon: name } of TOOLS) {
-      const button = el("button", { className: "tool", title: `${label} (${key})`, onclick: () => controller.setTool(tool) }, [
-        icon(name),
-        el("span", { className: "label" }, [label]),
-        el("kbd", {}, [key]),
-      ]);
-      this.toolButtons.set(tool, button);
+    /** A tool button, or, where this map keeps the tool back, a dimmed one with a padlock that only says so. */
+    const toolButton = (tool: Tool, label: string, key: string, name: IconName, title: string, pick: () => void) => {
+      const locked = !offers(world, tool);
+      const button = el("button", {
+        className: locked ? "tool locked" : "tool",
+        title: locked ? `${label}: not on this map` : title,
+        onclick: () => (locked ? controller.say(`${label} isn't on this map`) : pick()),
+      }, [icon(locked ? "lock" : name), el("span", { className: "label" }, [label]), el("kbd", {}, [key])]);
+      if (locked) button.setAttribute("aria-disabled", "true");
       tools.append(button);
+      return button;
+    };
+    for (const { tool, label, key, icon: name } of TOOLS) {
+      this.toolButtons.set(tool, toolButton(tool, label, key, name, `${label} (${key})`, () => controller.setTool(tool)));
     }
     // Managing trains is apart from buying them: Trains lists yours, and buying is a button in the list.
-    this.trainsButton = el("button", {
-      className: "tool",
-      title: "Your trains (N): find one, or buy another",
-      onclick: () => controller.select(ui.selection?.kind === "trains" ? null : { kind: "trains", id: 0 }),
-    }, [icon("train"), el("span", { className: "label" }, ["Trains"]), el("kbd", {}, ["N"])]);
-    tools.append(this.trainsButton);
+    this.trainsButton = toolButton("train", "Trains", "N", "train", "Your trains (N): find one, or buy another", () =>
+      controller.select(ui.selection?.kind === "trains" ? null : { kind: "trains", id: 0 }),
+    );
     build.append(tools);
     this.turnButton = el("button", {
       title: "Station direction (R)",
@@ -415,7 +427,9 @@ export class Hud {
     this.peopleChip = el("button", { className: "people", onclick: () => controller.select({ kind: "population", id: 0 }) }, [icon("people"), this.peopleCount]);
     this.goalChip = el("button", {
       className: "goal",
-      title: "Towns connected, and time left before the deadline: tap to show or hide the goal checklist",
+      title: world.goal?.steel
+        ? "Steel made, and time left before the deadline: tap to show or hide the goal"
+        : "Towns connected, and time left before the deadline: tap to show or hide the goal checklist",
       onclick: () => this.foldGuide(!this.guideFolded),
     });
     time.append(this.clock);
@@ -610,7 +624,10 @@ export class Hud {
     const key = `${this.world.version}:${targets?.year ?? 0}`;
     if (this.guideKey !== key) {
       this.guideKey = key;
-      if (goal) {
+      if (goal?.steel) {
+        this.obj = null;
+        this.buildMissionGuide();
+      } else if (goal) {
         const obj = objectives(this.world);
         this.obj = obj;
         this.announce(obj);
@@ -864,6 +881,161 @@ export class Hud {
     if (query) this.actions.start(query);
   }
 
+  /** "Make 300 t of steel by the end of May 1884, on the $400,000 you start with." */
+  private missionGoal(): string {
+    const goal = this.world.goal!;
+    return `Make ${goal.steel!.target} t of steel by the end of ${this.world.dayName(goal.deadlineDay)}, on the ${formatMoney(goal.startingFunds)} you start with.`;
+  }
+
+  /** "2 months, 5 h left": a game day is a month. */
+  private timeLeft(): string {
+    const left = Math.max(0, this.world.deadline! - this.world.time);
+    const months = Math.floor(left / MINUTES_PER_DAY);
+    const hours = Math.floor((left % MINUTES_PER_DAY) / 60);
+    return `${months > 0 ? `${months} month${months === 1 ? "" : "s"}, ` : ""}${hours} h left`;
+  }
+
+  /**
+   * A mission's goal panel: the goal as one sentence and how far it has got (steel made, money, time
+   * left), the lesson's tip while one is needed, and the stars, which ask only for what the map teaches.
+   */
+  private buildMissionGuide(): void {
+    const world = this.world;
+    const goal = world.goal!;
+    const steel = goal.steel!;
+    this.guide.replaceChildren(this.guideHeader(world.mission ? MISSIONS[world.mission].name : "Goal: make steel", () => `${steel.made}/${steel.target} t`));
+    this.guide.classList.toggle("folded", this.guideFolded);
+    this.tip = goal.status === "playing" ? this.currentTip() : null;
+    const yards = [...world.stations.values()].filter((s) => s.kind === "freight" && s.factoryId !== null);
+    const worksYards = yards.filter((s) => world.worksOf(s));
+    this.looseMine =
+      this.tip?.id === "train" ? (yards.find((s) => !world.worksOf(s) && !worksYards.some((w) => routable(world, s, w))) ?? null) : null;
+    if (this.guideFolded) return;
+
+    const fill = el("span");
+    fill.style.width = `${Math.min(100, (steel.made / steel.target) * 100)}%`;
+    const money = el("p", { className: "mission-row" });
+    const time = el("p", { className: "mission-row" });
+    const body: HTMLElement[] = [
+      el("p", { className: "mission-goal" }, [this.missionGoal()]),
+      el("div", { className: "meter" }, [fill]),
+      el("p", { className: "mission-row" }, [el("strong", {}, [`${steel.made} of ${steel.target} t`]), " of steel made"]),
+      money,
+      ...(goal.status === "playing" ? [time] : []),
+      el("p", { className: "guide-note" }, [
+        "Steel counts the hour the works make it, from the coal and iron ore in their yard. Borrowing isn't on this map, and two midnights in a row in the red is bankruptcy.",
+      ]),
+    ];
+    const tip = this.tip;
+    if (tip) body.push(el("div", { className: "mission-tip" }, [el("strong", {}, [tip.title]), el("p", {}, [tip.text])]));
+    if (goal.status === "won") body.push(el("p", { className: "mission-end won" }, ["Steel made! The map is yours to keep building."]));
+    if (goal.status === "lost") {
+      const why = goal.bankrupt ? "The company went bankrupt" : "Time ran out";
+      body.push(
+        el("p", { className: "mission-end lost" }, [`${why} with ${steel.made} of ${steel.target} t made. Try this map again, or keep playing it without a goal.`]),
+        el("p", {}, [el("button", { className: "primary", onclick: () => this.actions.restart(true) }, ["Try this map again"])]),
+      );
+    }
+    const stars = missionStars(world);
+    const star = (met: boolean, text: string) => el("li", { className: met ? "met" : "" }, [`${met ? "★" : "☆"} ${text}`]);
+    body.push(
+      el("div", { className: "guide-head sub" }, [el("strong", {}, ["Stars"])]),
+      el("ul", { className: "star-list" }, [
+        star(goal.status === "won", `Make ${steel.target} t of steel in time`),
+        star(stars.early, `A month to spare: done by the end of ${world.dayName(goal.deadlineDay - 1)}`),
+        star(stars.kept, `${formatMoney(Math.round(goal.startingFunds * MISSION_KEEP_SHARE))} or more still in hand`),
+      ]),
+    );
+    this.guide.append(...body);
+    const year = world.yearTargets;
+    let targetsLive: (() => void) | null = null;
+    if (year && goal.status !== "playing") {
+      const { list, live } = this.targetsList();
+      targetsLive = live;
+      this.guide.append(el("div", { className: "guide-head sub" }, [el("strong", {}, [`${world.startYear + year.year - 1} targets`])]), list);
+    }
+    const business = this.businessLists();
+    const help = el("button", { className: "link", onclick: () => this.showIntro() }, ["How to play"]);
+    // Lost, the line above offers it already.
+    const restart = goal.status === "lost" ? [] : [" · ", el("button", { className: "link", onclick: () => this.actions.restart(true) }, ["Restart this map"])];
+    this.guide.append(...business.nodes, el("div", { className: "guide-foot" }, [help, ...restart]));
+    this.guideLive = () => {
+      const cash = `${formatMoney(world.money ?? 0)} in hand`;
+      if (money.textContent !== cash) money.textContent = cash;
+      money.classList.toggle("red", (world.money ?? 0) < 0);
+      const left = this.timeLeft();
+      if (time.textContent !== left) time.textContent = left;
+      targetsLive?.();
+      business.live();
+    };
+  }
+
+  /**
+   * The lesson's tip at hand: the first that matters and isn't done. A tip done once never comes
+   * back, even if what it asked for is taken away; each is ticked off with a word as it is done.
+   */
+  private currentTip(): Tip | null {
+    const tips = steelLesson(this.world);
+    const first = this.tipsDone === null;
+    const done = (this.tipsDone ??= new Set());
+    for (const tip of tips) {
+      if (!tip.done || done.has(tip.id)) continue;
+      done.add(tip.id);
+      if (first) continue;
+      telemetry.track("step_done", { step: `steel-${tip.id}`, minutes: Math.round(this.world.time) });
+      this.controller.sound.play("step");
+      this.controller.say(`✓ ${tip.title}`);
+    }
+    return tips.find((t) => t.relevant && !done.has(t.id)) ?? null;
+  }
+
+  /** Where the in-play pointer goes on a mission: the control or the spot on the map the tip at hand is about, or Resume once a train has stops. */
+  private missionPointer(): { target: Target; text: string } | null {
+    const tip = this.tip;
+    const world = this.world;
+    if (!tip) return this.ui.paused && world.trains.some((t) => !t.railway && t.stops.length > 0) ? { target: [this.pauseButton], text: "Press Resume to start the clock" } : null;
+    const tap = TOUCH ? "Tap" : "Click";
+    const at = (f: Factory) => this.controller.screenPoint(f.x + FACTORY_SIZE / 2, f.y + FACTORY_SIZE / 2);
+    const steelFactories = world.factories.filter((f) => !f.closed && ["steel", "coal", "ore"].includes(factoryCargo(f, world)));
+    switch (tip.id) {
+      case "stations": {
+        if (this.ui.tool !== "station") return { target: [this.toolButtons.get("station")!], text: "Pick Station" };
+        if (this.ui.stationKind !== "freight") return { target: [this.stationKindSelect], text: "Choose Freight station" };
+        const collected = new Set([...world.stations.values()].map((s) => s.factoryId));
+        const next = steelFactories.find((f) => !collected.has(f.id));
+        return next ? { target: at(next), text: `${tap} inside the orange outline round ${next.name}` } : null;
+      }
+      case "train": {
+        const train = world.trains.find((t) => !t.railway && t.kind === "freight");
+        const loose = this.looseMine;
+        if (!train && loose) {
+          if (this.ui.tool !== "track") return { target: [this.toolButtons.get("track")!], text: "Pick Track" };
+          const t = loose.tiles[1]!;
+          return { target: this.controller.screenPoint((t % world.width) + 0.5, Math.floor(t / world.width) + 0.5), text: `Drag from ${loose.name} to the works' station` };
+        }
+        if (train) {
+          const sel = this.ui.selection;
+          if (sel?.kind === "train" && sel.id === train.id && this.addStopButton?.isConnected) {
+            return { target: [this.addStopButton], text: "Add the mines and the works as stops" };
+          }
+          return { target: [this.trainsButton], text: `Open Trains, then ${train.name}` };
+        }
+        if (this.ui.tool === "train") {
+          const mine = [...world.stations.values()].find((s) => s.factoryId !== null && world.factories[s.factoryId - 1]!.kind !== "steelWorks");
+          if (!mine) return null;
+          const t = mine.tiles[1]!;
+          return { target: this.controller.screenPoint((t % world.width) + 0.5, Math.floor(t / world.width) + 0.5), text: `${tap} ${mine.name} to put a train there` };
+        }
+        return this.buyTrainButton?.isConnected ? { target: [this.buyTrainButton], text: "Buy a train" } : { target: [this.trainsButton], text: "Open Trains" };
+      }
+      case "sell": {
+        const works = steelFactories.find((f) => f.kind === "steelWorks");
+        if (!works || this.ui.selection?.kind === "factory") return null;
+        return { target: at(works), text: `${tap} the works to see who buys steel` };
+      }
+    }
+  }
+
   private stepItem(step: Step, current: boolean, live: Array<() => void>, bonus = false): HTMLLIElement {
     const item = el("li", { className: [step.done ? "done" : current ? "current" : "todo", bonus ? "bonus" : ""].join(" ") }, [
       el("span", { className: "title" }, [step.title]),
@@ -1005,14 +1177,20 @@ export class Hud {
     this.openModal(
       "How to play",
       [
-        goal
-          ? `Link ${list} by rail before the end of ${this.world.dayName(goal.deadlineDay)}.`
-          : "A showcase: a railway already running, to watch or build on. There's no deadline.",
-        ...(goal
+        goal?.steel
+          ? this.missionGoal()
+          : goal
+            ? `Link ${list} by rail before the end of ${this.world.dayName(goal.deadlineDay)}.`
+            : "A showcase: a railway already running, to watch or build on. There's no deadline.",
+        ...(goal?.steel
           ? [
-              "The checklist on the left takes you through your first line one step at a time; its buttons pick the tool you need, and a pointer shows where to go next. Tap a town's name there to find it on the map.",
+              "The panel on the left shows the steel made, your money and the time left, with a tip when you need one; a pointer shows where to go. Tools this map doesn't teach are locked.",
             ]
-          : []),
+          : goal
+            ? [
+                "The checklist on the left takes you through your first line one step at a time; its buttons pick the tool you need, and a pointer shows where to go next. Tap a town's name there to find it on the map.",
+              ]
+            : []),
         TOUCH
           ? "Tap to build and to select. Drag with one finger to lay track or bulldoze, or to move the map with the Select tool. Drag with two fingers to move the map, pinch to zoom, and twist them to turn the map a quarter turn (or use the ↺ ↻ buttons in the corner). Nothing is built until you lift your finger, so put a second finger down to call it off."
           : "Click to build and to select; drag to lay track. Right-drag or the arrow keys move the map, the wheel zooms, and , and . (or the ↺ ↻ buttons in the corner) turn it a quarter turn to see it from another side. Each tool's key is shown on its button.",
@@ -1030,9 +1208,9 @@ export class Hud {
           "Each town has a service rating. Good service lets it grow at full pace with materials, fair at half pace, and poor not at all; poor service for long and it starts to shrink. Tap a town's houses to see how it is doing. Not every home is lived in: good service and trains to more towns fill a town up, poor service empties it.",
         ]),
         more("Money", [
-          `${goal ? `You have ${formatMoney(goal.startingFunds)}: about enough for a first line and a train, so the fares have to pay for the rest. ` : ""} This year track costs ${formatMoney(this.world.connectionPrice("track", this.world.defaultRail()))} a tile with ${this.world.defaultRail()} rails (+${price(COSTS.clearing)} to clear woods; ${this.world.bridgeMetal()} bridges ${formatMoney(this.world.connectionPrice("bridge", this.world.defaultRail()))} a span), passenger stations ${price(COSTS.station)}, freight stations ${price(COSTS.freightStation)}, a 1-car train ${formatMoney(this.world.trainPrice(1))}. Drag track from one end to the other and it takes the cheapest way between them. Removing a train refunds half what a new one costs; bulldozing track gives back half what it costs this year, and demolishing a station gives nothing back.`,
+          `${goal?.steel ? `You have ${formatMoney(goal.startingFunds)} and can't borrow on this map: what your trains earn has to pay for the rest. ` : goal ? `You have ${formatMoney(goal.startingFunds)}: about enough for a first line and a train, so the fares have to pay for the rest. ` : ""} This year track costs ${formatMoney(this.world.connectionPrice("track", this.world.defaultRail()))} a tile with ${this.world.defaultRail()} rails (+${price(COSTS.clearing)} to clear woods; ${this.world.bridgeMetal()} bridges ${formatMoney(this.world.connectionPrice("bridge", this.world.defaultRail()))} a span), passenger stations ${price(COSTS.station)}, freight stations ${price(COSTS.freightStation)}, a 1-car train ${formatMoney(this.world.trainPrice(1))}. Drag track from one end to the other and it takes the cheapest way between them. Removing a train refunds half what a new one costs; bulldozing track gives back half what it costs this year, and demolishing a station gives nothing back.`,
           `Rails are bought at that year's market price a ton. Until 1867 they are wrought iron, which wears out: after ${IRON_RAIL_LIFE_DAYS / 12} years iron track is relaid at midnight, in steel once steel is made, and you pay for the new rails. Steel rails go on sale in January 1867 at about twice iron's price but last; iron rails stop being made in January 1884, by when steel costs less. Bridges are iron, costing twice the upkeep, until the Eads Bridge opens in July 1874; from then they are built of steel.`,
-          `Running a 1-car train costs ${formatMoney(this.world.runningPrice(1, "american"))} an hour this year, more for longer ones; track and stations cost upkeep every midnight. Towns pay for the materials you deliver: ${formatMoney(FREIGHT_BASE)} a tonne plus ${formatMoney(FREIGHT_PER_TILE)} a tonne for each tile from where it was loaded, so longer freight lines pay more. Borrow from Finances (tap your money) if you need to. Two midnights in a row in the red and the company is bankrupt.`,
+          `Running a 1-car train costs ${formatMoney(this.world.runningPrice(1, "american"))} an hour this year, more for longer ones; track and stations cost upkeep every midnight. Towns pay for the materials you deliver: ${formatMoney(FREIGHT_BASE)} a tonne plus ${formatMoney(FREIGHT_PER_TILE)} a tonne for each tile from where it was loaded, so longer freight lines pay more.${offers(this.world, "loan") ? " Borrow from Finances (tap your money) if you need to." : ""} Two midnights in a row in the red and the company is bankrupt.`,
           `Prices follow the historical market: every January the price level moves with the wholesale price index of that year, so everything you pay (building, trains, upgrades, businesses, running costs and upkeep) costs ${level}% of list in ${this.world.calendarYear()}. Prices fell for most of the century after the Civil War, so later years build cheaper. Fares, freight pay and contract bonuses stay the same.`,
         ]),
         more("Wear and overhauls", [
@@ -1100,32 +1278,48 @@ export class Hud {
    * town; someone who has seen it gets a one-card welcome instead. The Game menu offers the full
    * look round the controls.
    */
-  startTour(kind: TourKind = readFlag(TOUR_SEEN_KEY) ? "welcome" : "first"): void {
+  startTour(kind: TourKind = this.world.goal?.steel ? "mission" : readFlag(TOUR_SEEN_KEY) ? "welcome" : "first"): void {
     const goal = this.world.goal;
     if (!goal) return;
     this.ui.paused = true;
     this.foldGuide(false);
     const names = this.world.towns.map((t) => t.name);
     const list = `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-    const welcome: TourStop = {
-      title: "Connect the towns",
-      text:
-        kind === "full"
-          ? `Link ${list} by rail before the end of ${this.world.dayName(goal.deadlineDay)}. Here's a quick look round first.`
-          : kind === "first"
-            ? `Link ${list} by rail before the end of ${this.world.dayName(goal.deadlineDay)}. The checklist on the left leads you there, a step at a time.`
-            : `Link ${list} by rail before the end of ${this.world.dayName(goal.deadlineDay)}. The checklist on the left shows what to do next; the tour is in the Game menu.${this.world.campaign ? "" : " For a run of maps that get harder, try Campaign in Game → New game…."}`,
-      target: () => null,
-    };
-    const town = this.nextTown([]) ?? this.world.towns[0];
+    const mission = this.world.mission && goal.steel ? MISSIONS[this.world.mission] : null;
+    const welcome: TourStop = mission
+      ? {
+          title: mission.name,
+          text:
+            kind === "full"
+              ? `${this.missionGoal()} Here's a quick look round first.`
+              : `${this.missionGoal()} The works make steel from the coal and iron ore your freight trains bring them, and steel sells. The panel on the left shows how far you've got, with a tip when you need one. Time is stopped: build first, then press Resume.`,
+          target: () => null,
+        }
+      : {
+          title: "Connect the towns",
+          text:
+            kind === "full"
+              ? `Link ${list} by rail before the end of ${this.world.dayName(goal.deadlineDay)}. Here's a quick look round first.`
+              : kind === "first"
+                ? `Link ${list} by rail before the end of ${this.world.dayName(goal.deadlineDay)}. The checklist on the left leads you there, a step at a time.`
+                : `Link ${list} by rail before the end of ${this.world.dayName(goal.deadlineDay)}. The checklist on the left shows what to do next; the tour is in the Game menu.${this.world.campaign ? "" : " For a run of maps that get harder, try Campaign in Game → New game…."}`,
+          target: () => null,
+        };
+    const town = mission ? undefined : (this.nextTown([]) ?? this.world.towns[0]);
     const tools = [...this.toolButtons.values(), this.trainsButton];
-    const checklist: TourStop = {
-      title: "Your checklist",
-      text: "The next thing to do is always here, and its button picks the tool for it. A glowing pointer shows you where to go.",
-      target: () => [this.guide.querySelector<HTMLElement>("li.current") ?? this.guide],
-    };
+    const checklist: TourStop = mission
+      ? {
+          title: "Your goal",
+          text: "How far you've got, and a tip when you need one. A glowing pointer shows you where to go.",
+          target: () => [this.guide],
+        }
+      : {
+          title: "Your checklist",
+          text: "The next thing to do is always here, and its button picks the tool for it. A glowing pointer shows you where to go.",
+          target: () => [this.guide.querySelector<HTMLElement>("li.current") ?? this.guide],
+        };
     const stops: TourStop[] =
-      kind === "welcome"
+      kind === "welcome" || kind === "mission"
         ? [welcome]
         : kind === "first"
           ? [
@@ -1175,7 +1369,9 @@ export class Hud {
               },
               {
                 title: "Money and time",
-                text: `You have ${formatMoney(goal.startingFunds)}: fares come in as trains carry people between towns, and running trains costs money every hour. Tap your money for the books. The yellow counter shows how many towns are connected and how long is left.`,
+                text: mission
+                  ? `You have ${formatMoney(goal.startingFunds)}: coal and iron ore pay as they reach the works, steel pays as it is sold, and running trains costs money every hour. Tap your money for the books. The yellow counter shows the steel made and how long is left.`
+                  : `You have ${formatMoney(goal.startingFunds)}: fares come in as trains carry people between towns, and running trains costs money every hour. Tap your money for the books. The yellow counter shows how many towns are connected and how long is left.`,
                 target: () => [this.funds, this.goalChip],
               },
               {
@@ -1190,7 +1386,8 @@ export class Hud {
               },
             ];
     this.coach.startTour(stops, (completed, stop) => {
-      setFlag(TOUR_SEEN_KEY);
+      // A mission's card isn't the first game's tour: a game on a new map still gets that.
+      if (kind !== "mission") setFlag(TOUR_SEEN_KEY);
       telemetry.track("tour_end", { tour: kind, completed, stop: completed ? stops.length : stop + 1, stops: stops.length });
     });
   }
@@ -1229,7 +1426,9 @@ export class Hud {
   /** Where the in-play pointer goes: the control or the spot on the map for the step at hand. */
   private pointer(): { target: Target; text: string } | null {
     const goal = this.world.goal;
-    if (goal?.status !== "playing" || this.guideFolded || !this.modal.hidden || !this.obj) return null;
+    if (goal?.status !== "playing" || this.guideFolded || !this.modal.hidden) return null;
+    if (goal.steel) return this.missionPointer();
+    if (!this.obj) return null;
     const step = this.obj.steps.find((s) => !s.done);
     if (!step) return null;
     const tap = TOUCH ? "Tap" : "Click";
@@ -1323,7 +1522,12 @@ export class Hud {
   private gameSummary(): string {
     const world = this.world;
     const kind = this.mapName() ?? (world.run ? "Run" : world.goal ? "Game" : "Showcase");
-    const towns = world.goal ? ` · ${world.goal.connected.length} of ${world.towns.length} towns linked` : ` · ${world.towns.length} towns`;
+    const steel = world.goal?.steel;
+    const towns = steel
+      ? ` · ${steel.made} of ${steel.target} t of steel made`
+      : world.goal
+        ? ` · ${world.goal.connected.length} of ${world.towns.length} towns linked`
+        : ` · ${world.towns.length} towns`;
     const money = world.money === null ? "" : ` · ${formatMoney(world.money)}`;
     return `${kind} · ${world.dayName(world.today())}${towns}${money}`;
   }
@@ -1334,7 +1538,17 @@ export class Hud {
     const progress = campaignProgress();
     const heats = unlockedHeat();
     const choice: ScenarioChoice = {
-      mode: opening || this.world.campaign ? "campaign" : this.world.run ? (this.world.run.daily ? "daily" : "run") : this.world.goal ? "game" : "showcase",
+      mode: this.world.mission
+        ? "mission"
+        : opening || this.world.campaign
+          ? "campaign"
+          : this.world.run
+            ? this.world.run.daily
+              ? "daily"
+              : "run"
+            : this.world.goal
+              ? "game"
+              : "showcase",
       seed: null,
       money: SHOWCASE_FUNDS,
       islands: false,
@@ -1360,9 +1574,12 @@ export class Hud {
       }
       return row;
     };
+    /** Modes on a map of their own, with nothing to choose about it. */
+    const fixed = () => choice.mode === "campaign" || choice.mode === "mission" || choice.mode === "run" || choice.mode === "daily";
     const mode = segmented<ScenarioMode>(
       [
         ["Campaign", "campaign"],
+        ["Steel mission", "mission"],
         ["Daily", "daily"],
         ["Run", "run"],
         ["Game", "game"],
@@ -1396,7 +1613,7 @@ export class Hud {
       sizeHint.textContent = `${c.towns} towns, ${c.size}×${c.size} tiles${choice.mode === "game" ? `, until the end of ${MONTHS[c.deadlineDay - 1]}` : ""}`;
     });
     const sizeRow = el("div", { className: "field-row" }, [el("label", {}, ["Size"]), sizes, sizeHint]);
-    refresh.push(() => (sizeRow.hidden = choice.mode === "campaign" || choice.mode === "run" || choice.mode === "daily"));
+    refresh.push(() => (sizeRow.hidden = fixed()));
     const yearRow = el("div", { className: "field-row" }, [
       el("label", {}, ["Start year"]),
       segmented<number>(
@@ -1405,7 +1622,7 @@ export class Hud {
         (v) => (choice.year = v),
       ),
     ]);
-    refresh.push(() => (yearRow.hidden = choice.mode === "campaign" || choice.mode === "run" || choice.mode === "daily"));
+    refresh.push(() => (yearRow.hidden = fixed()));
     const heatRow = el("div", { className: "field-row" }, [
       el("label", {}, ["Heat"]),
       segmented<number>(
@@ -1427,6 +1644,8 @@ export class Hud {
       modeHint.textContent =
         choice.mode === "campaign"
           ? "Six maps, each harder than the last. Win one to open the next, and earn up to three stars on each."
+          : choice.mode === "mission"
+          ? `${MISSIONS.steel.blurb} A short lesson on one map, with only the tools it teaches.`
           : choice.mode === "daily"
           ? `Today's run: the same map and cards for everyone. Your first finished run today goes on the board, anonymously.${
               board && board.played > 0 ? ` ${board.played} played today${board.top[0] === undefined ? "." : `; best ${formatMoney(board.top[0])}.`}` : ""
@@ -1471,7 +1690,7 @@ export class Hud {
       update();
     };
     const moneyRow = el("div", { className: "field-row" }, [el("label", {}, ["Money"]), presets, custom]);
-    refresh.push(() => (moneyRow.hidden = choice.mode === "game" || choice.mode === "campaign" || choice.mode === "run" || choice.mode === "daily" || choice.cheat === true));
+    refresh.push(() => (moneyRow.hidden = choice.mode === "game" || fixed() || choice.cheat === true));
     const cheat = segmented<boolean>(
       [
         ["Off", false],
@@ -1487,7 +1706,7 @@ export class Hud {
         : "";
     });
     const cheatRow = el("div", { className: "field-row" }, [el("label", {}, ["Cheats"]), cheat, cheatHint]);
-    refresh.push(() => (cheatRow.hidden = choice.mode === "run" || choice.mode === "daily"));
+    refresh.push(() => (cheatRow.hidden = choice.mode === "mission" || choice.mode === "run" || choice.mode === "daily"));
     const levels = el("ol", { className: "levels" });
     CAMPAIGN.forEach((level, i) => {
       const open = levelOpen(i, progress);
@@ -1511,10 +1730,9 @@ export class Hud {
     const mapRow = el("div", { className: "field-row" }, [el("label", {}, ["Map"]), seedInput, dice]);
     const landRow = el("div", { className: "field-row" }, [el("label", {}, ["Land"]), islands]);
     refresh.push(() => {
-      const campaign = choice.mode === "campaign";
-      levels.hidden = !campaign;
-      mapRow.hidden = campaign || choice.mode === "daily";
-      landRow.hidden = campaign || choice.mode === "run" || choice.mode === "daily";
+      levels.hidden = choice.mode !== "campaign";
+      mapRow.hidden = fixed() && choice.mode !== "run";
+      landRow.hidden = fixed();
     });
     const query = () => scenarioQuery(choice, random);
     const copy = el("button", {
@@ -1662,7 +1880,7 @@ export class Hud {
       "Bankrupt",
       [
         `The company spent two midnights in a row in the red and went bankrupt on ${this.world.formatDateTime(this.world.bankruptAt!)}.`,
-        "You can keep playing this map to see how it goes, borrow from Finances, or start a new one.",
+        `You can keep playing this map to see how it goes${offers(this.world, "loan") ? ", borrow from Finances," : ""} or start a new one.`,
       ],
       [
         el("button", { onclick: () => this.closeModal(true) }, ["Keep playing"]),
@@ -1697,7 +1915,7 @@ export class Hud {
         `${biggestBill(pending)}Bills come to ${formatMoney(pending.bills.total)} a day in all.`,
         canBorrow(this.world)
           ? `Borrow from Finances to get back above zero: ${formatMoney(LOAN_STEP)} at a time, at ${LOAN_INTEREST_PER_DAY * 100}% interest a day.`
-          : `You have borrowed all you can (${formatMoney(LOAN_LIMIT)}): bring in fares and freight before midnight, or bulldoze track you don't need, which gives back half its cost and ends its upkeep.`,
+          : `${offers(this.world, "loan") ? `You have borrowed all you can (${formatMoney(LOAN_LIMIT)})` : "Borrowing isn't on this map"}: bring in fares and freight before midnight, or bulldoze track you don't need, which gives back half its cost and ends its upkeep.`,
       ],
       [
         el("button", { onclick: () => this.closeModal(!wasPaused) }, ["Carry on"]),
@@ -1716,6 +1934,35 @@ export class Hud {
     this.controller.sound.play(status === "won" ? "won" : "lost");
     const goal = this.world.goal!;
     const when = goal.endedAt === null ? "" : this.world.formatDateTime(goal.endedAt);
+    const steel = goal.steel;
+    if (steel) {
+      const stars = missionStars(this.world);
+      const keep = formatMoney(Math.round(goal.startingFunds * MISSION_KEEP_SHARE));
+      const lines: Array<string | HTMLElement> =
+        status === "won"
+          ? [
+              `The works had made ${steel.target} t of steel on ${when}, with ${formatMoney(this.world.money ?? 0)} in hand.`,
+              el("p", { className: "stars" }, [starText(stars.count)]),
+              el("ul", { className: "star-list" }, [
+                el("li", { className: "met" }, [`★ ${steel.target} t of steel made in time`]),
+                el("li", { className: stars.early ? "met" : "" }, [`${stars.early ? "★" : "☆"} A month to spare`]),
+                el("li", { className: stars.kept ? "met" : "" }, [`${stars.kept ? "★" : "☆"} ${keep} or more still in hand`]),
+              ]),
+              "Keep building: the map is yours, with a year's targets to chase. Or play the mission again for more stars.",
+            ]
+          : [
+              goal.bankrupt
+                ? `The company spent two midnights in a row in the red and went bankrupt on ${when}, with ${steel.made} of ${steel.target} t of steel made.`
+                : `Time ran out at the end of ${this.world.dayName(goal.deadlineDay)} with ${steel.made} of ${steel.target} t of steel made.`,
+              "Try the mission again, or keep playing this map without a goal.",
+            ];
+      const again = () => this.actions.start(scenarioQuery({ mode: "mission", seed: null, money: "free" }, () => 0));
+      this.openModal(`${this.mapName()}: ${status === "won" ? "won!" : goal.bankrupt ? "bankrupt" : "time's up"}`, lines, [
+        el("button", { className: status === "won" ? "primary" : "", onclick: () => this.closeModal(true) }, ["Keep playing"]),
+        el("button", { className: status === "won" ? "" : "primary", onclick: again }, [status === "won" ? "Play again" : "Try again"]),
+      ]);
+      return;
+    }
     const total = this.world.towns.length;
     const body =
       status === "won"
@@ -1922,8 +2169,9 @@ export class Hud {
     ]);
   }
 
-  /** "Map 3: Across the water" on a campaign map, else null. */
+  /** "Map 3: Across the water" on a campaign map, the mission's name on a mission, else null. */
   private mapName(): string | null {
+    if (this.world.mission) return MISSIONS[this.world.mission].name;
     const c = this.world.campaign;
     const level = c ? CAMPAIGN[c.level] : undefined;
     return level ? `Map ${c!.level + 1}: ${level.name}` : null;
@@ -1936,9 +2184,11 @@ export class Hud {
     if (run && run.status !== "playing") return run.status === "won" ? "✓ Run complete" : "✗ Run over";
     if (run && goal.status === "won") return `Run · ${this.world.calendarYear()} (${Math.min(yearOf(this.world.time), RUN_YEARS)}/${RUN_YEARS})`;
     // Short, to keep the toolbar to one row; the chip's title says it in full.
-    const progress = `${goal.connected.length}/${this.world.towns.length}`;
-    if (goal.status === "won") return `✓ Won · ${progress} towns`;
-    if (goal.status === "lost") return `✗ Time's up · ${progress} towns`;
+    const steel = goal.steel;
+    const progress = steel ? `${steel.made}/${steel.target} t` : `${goal.connected.length}/${this.world.towns.length}`;
+    const of = steel ? progress : `${progress} towns`;
+    if (goal.status === "won") return `✓ Won · ${of}`;
+    if (goal.status === "lost") return `✗ ${goal.bankrupt && steel ? "Bankrupt" : "Time's up"} · ${of}`;
     const left = goal.deadlineDay * MINUTES_PER_DAY - this.world.time;
     const days = Math.floor(left / MINUTES_PER_DAY);
     const hours = Math.floor((left % MINUTES_PER_DAY) / 60);
@@ -2083,17 +2333,22 @@ export class Hud {
     if (!this.earnedBefore && this.world.takings() > 0) {
       this.earnedBefore = true;
       const world = this.world;
+      const fares = world.ledger.today.fares > 0;
       telemetry.track("first_fare", {
-        kind: world.ledger.today.fares > 0 ? "fares" : "freight",
+        kind: fares ? "fares" : "freight",
         minutes: Math.round(world.time),
         day: Math.floor(world.time / MINUTES_PER_DAY) + 1,
         trains: world.trains.filter((t) => !t.railway).length,
         goal: world.goal?.status ?? null,
         campaign: world.campaign ? world.campaign.level + 1 : null,
+        mission: world.mission,
         run: world.run !== null,
         helper: this.usedHelper,
       });
-      if (world.goal) this.controller.say(`✓ Your first takings: ${formatMoney(world.takings())}. Riders pay as they get off, more the farther they ride.`);
+      if (world.goal) {
+        const how = fares ? "Riders pay as they get off, more the farther they ride." : "Freight pays as it is unloaded, more the farther it came.";
+        this.controller.say(`✓ Your first takings: ${formatMoney(world.takings())}. ${how}`);
+      }
     }
     this.goalChip.textContent = this.goalText();
     this.goalChip.hidden = this.goalChip.textContent === "";
@@ -2127,7 +2382,9 @@ export class Hud {
           startingFunds: goal.startingFunds,
           loan: this.world.loan,
           campaign: this.world.campaign ? this.world.campaign.level + 1 : null,
-          stars: status === "won" && this.world.campaign ? campaignStars(this.world) : null,
+          mission: this.world.mission,
+          steel: goal.steel?.made ?? null,
+          stars: status !== "won" ? null : goal.steel ? missionStars(this.world).count : this.world.campaign ? campaignStars(this.world) : null,
         });
         if (this.world.run) {
           if (status === "won") this.controller.say(`✓ Every town connected. Now meet ${RUN_TARGETS_NEEDED} of each year's three targets.`, "good");
@@ -2999,7 +3256,12 @@ export class Hud {
       el("p", { className: "hint price-level" }, [priceLevelText(world)]),
       loanLine,
       el("div", { className: "actions" }, [
-        el("button", { onclick: act(() => world.takeLoan()) }, [`Borrow ${formatMoney(LOAN_STEP)}`]),
+        offers(world, "loan")
+          ? el("button", { onclick: act(() => world.takeLoan()) }, [`Borrow ${formatMoney(LOAN_STEP)}`])
+          : el("button", { className: "locked", title: "Borrowing isn't on this map", ariaDisabled: "true", onclick: () => this.controller.say("Borrowing isn't on this map") }, [
+              icon("lock"),
+              `Borrow ${formatMoney(LOAN_STEP)}`,
+            ]),
         el("button", { onclick: act(() => world.repayLoan()) }, [`Repay ${formatMoney(LOAN_STEP)}`]),
       ]),
       el("p", { className: "hint" }, [`Loans cost ${LOAN_INTEREST_PER_DAY * 100}% interest a day.`]),

@@ -3,6 +3,7 @@ import { CARD_IDS, MAX_HEAT } from "./cards";
 import { DIRS, E, S, bit, edgesOf, opposite } from "./dir";
 import { STATION_UPGRADES, emptyLedger, emptyTrainDay, emptyTrainYear } from "./economy";
 import { MAX_LEVEL, USES } from "./growth";
+import { MISSION_IDS } from "./mission";
 import { MODELS, type ModelId, isModelId } from "./models";
 import { CARGOES, type Cargo, FACTORY_KIND_IDS, FACTORY_MAX_LEVEL, STOCKPILE_CAPACITY, stockTotal } from "./industry";
 import type { RouteStep, Seg } from "./route";
@@ -151,6 +152,8 @@ const saveSchema = z.object({
   yearStartPopulation: z.record(z.string(), count).default({}),
   // Missing from games saved before the campaign: they aren't campaign maps.
   campaign: z.object({ level: count }).nullable().default(null),
+  // Missing from games saved before missions: they aren't missions.
+  mission: z.enum(MISSION_IDS).nullable().default(null),
   // Missing from games saved before runs: they aren't runs.
   run: z
     .object({
@@ -257,6 +260,8 @@ const saveSchema = z.object({
       connected: z.array(z.number().int().positive()),
       endedAt: minutes.nullable(),
       bankrupt: z.boolean(),
+      // Missing from goals saved before missions, and on the goal of connecting the towns.
+      steel: z.object({ target: z.number().int().positive(), made: count }).optional(),
     })
     .nullable(),
   stations: z.array(
@@ -382,6 +387,7 @@ export function serializeWorld(world: World): SaveData {
     yearTargets: world.yearTargets ? { ...world.yearTargets } : null,
     yearStartPopulation: Object.fromEntries(Object.entries(world.yearStartPopulation).map(([k, v]) => [k, v])),
     campaign: world.campaign ? { ...world.campaign } : null,
+    mission: world.mission,
     run: world.run ? { ...world.run, cards: [...world.run.cards], offer: world.run.offer ? [...world.run.offer] : null } : null,
     nextRequestId: world.nextRequestId,
     requests: world.requests.map((r) => ({ ...r })),
@@ -424,7 +430,7 @@ export function serializeWorld(world: World): SaveData {
       lostToday: f.lostToday,
       lossDays: f.lossDays,
     })),
-    goal: world.goal ? { ...world.goal, connected: [...world.goal.connected] } : null,
+    goal: world.goal ? { ...world.goal, connected: [...world.goal.connected], ...(world.goal.steel ? { steel: { ...world.goal.steel } } : {}) } : null,
     stations: [...world.stations.values()].map((s) => ({
       id: s.id,
       name: s.name,
@@ -725,6 +731,7 @@ export function deserializeWorld(json: unknown): Result<World> {
     world.yearStartPopulation[Number(id)] = people;
   }
   world.campaign = data.campaign ? { ...data.campaign } : null;
+  world.mission = data.mission;
   world.run = data.run ? { ...data.run, cards: [...data.run.cards], offer: data.run.offer ? [...data.run.offer] : null } : null;
   if (data.requests.some((r) => !townExists(r.townId) || !townExists(r.toTownId) || r.id >= data.nextRequestId)) return damaged("a town request is mixed up");
   const factoryMissing = data.events.some((e) => e.factoryId !== null && !world.factories.some((f) => f.id === e.factoryId));
@@ -739,7 +746,12 @@ export function deserializeWorld(json: unknown): Result<World> {
   world.redMidnights = data.redMidnights;
   world.bankruptAt = data.bankruptAt;
   world.unlimitedMoney = data.unlimitedMoney;
-  world.goal = data.goal ? { ...data.goal, connected: [...data.goal.connected] } : null;
+  if (data.goal) {
+    const { steel, ...goal } = data.goal;
+    world.goal = { ...goal, connected: [...goal.connected], ...(steel ? { steel: { ...steel } } : {}) };
+  } else {
+    world.goal = null;
+  }
   world.nextStationId = data.nextStationId;
   world.nextTrainId = data.nextTrainId;
   world.version++;

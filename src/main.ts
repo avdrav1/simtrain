@@ -1,7 +1,9 @@
 import { Application } from "pixi.js";
 import { Renderer } from "./render/renderer";
 import { DEFAULT_SCENARIO, MAP_SIZES, SHOWCASE_FUNDS, type ScenarioConfig, createScenario, createShowcase } from "./sim/scenario";
-import { CAMPAIGN, createCampaignLevel } from "./sim/campaign";
+import { CAMPAIGN, createCampaignLevel, createMission } from "./sim/campaign";
+import { MISSION_IDS, type MissionId } from "./sim/mission";
+import { FACTORY_SIZE } from "./sim/industry";
 import { RUN_YEARS } from "./sim/cards";
 import { createRun } from "./sim/run";
 import type { World } from "./sim/world";
@@ -59,7 +61,7 @@ function islandAware<T extends { world: World }>(
 }
 
 /** How this page's game came about, for the play statistics: "menu" is the start menu with no saved game. */
-type StartKind = "new" | "resumed" | "campaign" | "run" | "daily" | "showcase" | "showcase-developed" | "menu";
+type StartKind = "new" | "resumed" | "campaign" | "mission" | "run" | "daily" | "showcase" | "showcase-developed" | "menu";
 
 /** The start menu, shown when the page opens without a link to a particular game. */
 interface StartMenu {
@@ -81,6 +83,13 @@ function startingWorld(): { world: World; fresh: boolean; notice: string | null;
     history.replaceState(null, "", location.pathname);
     const level = CAMPAIGN[campaignParam - 1]!;
     return { world: createCampaignLevel(campaignParam - 1), fresh: true, notice: `Map ${campaignParam}: ${level.name}. ${level.blurb}`, kind: "campaign", seed: null, menu: null };
+  }
+  // ?mission=steel: a mission, one map that teaches one thing.
+  const missionParam = params.get("mission");
+  if (missionParam !== null && (MISSION_IDS as readonly string[]).includes(missionParam)) {
+    history.replaceState(null, "", location.pathname);
+    const id = missionParam as MissionId;
+    return { world: createMission(id), fresh: true, notice: null, kind: "mission", seed: null, menu: null };
   }
   // ?daily: today's daily run, the same map and cards for everyone (UTC days).
   if (params.has("daily")) {
@@ -150,8 +159,8 @@ const started = startingWorld();
 const { world, fresh, kind, seed, menu } = started;
 // A new game's link, so Restart this map can follow it again once startingWorld() has tidied the address.
 if (kind === "new") rememberStart(`?${startParams}`, world);
-// Not for a resumed game, nor a run, nor a showcase on Free, which has no money to cheat with.
-if (cheat && kind !== "resumed" && kind !== "menu" && kind !== "run" && kind !== "daily" && world.money !== null) world.unlimitedMoney = true;
+// Not for a resumed game, nor a run or a mission, whose money is the challenge, nor a showcase on Free, which has no money to cheat with.
+if (cheat && kind !== "resumed" && kind !== "menu" && kind !== "run" && kind !== "daily" && kind !== "mission" && world.money !== null) world.unlimitedMoney = true;
 const notice = world.unlimitedMoney && cheat ? `${started.notice ?? ""} Unlimited money is on.`.trim() : started.notice;
 
 /** The state of play, for the play statistics and problem reports. */
@@ -173,6 +182,7 @@ telemetry.track("session_start", {
   width: world.width,
   towns: world.towns.length,
   campaign: world.campaign ? world.campaign.level + 1 : null,
+  mission: world.mission,
   run: world.run !== null,
   cheat: world.unlimitedMoney,
   goal: world.goal?.status ?? null,
@@ -192,10 +202,11 @@ for (const type of ["gesturestart", "gesturechange"]) document.addEventListener(
 const ui: UiState = {
   // A finger dragging the map with Track picked would lay track, so touch starts on Select.
   tool: matchMedia("(pointer: coarse)").matches ? "select" : "track",
-  stationKind: "passenger",
+  // A mission about freight starts on freight stations and trains.
+  stationKind: world.mission ? "freight" : "passenger",
   stationTurn: 0,
   cars: 1,
-  trainKind: "passenger",
+  trainKind: world.mission ? "freight" : "passenger",
   models: { passenger: world.defaultModel("passenger"), freight: world.defaultModel("freight") },
   rail: "steel",
   businessKind: "shop",
@@ -216,8 +227,12 @@ try {
 }
 app.stage.addChild(renderer.camera);
 const controller = new Controller(world, renderer, ui, app.canvas, new Sound());
-// Start looking at the towns, the things the goal is about, rather than the middle of the map.
-const focus = world.towns.length > 0 ? world.towns : [{ x: world.width / 2, y: world.height / 2 }];
+// Start looking at what the goal is about: a mission's works and mines, or the towns.
+const focus = world.mission
+  ? world.factories.filter((f) => ["steelWorks", "colliery", "coalMine", "ironMine"].includes(f.kind)).map((f) => ({ x: f.x + FACTORY_SIZE / 2, y: f.y + FACTORY_SIZE / 2 }))
+  : world.towns.length > 0
+    ? world.towns
+    : [{ x: world.width / 2, y: world.height / 2 }];
 controller.centerOn(
   focus.reduce((sum, t) => sum + t.x, 0) / focus.length,
   focus.reduce((sum, t) => sum + t.y, 0) / focus.length,
@@ -279,6 +294,7 @@ const hud = new Hud(world, ui, controller, {
         started: kind,
         seed,
         campaign: world.campaign ? world.campaign.level + 1 : null,
+        mission: world.mission,
         selected: ui.selection ? `${ui.selection.kind} ${ui.selection.id}` : null,
         tool: ui.tool,
         screen: `${innerWidth}x${innerHeight} @${devicePixelRatio}`,

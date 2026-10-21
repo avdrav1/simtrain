@@ -1,6 +1,7 @@
 import { toGrid, toScreen } from "../render/iso";
 import type { Overlay, Renderer } from "../render/renderer";
 import { type Dir, E, N, S, W } from "../sim/dir";
+import { type Tool, offers } from "../sim/campaign";
 import { CAR_LENGTH, type TrainKind, pointBehindHead } from "../sim/train";
 import { type Axis, COSTS, type RailKind, ROUGH_GROUND, World } from "../sim/world";
 import { DISTRICT_RADIUS } from "../sim/growth";
@@ -10,8 +11,6 @@ import { UPKEEP_PER_PLOT } from "../sim/economy";
 import { formatMoney } from "./format";
 import type { Sound } from "./sound";
 
-/** "train" buys a train: it is picked from the Trains list (Buy a train), never straight from the toolbar. */
-export type Tool = "select" | "track" | "station" | "signal" | "business" | "land" | "bulldoze" | "train";
 export type Selection =
   | { kind: "train"; id: number }
   | { kind: "station"; id: number }
@@ -168,7 +167,9 @@ export class Controller {
     return { x: rect.left + p.x, y: rect.top + p.y };
   }
 
+  /** Picks `tool`, unless this map keeps it back (see `offers`): then nothing changes. */
   setTool(tool: Tool): void {
+    if (!offers(this.world, tool)) return;
     if (tool !== this.ui.tool) this.sound.play("tick");
     this.ui.tool = tool;
     this.trackStart = null;
@@ -867,7 +868,8 @@ export class Controller {
     if (tool) {
       this.setTool(tool);
     } else if (key === "n") {
-      // N opens the Trains list; with it open, N again picks Buy a train.
+      // N opens the Trains list; with it open, N again picks Buy a train. Neither where trains are kept back.
+      if (!offers(this.world, "train")) return;
       if (this.ui.selection?.kind === "trains") this.setTool("train");
       else this.select({ kind: "trains", id: 0 });
     } else if (key === "m") {

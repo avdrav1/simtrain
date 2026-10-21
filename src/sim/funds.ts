@@ -5,6 +5,7 @@
  * midnight leaves the company in the red with one more to go. Pure reads of the World, kept by the
  * HUD and not saved: a game loaded already low is not warned again.
  */
+import { offers } from "./campaign";
 import { LOAN_INTEREST_PER_DAY, LOAN_LIMIT, LOAN_STEP, RED_MIDNIGHTS_TO_BANKRUPTCY } from "./economy";
 import type { World } from "./world";
 
@@ -54,9 +55,9 @@ export function bankruptcyAhead(world: World): boolean {
   return world.money !== null && !world.unlimitedMoney && world.bankruptAt === null;
 }
 
-/** Whether Finances can lend another LOAN_STEP. */
+/** Whether Finances can lend another LOAN_STEP: the map offers borrowing and the limit isn't reached. */
 export function canBorrow(world: World): boolean {
-  return world.money !== null && world.loan + LOAN_STEP <= LOAN_LIMIT;
+  return world.money !== null && offers(world, "loan") && world.loan + LOAN_STEP <= LOAN_LIMIT;
 }
 
 /**

@@ -20,6 +20,7 @@ const PERIODS = [
 const KINDS = [
   ["new", "New map"],
   ["campaign", "Campaign"],
+  ["mission", "Mission"],
   ["resumed", "Resumed"],
   ["showcase", "Showcase"],
   ["showcase-developed", "Developed showcase"],
@@ -91,11 +92,11 @@ const QUERIES = {
   // The first time each game-starting visit reached each stage.
   progress: `SELECT p.session, p.stage, min(p.t) AS t FROM (${STAGE_ROWS}) p JOIN (${GAME_STARTS}) s ON s.session = p.session
     WHERE p.stage IS NOT NULL GROUP BY p.session, p.stage`,
-  recent: `SELECT s.received_at, s.country, s.kind, s.campaign, s.touch, s.towns, v.seconds,
+  recent: `SELECT s.received_at, s.country, s.kind, s.campaign, s.mission, s.touch, s.towns, v.seconds,
       json_extract(v.props, '$.day') AS day, json_extract(v.props, '$.connected') AS connected, json_extract(v.props, '$.stations') AS stations,
       json_extract(v.props, '$.trains') AS trains, json_extract(v.props, '$.goal') AS goal, f.furthest
     FROM (SELECT session, received_at, country, json_extract(props, '$.kind') AS kind, json_extract(props, '$.campaign') AS campaign,
-        json_extract(props, '$.touch') AS touch, json_extract(props, '$.towns') AS towns
+        json_extract(props, '$.mission') AS mission, json_extract(props, '$.touch') AS touch, json_extract(props, '$.towns') AS towns
       FROM events WHERE ${WHERE} AND name = 'session_start') s
     LEFT JOIN (${VISITS}) v ON v.session = s.session
     LEFT JOIN (SELECT session, max(stage) AS furthest FROM (${STAGE_ROWS}) GROUP BY session) f ON f.session = s.session
@@ -109,12 +110,12 @@ const QUERIES = {
     FROM events WHERE ${WHERE} AND name = 'first_fare' GROUP BY kind`,
   speeds: `SELECT json_extract(props, '$.speed') AS speed, count(DISTINCT session) AS visits
     FROM events WHERE ${WHERE} AND name = 'speed_change' GROUP BY speed ORDER BY speed`,
-  campaignStarts: `SELECT json_extract(props, '$.campaign') AS level, count(*) AS n
-    FROM events WHERE ${WHERE} AND name = 'session_start' AND json_extract(props, '$.kind') IN ('new', 'campaign') GROUP BY level`,
-  goals: `SELECT json_extract(props, '$.campaign') AS level, json_extract(props, '$.status') AS status,
+  campaignStarts: `SELECT json_extract(props, '$.campaign') AS level, json_extract(props, '$.mission') AS mission, count(*) AS n
+    FROM events WHERE ${WHERE} AND name = 'session_start' AND json_extract(props, '$.kind') IN ('new', 'campaign', 'mission') GROUP BY 1, 2`,
+  goals: `SELECT json_extract(props, '$.campaign') AS level, json_extract(props, '$.mission') AS mission, json_extract(props, '$.status') AS status,
       json_extract(props, '$.bankrupt') AS bankrupt, count(*) AS n, avg(json_extract(props, '$.stars')) AS stars,
       avg(json_extract(props, '$.minutes')) AS minutes
-    FROM events WHERE ${WHERE} AND name = 'goal_end' GROUP BY 1, 2, 3`,
+    FROM events WHERE ${WHERE} AND name = 'goal_end' GROUP BY 1, 2, 3, 4`,
   years: `SELECT json_extract(props, '$.year') AS year, count(DISTINCT session) AS visits, avg(json_extract(props, '$.profit')) AS profit,
       avg(json_extract(props, '$.netWorth')) AS netWorth, avg(json_extract(props, '$.riders')) AS riders
     FROM events WHERE ${WHERE} AND name = 'year_closed' GROUP BY year ORDER BY year`,
@@ -212,6 +213,7 @@ function render(r: Results, params: URLSearchParams): string {
     ["Visits", int(overview.visits), "page loads that sent anything"],
     ["New maps", int(starts.get("new")), "games started on a new map"],
     ["Campaign", int(starts.get("campaign")), "campaign maps started"],
+    ["Missions", int(starts.get("mission")), "missions started"],
     ["Resumed", int(starts.get("resumed")), "saved games continued"],
     ["Median visit", median === undefined || median === null ? "–" : duration(num(median)), "time on the page"],
     ["Visits with an error", int(overview.errorVisits), `${int(overview.errors)} errors in all`],
@@ -260,18 +262,19 @@ function render(r: Results, params: URLSearchParams): string {
   const firstFareRows = r.firstFare.map((row) => [row.kind === "freight" ? "Freight pay" : "Fares", int(row.n), gameDay(row.minutes)]);
   const speedRows = r.speeds.map((row) => [`${esc(row.speed)}×`, int(row.visits)]);
 
-  // One row per campaign level, and one for goals on a plain new map.
-  const levels = new Set<string>([...r.campaignStarts, ...r.goals].map((row) => JSON.stringify(row.level)));
+  // One row per campaign level and per mission, and one for goals on a plain new map.
+  const levels = new Set<string>([...r.campaignStarts, ...r.goals].map((row) => JSON.stringify([row.level, row.mission ?? null])));
   const goalRows = [...levels]
-    .map((key) => JSON.parse(key) as number | null)
-    .sort((a, b) => (a ?? 0) - (b ?? 0))
-    .map((level) => {
-      const goals = r.goals.filter((row) => row.level === level);
+    .map((key) => JSON.parse(key) as [number | null, string | null])
+    .sort(([a, m], [b, n]) => (m ?? "").localeCompare(n ?? "") || (a ?? 0) - (b ?? 0))
+    .map(([level, mission]) => {
+      const same = (row: Row) => row.level === level && (row.mission ?? null) === mission;
+      const goals = r.goals.filter(same);
       const count = (match: (row: Row) => boolean) => goals.filter(match).reduce((a, row) => a + num(row.n), 0);
       const won = goals.find((row) => row.status === "won");
       return [
-        level === null ? "New map" : `Campaign ${esc(level)}`,
-        int(r.campaignStarts.find((row) => row.level === level)?.n),
+        mission !== null ? `Mission: ${esc(mission)}` : level === null ? "New map" : `Campaign ${esc(level)}`,
+        int(r.campaignStarts.find(same)?.n),
         int(count((row) => row.status === "won")),
         int(count((row) => row.status === "lost" && !num(row.bankrupt))),
         int(count((row) => row.status === "lost" && num(row.bankrupt) > 0)),
@@ -313,7 +316,7 @@ function render(r: Results, params: URLSearchParams): string {
     const played = row.kind !== "menu" && row.seconds !== null;
     return [
       new Date(num(row.received_at)).toISOString().slice(5, 16).replace("T", " "),
-      esc(kindLabels[String(row.kind)] ?? row.kind) + (row.campaign === null ? "" : ` ${esc(row.campaign)}`),
+      esc(kindLabels[String(row.kind)] ?? row.kind) + (row.campaign === null ? "" : ` ${esc(row.campaign)}`) + (row.mission ? `: ${esc(row.mission)}` : ""),
       num(row.touch) ? "Touch" : "Mouse",
       esc(row.country || "–"),
       row.seconds === null ? "–" : duration(num(row.seconds)),
@@ -432,7 +435,7 @@ td:has(.bar), td:has(.stack) { width: 40%; }
 .stack .bar { border-radius: 0; height: 12px; }
 .key { margin-right: 14px; font-size: 13px; }
 .swatch { display: inline-block; width: 10px; height: 10px; margin-right: 5px; border-radius: 2px; }
-.k-new { background: #5b8fd0; } .k-campaign { background: #e0a43a; } .k-resumed { background: #5fb36b; }
+.k-new { background: #5b8fd0; } .k-campaign { background: #e0a43a; } .k-mission { background: #c9d65b; } .k-resumed { background: #5fb36b; }
 .k-showcase { background: #b07fd6; } .k-showcase-developed { background: #8a5fb8; } .k-run { background: #d6705b; } .k-daily { background: #4fc1b8; } .k-menu { background: #7d8a95; } .k-other { background: #c95f5f; }
 details summary { cursor: pointer; }
 pre { white-space: pre-wrap; font-size: 12px; background: #11181d; padding: 8px; border-radius: 6px; max-height: 240px; overflow: auto; }
