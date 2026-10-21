@@ -6,7 +6,7 @@ States: **in progress** (branch being worked) · **on next** (merged into `next`
 
 | ID | Branch | State | Notes |
 |---|---|---|---|
-| C-01a | `steel-mission` | in progress | Standalone Steel mission (`?mission=steel`, start menu); campaign maps unchanged until it tests well. Includes C-10 and C-12 for this mission. |
+| C-01a | `steel-mission` | on next | Standalone Steel mission (`?mission=steel`, start menu): seed 17, Small map, Jan 1884, 300 t of steel by end of May on $400,000, no borrowing. Campaign maps unchanged until it tests well. Includes C-10 and C-12 for this mission. Open: locks after the goal ends, passenger tools, saved best stars, passenger year targets after the mission. |
 | C-01b | `campaign-spike` | survey only | `design/campaign.md` on that branch: code-grounded survey of today's campaign and tester quotes. Its 8-map proposal predates the 2026-10-20 scope decision (re-theme existing maps); not merged. |
 | C-02 | `steel-buyers` | on next | Works and yard panels list metal buyers with reach badges; selecting highlights them on the map. |
 | C-03 | `funds-warning` | on next | Low-funds toast (under 2 days of bills) and an In the red card, each naming the biggest cost. |
@@ -16,5 +16,5 @@ States: **in progress** (branch being worked) · **on next** (merged into `next`
 | C-07 | `bulldoze-fixes` | on next | Bulldozing is undoable, in order. |
 | C-08 | `bulldoze-fixes` | on next | A station's platform track goes with it unless the line runs through. |
 | C-09 | `route-objective` | on next | Bug: editing a timetable sent a running train back to its first stop, so the run in progress never counted. |
-| C-10 | `steel-mission` | in progress | Per-mission tool list; sandbox and campaign maps unchanged. |
-| C-12 | `steel-mission` | in progress | Goal sentence plus progress for the mission; C-14 wording settled there. |
+| C-10 | `steel-mission` | on next | Per-map list of what's offered (`offers`, tools and borrowing); the steel mission locks Signal, Business, Land and Borrow. Sandbox and campaign maps unchanged. |
+| C-12 | `steel-mission` | on next | Mission panel: goal sentence, steel bar, money, time left, stars; three one-time tips. Campaign checklists unchanged; C-14 wording for them still open. |
