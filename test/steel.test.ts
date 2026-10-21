@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { metalBuyers } from "../src/sim/buyers";
 import { N, S, W } from "../src/sim/dir";
 import { freightPay } from "../src/sim/economy";
 import { STOREY_COST } from "../src/sim/growth";
@@ -135,6 +136,28 @@ describe("a steel works", () => {
       ]),
     );
     expect(world.factoryCustomers(works)).toEqual(["the eastern market"]);
+  });
+
+  it("sells its metal at the eastern market and in every town, which builds with Iron and stores Steel until skyscrapers", () => {
+    const { world, works, yard, interchange } = steelLine();
+    world.addTown("Ashby", 30, 2, [world.index(30, 2)]);
+    const buyers = () => metalBuyers(world, works).map((b) => [b.depot?.id ?? b.town?.name, b.use, b.stations.map((s) => s.id), b.supplied]);
+    const depot = world.depots()[0]!;
+    expect(buyers()).toEqual([
+      [depot.id, "market", [interchange.id], false],
+      ["Ashby", "stockpiles", [], false],
+    ]);
+    const metal = unwrap(world.addTrain(yard.id, 2, "freight", "american_freight"));
+    unwrap(
+      world.setTimetable(metal.id, [
+        { stationId: yard.id, dwell: 5, departures: [], freight: "load" },
+        { stationId: interchange.id, dwell: 5, departures: [], freight: "unload" },
+      ]),
+    );
+    expect(buyers()[0]).toEqual([depot.id, "market", [interchange.id], true]);
+    const iron = steelLine(1864);
+    iron.world.addTown("Ashby", 30, 2, [iron.world.index(30, 2)]);
+    expect(metalBuyers(iron.world, iron.works).map((b) => b.use)).toEqual(["market", "stone"]);
   });
 });
 

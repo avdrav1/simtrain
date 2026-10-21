@@ -1626,6 +1626,25 @@ button.primary:hover {
   color: var(--text);
 }
 
+/* A steel works' buyers: how far your railway reaches each, then who it is and what it does with the metal. */
+.panel ul.buyers {
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0;
+}
+
+.panel ul.buyers li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+}
+
+.panel ul.buyers .chip {
+  flex: none;
+  padding: 1px 8px;
+}
+
 .panel table.lines th .sort {
   all: unset;
   cursor: pointer;
