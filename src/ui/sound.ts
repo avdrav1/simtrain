@@ -1,7 +1,8 @@
 /**
- * Sound effects, synthesised with Web Audio so there are no files to load. Browsers (iOS Safari
- * above all) only let a page make sound after the player touches it, so the audio context is
- * created on the first tap, click or key press.
+ * Sound effects, synthesised with Web Audio so there are no files to load, and the music, one
+ * long track streamed from `public/music`. Browsers (iOS Safari above all) only let a page make
+ * sound after the player touches it, so the audio context is created, and the music started, on
+ * the first tap, click or key press.
  */
 
 export type Effect =
@@ -18,6 +19,13 @@ export type Effect =
   | "coin";
 
 const MUTED_KEY = "simtrain.sound.muted";
+const MUSIC_OFF_KEY = "simtrain.music.off";
+/** Where the music had got to, kept for this tab so a restart or the next map carries on from there. */
+const MUSIC_AT_KEY = "simtrain.music.at";
+const MUSIC_SRC = "/music/assembler.m4a";
+/** The track is mastered to about -16 LUFS; this sits it under the effects. */
+const MUSIC_VOLUME = 0.4;
+const MUSIC_FADE_S = 2;
 /** The same effect is not repeated faster than this, so dragging a bulldozer doesn't roar. */
 const MIN_GAP_S = 0.09;
 /** Fares come in all the time at speed; the till rings at most this often. */
@@ -30,11 +38,25 @@ export class Sound {
   private noise: AudioBuffer | null = null;
   private readonly last = new Map<Effect, number>();
   muted: boolean;
+  music: boolean;
+  private track: HTMLAudioElement | null = null;
+  private musicGain: GainNode | null = null;
 
   constructor() {
     this.muted = readMuted();
+    this.music = readMusic();
     const unlock = () => this.unlock();
     for (const type of ["pointerdown", "touchend", "keydown"]) addEventListener(type, unlock, { capture: true });
+    // No music from a tab in the background.
+    document.addEventListener("visibilitychange", () => this.syncMusic());
+    addEventListener("pagehide", () => {
+      if (!this.track) return;
+      try {
+        sessionStorage.setItem(MUSIC_AT_KEY, String(this.track.currentTime));
+      } catch {
+        // Only a convenience: the music starts from the top instead.
+      }
+    });
   }
 
   setMuted(muted: boolean): void {
@@ -44,6 +66,48 @@ export class Sound {
     } catch {
       // Only a convenience: sound is back on next time.
     }
+  }
+
+  setMusic(on: boolean): void {
+    this.music = on;
+    try {
+      localStorage.setItem(MUSIC_OFF_KEY, on ? "0" : "1");
+    } catch {
+      // Only a convenience: the music is back on next time.
+    }
+    this.syncMusic();
+  }
+
+  /** Plays or pauses the music to match the switch and whether the tab is in view; the track is only fetched once it is wanted. */
+  private syncMusic(): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    if (!this.music || document.visibilityState !== "visible") {
+      this.track?.pause();
+      return;
+    }
+    if (!this.track || !this.musicGain) {
+      const track = new Audio(MUSIC_SRC);
+      track.loop = true;
+      try {
+        const at = Number(sessionStorage.getItem(MUSIC_AT_KEY));
+        if (at > 0) track.currentTime = at;
+      } catch {
+        // Start from the top.
+      }
+      // Through the audio context, not the element's own volume, which iOS ignores.
+      const gain = ctx.createGain();
+      ctx.createMediaElementSource(track).connect(gain).connect(ctx.destination);
+      this.track = track;
+      this.musicGain = gain;
+    }
+    if (!this.track.paused) return;
+    const now = ctx.currentTime;
+    this.musicGain.gain.cancelScheduledValues(now);
+    this.musicGain.gain.setValueAtTime(0, now);
+    this.musicGain.gain.linearRampToValueAtTime(MUSIC_VOLUME, now + MUSIC_FADE_S);
+    // Refused without a tap (a tab coming back into view on iOS); the next tap tries again.
+    this.track.play().catch(() => {});
   }
 
   private unlock(): void {
@@ -60,6 +124,7 @@ export class Sound {
       for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
     }
     if (this.ctx.state === "suspended") void this.ctx.resume();
+    this.syncMusic();
   }
 
   /** `size` scales effects that come in amounts, like the number of track tiles laid. */
@@ -216,5 +281,13 @@ function readMuted(): boolean {
     return localStorage.getItem(MUTED_KEY) === "1";
   } catch {
     return false;
+  }
+}
+
+function readMusic(): boolean {
+  try {
+    return localStorage.getItem(MUSIC_OFF_KEY) !== "1";
+  } catch {
+    return true;
   }
 }
