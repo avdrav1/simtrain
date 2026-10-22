@@ -470,7 +470,7 @@ export class Hud {
       return b;
     };
     const heading = (text: string) => el("div", { className: "menu-heading" }, [text]);
-    this.muteItem = toggle("Sound", "Sound on or off (M)", !controller.sound.muted, () => {
+    this.muteItem = toggle("Sound effects", "Sound effects on or off (M)", !controller.sound.muted, () => {
       controller.sound.setMuted(!controller.sound.muted);
       return !controller.sound.muted;
     });
@@ -499,6 +499,10 @@ export class Hud {
       toggle("Seasons", "Snow in winter, blossom in spring and turning leaves in autumn, or summer all year", actions.seasons(), () => actions.toggleSeasons()),
       toggle("Overview map", "A small map of the whole world in the corner, to jump around it", Overview.wanted(world), () => this.overview.toggle()),
       this.muteItem,
+      toggle("Music", "Music on or off", controller.sound.music, () => {
+        controller.sound.setMusic(!controller.sound.music);
+        return controller.sound.music;
+      }),
       toggle("Share play statistics", "Send anonymous figures on how the game goes (no names, no saved games) to help improve it", telemetry.enabled, () => {
         telemetry.setEnabled(!telemetry.enabled);
         return telemetry.enabled;
