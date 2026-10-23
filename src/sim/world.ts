@@ -2287,6 +2287,18 @@ export class World implements TrainWorld {
     return this.trains.find((t) => t !== train && t.status !== "away" && t.path.some((s) => s.tile === tile));
   }
 
+  /**
+   * One train at a time on a platform it stops at: two trains bound for one platform from its two ends
+   * would otherwise meet on it nose to nose, each in the way of the other's berth. The second waits
+   * short of the platform until the first has left it.
+   */
+  platformHold(train: Train, tile: number, stationId: number): Train | undefined {
+    if (train.railway || this.stationOf[tile] !== stationId) return undefined;
+    const on = (t: Train) => t.path.some((s) => this.stationOf[s.tile] === stationId);
+    if (on(train)) return undefined;
+    return this.trains.find((t) => t !== train && t.status !== "away" && on(t));
+  }
+
   checkTrain(stationId: number, cars: number, kind: TrainKind, model: ModelId = this.defaultModel(kind)): string | null {
     const station = this.stations.get(stationId);
     if (!station) return "No such station";

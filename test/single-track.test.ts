@@ -75,6 +75,30 @@ describe("single-track working", () => {
     expect(world.noPassingWith(a)).toBe(b);
     expect(world.noPassingWith(b)).toBe(a);
   });
+
+  it("lets one train at a time onto a platform two lines run into from its two ends, so neither gets stuck", () => {
+    // A middle station at x 19–21 on a line along row 5, with an end station on each side: each
+    // train shuttles between its end and the middle, so the two share only the middle platform.
+    const world = new World(40, 10);
+    unwrap(world.layTrack(World.trackPath(1, 5, 38, 5)));
+    const west = unwrap(world.placeStation(3, 5, "x"));
+    const middle = unwrap(world.placeStation(20, 5, "x"));
+    const east = unwrap(world.placeStation(36, 5, "x"));
+    const a = unwrap(world.addTrain(west.id, 2));
+    const b = unwrap(world.addTrain(east.id, 2));
+    unwrap(world.setTimetable(a.id, [{ stationId: middle.id, dwell: 5, departures: [] }, { stationId: west.id, dwell: 5, departures: [] }]));
+    unwrap(world.setTimetable(b.id, [{ stationId: middle.id, dwell: 5, departures: [] }, { stationId: east.id, dwell: 5, departures: [] }]));
+    const onMiddle = (train: typeof a) => train.path.some((s) => world.stationOf[s.tile] === middle.id);
+    let both = false;
+    for (let t = 0; t < 12 * 60; t += 0.25) {
+      world.step(0.25);
+      if (onMiddle(a) && onMiddle(b)) both = true;
+      expect(world.deadlockedWith(a)).toBeUndefined();
+    }
+    expect(both).toBe(false);
+    expect(a.stats.today.trips).toBeGreaterThan(4);
+    expect(b.stats.today.trips).toBeGreaterThan(4);
+  });
 });
 
 describe("copying a train", () => {
