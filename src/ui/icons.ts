@@ -1,3 +1,5 @@
+import type { Cargo } from "../sim/industry";
+
 /**
  * The HUD's icons: small line drawings on a 24-unit grid, drawn with the button's text colour so
  * they follow its state (active, disabled, danger) like the label beside them.
@@ -24,7 +26,8 @@ export type IconName =
   | "clock"
   | "rising"
   | "cargo"
-  | "lock";
+  | "lock"
+  | Cargo;
 
 /** Each icon as SVG path data (stroked, round caps and joins); the map's markers draw them too. */
 export const PATHS: Record<IconName, string[]> = {
@@ -49,6 +52,19 @@ export const PATHS: Record<IconName, string[]> = {
   rising: ["M12 20V5", "M5 11l7-7 7 7"],
   cargo: ["M12 3l8 4.5v9L12 21l-8-4.5v-9z", "M4 7.5l8 4.5 8-4.5", "M12 12v9"],
   lock: ["M6 11h12v10H6z", "M8.5 11V7.5a3.5 3.5 0 0 1 7 0V11"],
+  // The six cargoes: a laden coal tub, a lump of ore, an ingot of iron, a steel girder end on, logs, cut stone.
+  coal: ["M3 11h18l-2.5 7h-13z", "M5 11l2.5-4 3 2 2.5-4 3 3.5 2.5-1 1.5 3.5", "M8 21h.01", "M16 21h.01"],
+  ore: ["M4 16l2-8 6-4 6 3 2 8-7 4z", "M10 10h.01", "M14.5 12.5h.01", "M9.5 15h.01"],
+  iron: ["M6.5 8h11l3.5 7H3z", "M3 15v3h18v-3"],
+  steel: ["M5 4h14", "M5 20h14", "M12 4v16", "M8 4v2", "M16 4v2", "M8 20v-2", "M16 20v-2"],
+  timber: [
+    "M3.6 17.5a2.4 2.4 0 1 0 4.8 0a2.4 2.4 0 1 0-4.8 0",
+    "M9.6 17.5a2.4 2.4 0 1 0 4.8 0a2.4 2.4 0 1 0-4.8 0",
+    "M15.6 17.5a2.4 2.4 0 1 0 4.8 0a2.4 2.4 0 1 0-4.8 0",
+    "M6.6 12.3a2.4 2.4 0 1 0 4.8 0a2.4 2.4 0 1 0-4.8 0",
+    "M12.6 12.3a2.4 2.4 0 1 0 4.8 0a2.4 2.4 0 1 0-4.8 0",
+  ],
+  stone: ["M3 13h8v7H3z", "M13 13h8v7h-8z", "M8 6h8v7H8z"],
 };
 
 const SVG_NS = "http://www.w3.org/2000/svg";

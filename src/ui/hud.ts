@@ -65,6 +65,8 @@ import { MODELS, type ModelId, type TrainModel, isModelId, modelSummary, modelsO
 import { BUSINESSES, BUSINESS_KINDS, type BusinessKind, LAND_PRICE } from "../sim/business";
 import { type IconName, icon } from "./icons";
 import { buyersSection } from "./buyers";
+import { dwellNote, stopRole } from "./chain";
+import { factoryIssue, worksInputs } from "../sim/status";
 import { type Series, chart, compact } from "./chart";
 import { Overview } from "./overview";
 import { ageYears, reliability, wearFactor } from "../sim/wear";
@@ -159,8 +161,10 @@ export function describeTrain(world: World, train: Train): string {
       if (stuck) return `Stuck: it and ${stuck.name} are each waiting for the other. Back it up, or add a passing loop`;
       return `Waiting for ${other?.name ?? "the line ahead"} (to ${name})`;
     }
-    case "dwelling":
-      return `At ${name}, departs ${formatClock(train.departAt)}`;
+    case "dwelling": {
+      const note = dwellNote(world, train);
+      return note ? `At ${name}: ${note}. Departs ${formatClock(train.departAt)}` : `At ${name}, departs ${formatClock(train.departAt)}`;
+    }
     case "noRoute":
       return `No route to ${name} — connect the track`;
     case "away":
@@ -2675,6 +2679,7 @@ export class Hud {
     };
 
     const rows = el("div", { className: "stops" });
+    const stopNotes: Array<() => void> = [];
     draft.forEach((row, i) => {
       const select = el(
         "select",
@@ -2729,17 +2734,21 @@ export class Hud {
         (Object.keys(FREIGHT_LABELS) as FreightAction[]).map((a) => el("option", { value: a }, [FREIGHT_LABELS[a]])),
       );
       action.value = row.freight;
-      if (this.world.stations.get(row.stationId)?.exit != null) {
+      const station = this.world.stations.get(row.stationId);
+      if (station?.exit != null) {
         action.disabled = true;
         action.title = "Trains fill up off the map here";
       }
+      // What Load or Unload does at this stop, kept up to date while the panel is open.
+      const note = el("div", { className: "stop-note" });
+      if (freight && station && station.exit == null) stopNotes.push(() => (note.textContent = stopRole(this.world, station, row.freight)));
       rows.append(
         el("div", { className: `stop ${current}` }, [
           el("span", { className: "idx" }, [String(i + 1)]),
           select,
+          ...(freight ? [action] : []),
           el("label", {}, ["dwell ", dwell, " min"]),
           el("label", { className: "deps" }, ["depart ", deps]),
-          ...(freight ? [action] : []),
           el("button", { title: "Move up", onclick: move(-1) }, ["↑"]),
           el("button", { title: "Move down", onclick: move(1) }, ["↓"]),
           el("button", {
@@ -2750,6 +2759,7 @@ export class Hud {
             },
           }, ["✕"]),
         ]),
+        ...(freight && station && station.exit == null ? [note] : []),
       );
     });
 
@@ -2776,6 +2786,7 @@ export class Hud {
     this.live = () => {
       liveBefore?.();
       tiles.refresh();
+      for (const refresh of stopNotes) refresh();
       const health = lineReport(this.world, train, "today").health;
       chip.textContent = health.label;
       chip.className = `chip ${health.tone}`;
@@ -3008,8 +3019,14 @@ export class Hud {
     const factory = this.world.factories.find((f) => f.id === station.factoryId);
     const stock = el("div", { className: "status" });
     const riders = el("div", { className: "status" });
+    const loadRole = el("span");
+    const unloadRole = el("span");
     this.live = () => {
       stock.textContent = `In the yard: ${stockText(station.stock) || "nothing"} (each cargo up to ${STOCKPILE_CAPACITY} t)`;
+      if (station.kind === "freight") {
+        loadRole.textContent = stopRole(this.world, station, "load");
+        unloadRole.textContent = stopRole(this.world, station, "unload");
+      }
       const waiting = this.world.waitingAt(station);
       const oldest = station.waiting[0];
       const longest = oldest ? Math.floor(this.world.time - oldest.since) : 0;
@@ -3062,6 +3079,10 @@ export class Hud {
           ])
         : "",
       station.kind === "freight" ? stock : "",
+      // The player's trains can't call at the railway's depot.
+      ...(station.kind === "freight" && !this.world.onMainLine(station)
+        ? [el("h3", {}, ["What freight trains do here"]), el("ul", { className: "roles" }, [el("li", {}, [loadRole]), el("li", {}, [unloadRole])])]
+        : []),
       ...(factory?.kind === "steelWorks" ? buyersSection(this.world, factory, (s) => this.controller.select(s)) : []),
       station.kind === "passenger" && town ? riders : "",
       station.kind === "passenger" && town
@@ -4228,21 +4249,48 @@ export class Hud {
     const size = el("p", { className: "meta" });
     const outlook = el("p", { className: "hint" });
     const works = factory.kind === "steelWorks";
-    const process = el("p", { className: "meta" });
+    // The recipe: what goes in (a works' coal and ore), what comes out, and who wants it.
+    const cell = (glyph: IconName, title: string, extra: Array<Node | string> = []) => {
+      const name = el("span", { className: "name" }, [title]);
+      const amount = el("span", { className: "amount" }, extra);
+      return { node: el("div", { className: "ingredient" }, [icon(glyph), name, amount]), name, amount };
+    };
+    const made = factoryCargo(factory, this.world);
+    const inputs = worksInputs(this.world, factory).map((input) => cell(input.cargo, CARGO_INFO[input.cargo].name));
+    const output = cell(made, CARGO_INFO[made].name);
+    const link = (f: Factory) => el("button", { className: "link", onclick: () => this.controller.select({ kind: "factory", id: f.id }) }, [f.name]);
+    const wanting = this.world.factories.filter((f) => f.kind === "steelWorks" && !f.closed);
+    const wantedBy =
+      made === "coal" || made === "ore"
+        ? wanting.length > 0
+          ? [cell(factoryCargo(wanting[0]!, this.world), "Steel works", wanting.flatMap((f, i) => [...(i > 0 ? [", "] : []), link(f)])).node]
+          : []
+        : works
+          ? []
+          : [cell("people", "Towns", ["build with it"]).node];
+    const recipe = el("div", { className: "recipe" }, [
+      ...inputs.flatMap((input, i) => [...(i > 0 ? [el("span", { className: "op" }, ["+"])] : []), input.node]),
+      ...(inputs.length > 0 ? [el("span", { className: "op" }, ["→"])] : []),
+      output.node,
+      ...(wantedBy.length > 0 ? [el("span", { className: "op" }, ["→"]), ...wantedBy] : []),
+    ]);
+    const today = el("p", { className: "meta" });
     this.live = () => {
       const event = this.world.events.find((e) => e.factoryId === id);
       const cargo = factoryCargo(factory, this.world);
       const product = CARGO_INFO[cargo].name.toLowerCase();
-      const era = worksEra(this.world);
-      const waiting = (c: "coal" | "ore") => yards.reduce((sum, s) => sum + s.stock[c], 0);
-      process.hidden = factory.closed;
-      process.textContent = works
-        ? `${era.process}: ${era.ore} t ore and ${era.coal} t coal make 1 t ${product}, up to ${factoryOutput(this.world, factory)} t an hour. In its yards: ${waiting("coal")} t coal, ${waiting("ore")} t ore.`
-        : cargo === "coal"
-          ? "Its coal goes to a steel works, which pays for it and needs it, with iron ore, to make iron and steel."
-          : cargo === "ore"
-            ? "Its iron ore goes to a steel works, which pays for it and needs it, with coal, to make iron and steel."
-            : "";
+      const rate = factoryOutput(this.world, factory);
+      recipe.hidden = today.hidden = factory.closed;
+      for (const [i, input] of worksInputs(this.world, factory).entries()) {
+        const shown = inputs[i]!;
+        shown.node.classList.toggle("short", input.short);
+        shown.name.textContent = `${input.perTonne} t ${CARGO_INFO[input.cargo].name.toLowerCase()}`;
+        shown.amount.textContent = `${input.held} t in the yard`;
+      }
+      if (works) output.name.textContent = `1 t ${product}`;
+      output.amount.textContent = works ? `up to ${rate} t an hour` : `${rate} t an hour`;
+      today.textContent = `${works ? `${worksEra(this.world).process} · ` : ""}Made today: ${factory.madeToday} t`;
+      const issue = factoryIssue(this.world, factory);
       status.textContent = factory.closed
         ? "Closed for good: it has run out. Its yards keep what they hold"
         : event?.kind === "strike"
@@ -4251,9 +4299,9 @@ export class Hud {
             ? "Idle: no station collects from it"
             : yards.every((s) => s.stock[cargo] >= STOCKPILE_CAPACITY)
               ? "Yard full: output is lost until a freight train loads"
-              : works && (waiting("coal") < era.coal || waiting("ore") < era.ore)
-                ? `Waiting for coal and ore: it makes ${product} only from what its yards hold`
-                : `${works ? "Can make" : "Producing"} ${factoryOutput(this.world, factory)} t of ${product} an hour${event?.kind === "boom" ? `: double shifts until the end of ${this.world.dayName(Math.round(event.until / MINUTES_PER_DAY))}` : ""}`;
+              : issue && issue.kind.startsWith("needs")
+                ? issue.text
+                : `${works ? "Making" : "Producing"} ${product}${event?.kind === "boom" ? `: double shifts until the end of ${this.world.dayName(Math.round(event.until / MINUTES_PER_DAY))}` : ""}`;
       const customers = this.world.factoryCustomers(factory);
       const target = factoryLevelFor(customers.length);
       size.hidden = outlook.hidden = factory.closed;
@@ -4276,7 +4324,8 @@ export class Hud {
     this.panel.append(
       el("h2", {}, [factory.name]),
       status,
-      process,
+      recipe,
+      today,
       size,
       outlook,
       el("h3", {}, ["Delivers to"]),

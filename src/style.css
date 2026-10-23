@@ -758,11 +758,11 @@ button.primary:hover {
 }
 
 .panel .stop select {
-  width: 110px;
+  width: 104px;
 }
 
 .panel .stop select.freight {
-  width: 76px;
+  width: 92px;
 }
 
 .panel .stop input[type="number"] {
@@ -770,7 +770,7 @@ button.primary:hover {
 }
 
 .panel .stop .deps input {
-  width: 110px;
+  width: 72px;
 }
 
 .panel .actions {
@@ -1718,6 +1718,67 @@ button.locked {
 .panel ul.buyers .chip {
   flex: none;
   padding: 1px 8px;
+}
+
+/* A factory's recipe: what goes in, what comes out and who wants it, each a card with its cargo's icon. */
+.panel .recipe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 4px;
+}
+
+.panel .recipe .op {
+  color: var(--text-dim);
+  font-size: 16px;
+}
+
+.panel .ingredient {
+  display: grid;
+  grid-template-columns: auto auto;
+  column-gap: 8px;
+  align-items: center;
+  padding: 6px 10px;
+  background: var(--control);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.panel .ingredient .icon {
+  grid-row: span 2;
+  width: 26px;
+  height: 26px;
+}
+
+.panel .ingredient .name {
+  font-weight: 600;
+}
+
+.panel .ingredient .amount {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.panel .ingredient.short {
+  border-color: var(--bad);
+}
+
+.panel .ingredient.short .icon,
+.panel .ingredient.short .amount {
+  color: var(--bad);
+}
+
+/* Under a freight train's timetable row: what Load or Unload does at that stop. */
+.panel .stop-note {
+  margin: -2px 0 2px 24px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.panel ul.roles {
+  margin: 0 0 6px;
+  padding-left: 18px;
 }
 
 .panel table.lines th .sort {

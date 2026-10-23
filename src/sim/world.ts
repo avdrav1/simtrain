@@ -3750,7 +3750,7 @@ export class World implements TrainWorld {
   }
 
   /** What a Load stop at `station` may take: only the works' metal at a steel works' yard, else any cargo. */
-  private loadable(station: Station): readonly Cargo[] {
+  loadable(station: Station): readonly Cargo[] {
     return this.worksOf(station) ? WORKS_OUTPUT : CARGOES;
   }
 

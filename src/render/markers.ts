@@ -45,8 +45,9 @@ const GLYPHS: Record<IssueKind, { icon: IconName; crossed: boolean }> = {
   givingUp: { icon: "clock", crossed: false },
   slow: { icon: "clock", crossed: false },
   rising: { icon: "rising", crossed: false },
-  needsCoal: { icon: "cargo", crossed: false },
-  needsOre: { icon: "cargo", crossed: false },
+  needsCoal: { icon: "coal", crossed: false },
+  needsOre: { icon: "ore", crossed: false },
+  // Drawn as both, each in its half of the badge (see `badge`).
   needsCoalOre: { icon: "cargo", crossed: false },
   yardFull: { icon: "cargo", crossed: false },
   strike: { icon: "pause", crossed: false },
@@ -184,7 +185,7 @@ export class Markers {
     return this.cached(`dot:${fill}`, () => new GraphicsContext().circle(12, 12, DOT_RADIUS).fill(fill).stroke({ width: 3.3, color: INK }));
   }
 
-  /** A round badge in `fill` with the kind's glyph on it: coal and ore split down the middle when both are short. */
+  /** A round badge in `fill` with the kind's glyph on it: coal and ore side by side, each on its half, when both are short. */
   private badge(kind: IssueKind, fill: number): GraphicsContext {
     return this.cached(`${kind}:${fill}`, () => {
       const c = new GraphicsContext().circle(12, 12, BADGE_RADIUS).fill(fill);
@@ -194,8 +195,18 @@ export class Markers {
       }
       c.circle(12, 12, BADGE_RADIUS).stroke({ width: 3, color: INK });
       const dark = fill === COAL || fill === ORE || fill === ALARM || kind === "needsCoalOre";
+      // At `scale` of full size, centred on (x, 12); strokes are drawn in the badge's units, so small glyphs keep a readable line.
+      const glyph = (icon: IconName, x: number, scale: number, width: number) => {
+        c.save();
+        c.scale(scale).translate(x - 12 * scale, 12 - 12 * scale);
+        for (const d of PATHS[icon]) c.path(new GraphicsPath(d)).stroke({ width, color: dark ? LIGHT_INK : INK, cap: "round", join: "round" });
+        c.restore();
+      };
       const { icon, crossed } = GLYPHS[kind];
-      for (const d of PATHS[icon]) c.path(new GraphicsPath(d)).stroke({ width: 2.4, color: dark ? LIGHT_INK : INK, cap: "round", join: "round" });
+      if (kind === "needsCoalOre") {
+        glyph("coal", 4.5, 0.55, 1.8);
+        glyph("ore", 19.5, 0.55, 1.8);
+      } else glyph(icon, 12, 1, 2.4);
       if (crossed) c.moveTo(3.5, 3.5).lineTo(20.5, 20.5).stroke({ width: 5.5, color: fill, cap: "round" }).moveTo(3.5, 3.5).lineTo(20.5, 20.5).stroke({ width: 3, color: SLASH, cap: "round" });
       return c;
     });
