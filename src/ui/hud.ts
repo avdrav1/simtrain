@@ -56,7 +56,7 @@ import {
   serviceOf,
 } from "../sim/economy";
 import { TECH, priceLevel, worksEra } from "../sim/history";
-import { MAP_SIZES, type MapSize, SHOWCASE_FUNDS, buildFirstLine, cheapestLink } from "../sim/scenario";
+import { MAP_SIZES, type MapSize, buildFirstLine, cheapestLink } from "../sim/scenario";
 import { Coach, SPOT_RADIUS, type Target, type TourStop } from "./coach";
 import { Replay, hasGrowth } from "./replay";
 import { type LineReport, type LineSort, type Tone, compareLines, formatMinutes, lineReport, routeSummary, shortMinutes } from "./lines";
@@ -70,7 +70,7 @@ import { factoryIssue, worksInputs } from "../sim/status";
 import { type Series, chart, compact } from "./chart";
 import { Overview } from "./overview";
 import { ageYears, reliability, wearFactor } from "../sim/wear";
-import { CARDS, HEAT_TARGETS, KIND_LABEL, RUN_TARGETS_NEEDED, RUN_YEARS, combosOf } from "../sim/cards";
+import { CARDS, KIND_LABEL, RUN_TARGETS_NEEDED, RUN_YEARS, combosOf } from "../sim/cards";
 import { CAMPAIGN, STAR_FUNDS_SHARE, type Tool, campaignStars, offers } from "../sim/campaign";
 import { MISSIONS, MISSION_KEEP_SHARE, missionStars } from "../sim/mission";
 import {
@@ -87,16 +87,16 @@ import {
   unlockHeat,
   unlockedHeat,
 } from "./progress";
-import { type BoardReply, type ScoreReply, utcDay } from "../leaderboard/shared";
-import { fetchBoard, postScore } from "../leaderboard/client";
+import type { ScoreReply } from "../leaderboard/shared";
+import { postScore } from "../leaderboard/client";
 import { dailyShareText, ordinal } from "./daily";
 import { telemetry } from "../telemetry/client";
 import { MAX_NOTE } from "../telemetry/playtest";
 import type { DaySnapshot } from "../sim/economy";
 import { type Objectives, type Step, type StepAction, objectives, playerStations, routable } from "./objectives";
 import { type Tip, type TipId, steelLesson } from "./lesson";
-import { MAX_SEED, MONEY_PRESETS, type ScenarioChoice, type ScenarioMode, defaultStartYear, parseMoney, parseSeed, scenarioQuery } from "./scenario";
-import { nextMapQuery, restartQuery } from "./restart";
+import { MAX_SEED, type ScenarioChoice, type ScenarioMode, defaultStartYear, parseSeed, scenarioQuery } from "./scenario";
+import { nextMap, restartQuery } from "./restart";
 import { FundsWatch, type FundsWarning, LOW_FUNDS_DAYS, canBorrow } from "../sim/funds";
 
 const TOOLS: Array<{ tool: Tool; label: string; key: string; icon: IconName }> = [
@@ -490,15 +490,15 @@ export class Hud {
       return !controller.sound.muted;
     });
     // Shown once this campaign map is won, so it is there after choosing to keep building.
-    const nextItem = menuItem("Next map", "Go on to the next campaign map", () => this.nextMap());
+    const nextItem = menuItem("Next map", "Go on to the next campaign map", () => this.startNextMap());
     const showNext = () => {
-      const level = this.world.campaign?.level;
-      nextItem.hidden = nextMapQuery(this.world) === null;
-      if (!nextItem.hidden) nextItem.textContent = `Next map: ${CAMPAIGN[level! + 1]!.name}`;
+      const next = nextMap(this.world);
+      nextItem.hidden = next === null;
+      if (next) nextItem.textContent = `Next map: ${next.name}`;
     };
     menu.append(
       nextItem,
-      menuItem("New game…", "Pick a game or showcase, a map and the money to start with", () => this.showScenario()),
+      menuItem("New game…", "Start a campaign map or a sandbox game", () => this.showScenario()),
       ...(restartQuery(world) ? [menuItem("Restart this map", "Start this map again from the beginning, with the same towns, money and deadline", () => actions.restart(true))] : []),
       menuItem("Reports", "Finances, lines and past years", () =>
         controller.select({ kind: this.world.money === null ? "lines" : "finances", id: 0 }),
@@ -856,7 +856,7 @@ export class Hud {
     list.append(allItem);
     const run = this.world.run;
     if (goal.status === "won") {
-      const next = this.world.campaign ? CAMPAIGN[this.world.campaign.level + 1] : undefined;
+      const next = nextMap(this.world);
       const won = el("li", { className: "done won" }, [
         run
           ? `Every town linked. Now meet ${RUN_TARGETS_NEEDED} of each year's three targets.`
@@ -864,7 +864,7 @@ export class Hud {
             ? "You won! Keep building, or go on to the next map."
             : "You won! Keep building, or start a new game from the Game menu.",
       ]);
-      if (next && nextMapQuery(this.world)) won.append(el("button", { className: "primary", onclick: () => this.nextMap() }, [`Next map: ${next.name}`]));
+      if (next) won.append(el("button", { className: "primary", onclick: () => this.startNextMap() }, [`Next map: ${next.name}`]));
       list.append(won);
     }
     if (goal.status === "lost") {
@@ -934,10 +934,10 @@ export class Hud {
     };
   }
 
-  /** Leaves this won campaign map for the next one, asking first since this game is replaced. */
-  private nextMap(): void {
-    const query = nextMapQuery(this.world);
-    if (query) this.actions.start(query);
+  /** Leaves this won campaign map for what comes next, asking first since this game is replaced. */
+  private startNextMap(): void {
+    const next = nextMap(this.world);
+    if (next) this.actions.start(next.query);
   }
 
   /** "Make 300 t of steel by the end of May 1884, on the $400,000 you start with." */
@@ -1302,7 +1302,7 @@ export class Hud {
           `Things happen on the map too. A town's fair sends out twice the riders for a day. Where a town's service isn't Good, a rival coach company may move in and take ${Math.round((1 - COACH_RIDERS) * 100)}% of its riders until its service is Good. A factory may work double shifts or stop work for a while, a new factory may open, and once the game is well on an old one may run out and close for good. The checklist shows what is going on.`,
         ]),
         more("Map sizes and getting around", [
-          "New game… offers Small, Normal, Large and Huge maps: from 3 towns to 12, with longer to link them up on a bigger map. Showcases come in every size too; on Large and Huge maps their towns are on separate lines of about four, meeting in towns where riders change. On a big map the overview in the corner shows all of it: tap or drag on it to look somewhere else, pick a town to go straight there, or press Whole map to zoom right out. It steps aside while a panel is open. Turn it on or off under Settings in the Game menu.",
+          "A Sandbox game in New game… comes in Small, Normal, Large and Huge: from 3 towns to 12, with longer to link them up on a bigger map. On a big map the overview in the corner shows all of it: tap or drag on it to look somewhere else, pick a town to go straight there, or press Whole map to zoom right out. It steps aside while a panel is open. Turn it on or off under Settings in the Game menu.",
         ]),
         more("Undo, night and seasons", [
           "Undo (or U) takes back the last thing you built, with all the money back, within two game hours and while it is unused. It puts back what you bulldozed too, a whole drag at once, for what that brought in.",
@@ -1613,7 +1613,7 @@ export class Hud {
   /** "Map 3: Across the water · March 1869 · 2 of 5 towns linked · $1,250,000": the game on the map, in a line. */
   private gameSummary(): string {
     const world = this.world;
-    const kind = this.mapName() ?? (world.run ? "Run" : world.goal ? "Game" : "Showcase");
+    const kind = this.mapName() ?? (world.run ? "Run" : world.goal ? "Sandbox" : "Showcase");
     const steel = world.goal?.steel;
     const towns = steel
       ? ` · ${steel.made} of ${steel.target} t of steel made`
@@ -1624,29 +1624,24 @@ export class Hud {
     return `${kind} · ${world.dayName(world.today())}${towns}${money}`;
   }
 
-  /** The New scenario dialog: what to start, on which map, with how much money, as a link or straight away. */
+  /**
+   * The New game dialog: Campaign (its six maps, then the steel mission) or Sandbox, on which map, as a
+   * link or straight away. Runs, the daily run and showcases aren't offered here; their links still work.
+   */
   showScenario(opening?: { saved: boolean; problem: string | null }): void {
     const wasPaused = this.ui.paused;
     const progress = campaignProgress();
-    const heats = unlockedHeat();
+    const finaleOpen = levelOpen(CAMPAIGN.length, progress);
+    // The campaign map being played and not yet won, to come back to.
+    const unfinished = this.world.campaign && this.world.goal?.status !== "won" ? this.world.campaign.level : null;
+    const campaignFirst = opening !== undefined || this.world.campaign !== null || this.world.mission !== null;
     const choice: ScenarioChoice = {
-      mode: this.world.mission
-        ? "mission"
-        : opening || this.world.campaign
-          ? "campaign"
-          : this.world.run
-            ? this.world.run.daily
-              ? "daily"
-              : "run"
-            : this.world.goal
-              ? "game"
-              : "showcase",
+      mode: this.world.mission || (campaignFirst && unfinished === null && finaleOpen) ? "mission" : campaignFirst ? "campaign" : "game",
       seed: null,
-      money: SHOWCASE_FUNDS,
+      money: "free",
       islands: false,
-      level: this.world.campaign && this.world.goal?.status !== "won" ? this.world.campaign.level : nextLevel(progress),
+      level: unfinished ?? nextLevel(progress),
       size: "normal",
-      heat: Math.min(this.world.run?.heat ?? 0, heats),
     };
     const random = () => Math.floor(Math.random() * (MAX_SEED + 1));
     const preview = el("code", { className: "scenario-link" });
@@ -1666,20 +1661,17 @@ export class Hud {
       }
       return row;
     };
-    /** Modes on a map of their own, with nothing to choose about it. */
-    const fixed = () => choice.mode === "campaign" || choice.mode === "mission" || choice.mode === "run" || choice.mode === "daily";
+    const sandbox = () => choice.mode === "game";
+    // The steel mission is the campaign's last step, so Campaign stays lit while it is picked.
     const mode = segmented<ScenarioMode>(
       [
         ["Campaign", "campaign"],
-        ["Steel mission", "mission"],
-        ["Daily", "daily"],
-        ["Run", "run"],
-        ["Game", "game"],
-        ["Showcase", "showcase"],
-        ["Developed", "developed"],
+        ["Sandbox", "game"],
       ],
-      () => choice.mode,
-      (v) => (choice.mode = v),
+      () => (sandbox() ? "game" : "campaign"),
+      (v) => {
+        if (v === "game" || sandbox()) choice.mode = v;
+      },
     );
     const islands = segmented<boolean>(
       [
@@ -1702,10 +1694,8 @@ export class Hud {
     const sizeHint = el("span", { className: "hint" });
     refresh.push(() => {
       const c = MAP_SIZES[choice.size ?? "normal"];
-      sizeHint.textContent = `${c.towns} towns, ${c.size}×${c.size} tiles${choice.mode === "game" ? `, until the end of ${MONTHS[c.deadlineDay - 1]}` : ""}`;
+      sizeHint.textContent = `${c.towns} towns, ${c.size}×${c.size} tiles, until the end of ${MONTHS[c.deadlineDay - 1]}`;
     });
-    const sizeRow = el("div", { className: "field-row" }, [el("label", {}, ["Size"]), sizes, sizeHint]);
-    refresh.push(() => (sizeRow.hidden = fixed()));
     const yearRow = el("div", { className: "field-row" }, [
       el("label", {}, ["Start year"]),
       segmented<number>(
@@ -1714,41 +1704,11 @@ export class Hud {
         (v) => (choice.year = v),
       ),
     ]);
-    refresh.push(() => (yearRow.hidden = fixed()));
-    const heatRow = el("div", { className: "field-row" }, [
-      el("label", {}, ["Heat"]),
-      segmented<number>(
-        Array.from({ length: heats + 1 }, (_, h) => [String(h), h]),
-        () => choice.heat ?? 0,
-        (v) => (choice.heat = v),
-      ),
-      el("span", { className: "hint" }, [`Each heat asks ${Math.round(HEAT_TARGETS * 100)}% more of every year's targets.`]),
-    ]);
-    refresh.push(() => (heatRow.hidden = choice.mode !== "run" || heats === 0));
-    // Today's board, once it answers.
-    let board: BoardReply | null = null;
-    void fetchBoard(utcDay(new Date())).then((reply) => {
-      board = reply;
-      update();
-    });
     const modeHint = el("p", { className: "hint" });
     refresh.push(() => {
-      modeHint.textContent =
-        choice.mode === "campaign"
-          ? "Six maps, each harder than the last. Win one to open the next, and earn up to three stars on each."
-          : choice.mode === "mission"
-          ? `${MISSIONS.steel.blurb} A short lesson on one map, with only the tools it teaches.`
-          : choice.mode === "daily"
-          ? `Today's run: the same map and cards for everyone. Your first finished run today goes on the board, anonymously.${
-              board && board.played > 0 ? ` ${board.played} played today${board.top[0] === undefined ? "." : `; best ${formatMoney(board.top[0])}.`}` : ""
-            }`
-          : choice.mode === "run"
-          ? `Five years on a new map, with a card to pick at the start and after each year. Meet ${RUN_TARGETS_NEEDED} of each year's three targets and stay solvent; your score is your net worth at the end.${bestText(bestRunScore(choice.heat ?? 0))}`
-          : choice.mode === "game"
-          ? "Connect the towns before the deadline, with just enough money to start."
-          : choice.mode === "showcase"
-            ? "A running network to watch or build on: towns joined by passenger and freight lines."
-            : "The same, with the towns already grown into a city and its neighbours.";
+      modeHint.textContent = sandbox()
+        ? "Connect the towns before the deadline, with just enough money to start, then keep building as long as you like."
+        : `Six maps, each harder than the last, then the ${MISSIONS.steel.name.toLowerCase()}. Win one to open the next, and earn up to three stars on each.`;
     });
     const seedInput = el("input", { type: "text", inputMode: "numeric", placeholder: "random", className: "seed" });
     seedInput.oninput = () => {
@@ -1766,23 +1726,6 @@ export class Hud {
         update();
       },
     }, ["🎲"]);
-    const presets = segmented<number | "free">(
-      MONEY_PRESETS.map((m) => [m === "free" ? "Free" : `$${m >= 1_000_000 ? `${m / 1_000_000}M` : `${m / 1_000}k`}`, m]),
-      () => choice.money,
-      (v) => {
-        choice.money = v;
-        custom.value = "";
-      },
-    );
-    const custom = el("input", { type: "text", inputMode: "decimal", placeholder: "or type a sum, e.g. 750k", className: "money" });
-    custom.oninput = () => {
-      const sum = parseMoney(custom.value);
-      custom.classList.toggle("bad", custom.value.trim() !== "" && sum === null);
-      if (sum !== null) choice.money = sum;
-      update();
-    };
-    const moneyRow = el("div", { className: "field-row" }, [el("label", {}, ["Money"]), presets, custom]);
-    refresh.push(() => (moneyRow.hidden = choice.mode === "game" || fixed() || choice.cheat === true));
     const cheat = segmented<boolean>(
       [
         ["Off", false],
@@ -1798,33 +1741,57 @@ export class Hud {
         : "";
     });
     const cheatRow = el("div", { className: "field-row" }, [el("label", {}, ["Cheats"]), cheat, cheatHint]);
-    refresh.push(() => (cheatRow.hidden = choice.mode === "mission" || choice.mode === "run" || choice.mode === "daily"));
+    // A mission's budget is its challenge: no cheat.
+    refresh.push(() => (cheatRow.hidden = choice.mode === "mission"));
     const levels = el("ol", { className: "levels" });
-    CAMPAIGN.forEach((level, i) => {
-      const open = levelOpen(i, progress);
-      const stars = progress[i] ?? 0;
+    /** One step of the campaign in the list: its number, name, year and line, and the stars won on it. */
+    const step = (i: number, name: string, text: string, open: boolean, stars: HTMLElement, picked: () => boolean, pick: () => void) => {
       const b = el("button", {
         type: "button",
         disabled: !open,
-        title: open ? `Map ${i + 1}: ${level.name}` : "Win the map before to open this one",
+        title: open ? `Map ${i + 1}: ${name}` : "Win the map before to open this one",
         onclick: () => {
-          choice.level = i;
+          pick();
           update();
         },
       }, [
         el("span", { className: "level-num" }, [open ? String(i + 1) : "🔒"]),
-        el("span", { className: "level-text" }, [el("strong", {}, [level.name]), el("span", {}, [`${level.config.startYear}. ${level.blurb}`])]),
-        el("span", { className: "level-stars", title: progress[i] === 0 ? "Won with unlimited money: no stars" : "" }, [stars ? starText(stars) : progress[i] === 0 ? "✓" : ""]),
+        el("span", { className: "level-text" }, [el("strong", {}, [name]), el("span", {}, [text])]),
+        stars,
       ]);
-      refresh.push(() => b.classList.toggle("active", choice.level === i));
+      refresh.push(() => b.classList.toggle("active", picked()));
       levels.append(el("li", {}, [b]));
+    };
+    CAMPAIGN.forEach((level, i) => {
+      const stars = progress[i] ?? 0;
+      step(
+        i,
+        level.name,
+        `${level.config.startYear}. ${level.blurb}`,
+        levelOpen(i, progress),
+        el("span", { className: "level-stars", title: progress[i] === 0 ? "Won with unlimited money: no stars" : "" }, [stars ? starText(stars) : progress[i] === 0 ? "✓" : ""]),
+        () => choice.mode === "campaign" && choice.level === i,
+        () => {
+          choice.mode = "campaign";
+          choice.level = i;
+        },
+      );
     });
+    step(
+      CAMPAIGN.length,
+      MISSIONS.steel.name,
+      MISSIONS.steel.blurb,
+      finaleOpen,
+      el("span", { className: "level-stars" }),
+      () => choice.mode === "mission",
+      () => (choice.mode = "mission"),
+    );
+    const sizeRow = el("div", { className: "field-row" }, [el("label", {}, ["Size"]), sizes, sizeHint]);
     const mapRow = el("div", { className: "field-row" }, [el("label", {}, ["Map"]), seedInput, dice]);
     const landRow = el("div", { className: "field-row" }, [el("label", {}, ["Land"]), islands]);
     refresh.push(() => {
-      levels.hidden = choice.mode !== "campaign";
-      mapRow.hidden = fixed() && choice.mode !== "run";
-      landRow.hidden = fixed();
+      levels.hidden = sandbox();
+      for (const row of [sizeRow, yearRow, mapRow, landRow]) row.hidden = !sandbox();
     });
     const query = () => scenarioQuery(choice, random);
     const copy = el("button", {
@@ -1867,10 +1834,8 @@ export class Hud {
         levels,
         sizeRow,
         yearRow,
-        heatRow,
         mapRow,
         landRow,
-        moneyRow,
         cheatRow,
         el("p", { className: "hint" }, ["Link: ", preview]),
       ],
@@ -2071,15 +2036,18 @@ export class Hud {
       const query = (n: number) => scenarioQuery({ mode: "campaign", seed: null, money: "free", level: n }, () => 0);
       const buttons = [el("button", { onclick: () => this.closeModal(true) }, ["Keep playing"])];
       const lines: Array<string | HTMLElement> = [...body];
+      const next = nextMap(this.world);
+      const offerNext = () => {
+        if (!next) return;
+        lines.push(`Next: ${next.name}. ${next.blurb}`);
+        buttons.push(el("button", { className: "primary", onclick: () => this.actions.start(next.query) }, ["Next map"]));
+      };
       if (status === "won" && this.world.unlimitedMoney) {
         // A cheat win opens the next map but earns no stars, and never replaces stars earned fairly.
         recordStars(level, 0);
         lines.push("Unlimited money was on: this win opens the next map but earns no stars.");
         buttons.push(el("button", { onclick: () => this.actions.start(query(level)) }, ["Replay"]));
-        if (CAMPAIGN[level + 1]) {
-          lines.push(`Next: ${CAMPAIGN[level + 1]!.name}. ${CAMPAIGN[level + 1]!.blurb}`);
-          buttons.push(el("button", { className: "primary", onclick: () => this.actions.start(query(level + 1)) }, ["Next map"]));
-        }
+        offerNext();
       } else if (status === "won") {
         const stars = campaignStars(this.world);
         recordStars(level, stars);
@@ -2096,12 +2064,7 @@ export class Hud {
           ]),
         );
         buttons.push(el("button", { onclick: () => this.actions.start(query(level)) }, ["Replay"]));
-        if (CAMPAIGN[level + 1]) {
-          lines.push(`Next: ${CAMPAIGN[level + 1]!.name}. ${CAMPAIGN[level + 1]!.blurb}`);
-          buttons.push(el("button", { className: "primary", onclick: () => this.actions.start(query(level + 1)) }, ["Next map"]));
-        } else {
-          lines.push("That's the last map of the campaign. Well done!");
-        }
+        offerNext();
       } else {
         lines.push("Try the map again from the start, or keep playing it without a goal.");
         buttons.push(el("button", { className: "primary", onclick: () => this.actions.restart(false) }, ["Try this map again"]));
@@ -4442,11 +4405,6 @@ export class Hud {
       ...(factory.kind === "steelWorks" ? buyersSection(this.world, factory, (s) => this.controller.select(s)) : []),
     );
   }
-}
-
-/** " Your best: $4,200,000." after a run's description, or nothing before the first. */
-function bestText(best: number | null): string {
-  return best === null ? "" : ` Your best: ${formatMoney(best)}.`;
 }
 
 /** "Biggest cost: track upkeep, $30,000 a day. " for a money warning, or nothing when there are no bills. */

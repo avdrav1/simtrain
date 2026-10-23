@@ -1,12 +1,13 @@
 /**
- * Playing the same goal game again from the start, and going on to the next campaign map. A game
- * started from a link (?seed=N…) is remembered by that link, with a mark of the map it made; a later
- * visit that resumes the saved game on that same map can follow the link again for a fresh start. The
- * saved game itself doesn't hold its link, so a game resumed from elsewhere (an imported file, an older
- * save) has none, except a campaign map, which its number names.
+ * Playing the same goal game again from the start, and going on to the next campaign map (after the
+ * last, the steel mission). A game started from a link (?seed=N…) is remembered by that link, with a
+ * mark of the map it made; a later visit that resumes the saved game on that same map can follow the
+ * link again for a fresh start. The saved game itself doesn't hold its link, so a game resumed from
+ * elsewhere (an imported file, an older save) has none, except a campaign map, which its number names.
  */
 
 import { CAMPAIGN } from "../sim/campaign";
+import { MISSIONS } from "../sim/mission";
 import { mapSalt } from "../sim/requests";
 import type { World } from "../sim/world";
 import { scenarioQuery } from "./scenario";
@@ -36,9 +37,16 @@ export function restartQuery(world: World): string | null {
   return null;
 }
 
-/** The link to the campaign map after this one, once this one is won (winning opens it); null otherwise. */
-export function nextMapQuery(world: World): string | null {
+/**
+ * What comes after this campaign map once it is won (winning opens it): the next map, or after the
+ * last the steel mission, with the link that starts it; null otherwise.
+ */
+export function nextMap(world: World): { name: string; blurb: string; query: string } | null {
   const campaign = world.campaign;
-  if (!campaign || world.goal?.status !== "won" || !CAMPAIGN[campaign.level + 1]) return null;
-  return scenarioQuery({ mode: "campaign", seed: null, money: "free", level: campaign.level + 1 }, () => 0);
+  if (!campaign || world.goal?.status !== "won") return null;
+  const level = CAMPAIGN[campaign.level + 1];
+  if (level) return { name: level.name, blurb: level.blurb, query: scenarioQuery({ mode: "campaign", seed: null, money: "free", level: campaign.level + 1 }, () => 0) };
+  if (campaign.level !== CAMPAIGN.length - 1) return null;
+  const mission = MISSIONS.steel;
+  return { name: mission.name, blurb: mission.blurb, query: scenarioQuery({ mode: "mission", seed: null, money: "free" }, () => 0) };
 }

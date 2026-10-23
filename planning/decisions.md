@@ -113,6 +113,10 @@ Side effect: starting money and time scale (C-15, C-16) get tuned on the prototy
 
 **Counter-evidence logged:** C-15 (he won map 2 with $848 left of $1,050,000) and C-16 (never waiting; changed speed himself in three of seven maps).
 
+### 2026-10-23, mode list (Avniel)
+
+**Decided: New game offers two things, Campaign and Sandbox.** This settles the mode-list question from 2026-10-20 (CT expected exactly those two). Sandbox is the old "Game" mode under a new name, with the same rules (connect the towns by a deadline, then keep building) and the same options. The steel mission is the last step of the campaign, after the six maps, and opens once Archipelago is won. The campaign should teach one mechanic per map and build up to the full steel mission; that is still the C-01b and C-01c work. Runs, the daily run and showcases leave the menu but keep working from their links, so nothing is deleted and no saves are lost.
+
 ## Process notes
 
 - Each new tester gets one file in `feedback-log/`. Video sessions get a transcript appended to the same file. When the transcript is poor, sample frames and record a timeline from them; count evidence only from lines with a timestamp or a frame behind them.

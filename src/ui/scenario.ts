@@ -34,8 +34,6 @@ export interface ScenarioChoice {
   year?: number;
 }
 
-export const MONEY_PRESETS: ReadonlyArray<number | "free"> = ["free", 250_000, 1_000_000, 5_000_000];
-
 /** Highest map number the dialog offers; any whole number works. */
 export const MAX_SEED = 999_999;
 
@@ -74,16 +72,6 @@ export function parseSeed(text: string): number | null {
   if (!/^\d+$/.test(trimmed)) return null;
   const n = Number(trimmed);
   return n <= MAX_SEED ? n : null;
-}
-
-/** A sum typed into the dialog, allowing "$", commas and a trailing k or m; null when it isn't one. */
-export function parseMoney(text: string): number | null {
-  const match = /^\$?\s*([\d,]+(?:\.\d+)?)\s*([km])?$/i.exec(text.trim());
-  if (!match) return null;
-  const value = Number(match[1]!.replace(/,/g, ""));
-  if (!Number.isFinite(value)) return null;
-  const unit = match[2]?.toLowerCase();
-  return Math.round(value * (unit === "m" ? 1_000_000 : unit === "k" ? 1_000 : 1));
 }
 
 /** A size named in a link, or Normal. */

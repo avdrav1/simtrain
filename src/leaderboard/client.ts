@@ -5,8 +5,8 @@ const ENDPOINT = "/api/scores";
 const TIMEOUT_MS = 8_000;
 
 /**
- * Talks to the daily run's board (functions/api/scores.ts). Both calls come back null on any
- * failure: offline, a slow or refused answer, or the Vite dev server, which has no functions.
+ * Talks to the daily run's board (functions/api/scores.ts). Posting comes back null on any failure:
+ * offline, a slow or refused answer, or the Vite dev server, which has no functions.
  */
 export async function postScore(entry: ScoreEntry): Promise<ScoreReply | null> {
   try {
@@ -17,16 +17,6 @@ export async function postScore(entry: ScoreEntry): Promise<ScoreReply | null> {
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     return response.ok ? board<ScoreReply>(await response.json()) : null;
-  } catch {
-    return null;
-  }
-}
-
-/** A day's board, or null if it can't be had. */
-export async function fetchBoard(day: string): Promise<BoardReply | null> {
-  try {
-    const response = await fetch(`${ENDPOINT}?day=${encodeURIComponent(day)}`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
-    return response.ok ? board<BoardReply>(await response.json()) : null;
   } catch {
     return null;
   }
