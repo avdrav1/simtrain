@@ -224,8 +224,8 @@ kbd {
 }
 
 /* When the three islands don't fit side by side (the HUD measures them), the time pill takes a
-   second row, leaving the tools top left and money and the Game menu top right; on a screen too
-   narrow even for those two, the company island wraps as well rather than run off the edge. */
+   second row, leaving the tools top left and money and the Game menu top right; when even those two
+   don't fit (`.crowded`), the company island joins the time pill on the second row, at its right. */
 .toolbar.bar.stacked {
   flex-wrap: wrap;
   row-gap: 6px;
@@ -249,6 +249,10 @@ kbd {
 
 .toolbar.bar.stacked .group.time {
   order: 4;
+}
+
+.toolbar.bar.stacked.crowded .group.company {
+  order: 5;
 }
 
 
@@ -391,18 +395,23 @@ kbd {
   border-radius: 999px;
 }
 
+/* Over the map between the checklist and the panel, centred there, and above a panel stacked under the
+   map on a narrow screen (the HUD measures the room: `fitMapGap`). */
 .hint-bar {
   position: absolute;
-  bottom: 56px;
-  left: 50%;
+  bottom: var(--map-bottom, 56px);
+  left: calc((100% + var(--map-left, 16px) - var(--map-right, 16px)) / 2);
   transform: translateX(-50%);
-  max-width: calc(100% - 32px);
+  max-width: calc(100% - var(--map-left, 16px) - var(--map-right, 16px));
+  width: max-content;
+  box-sizing: border-box;
   padding: 6px 12px;
   background: var(--surface);
   -webkit-backdrop-filter: var(--blur);
   backdrop-filter: var(--blur);
   border: 1px solid var(--border);
-  border-radius: 999px;
+  /* A pill on one line, a rounded box once a narrow gap wraps it. */
+  border-radius: 14px;
   font-size: 12px;
   color: var(--text);
   pointer-events: none !important;
@@ -411,10 +420,11 @@ kbd {
 /* After each midnight, for a few seconds: the day's profit, riders and growing towns, above the hint. */
 .day-summary {
   position: absolute;
-  bottom: 96px;
-  left: 50%;
+  bottom: calc(var(--map-bottom, 56px) + 40px);
+  left: calc((100% + var(--map-left, 16px) - var(--map-right, 16px)) / 2);
   transform: translateX(-50%);
-  max-width: calc(100% - 32px);
+  max-width: calc(100% - var(--map-left, 16px) - var(--map-right, 16px));
+  box-sizing: border-box;
   padding: 6px 12px;
   background: var(--surface);
   -webkit-backdrop-filter: var(--blur);
@@ -509,11 +519,19 @@ kbd {
   margin: 0 0 10px;
 }
 
+/* At the foot of a dialog taller than the screen it stays in view, over a blur of what scrolls under it, so the buttons are always in reach. */
 .modal-actions {
+  position: sticky;
+  /* Into the dialog's bottom padding, which sticking otherwise keeps clear. */
+  bottom: -22px;
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  margin-top: 16px;
+  margin: 4px -26px -22px;
+  padding: 12px 26px 22px;
+  background: var(--surface-strong);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
 }
 
 /* A run's cards: three to pick from, side by side. */
@@ -658,7 +676,8 @@ button.primary:hover {
 .panel {
   position: relative;
   margin-left: auto;
-  width: min(600px, 100%);
+  /* Narrower beside the checklist on a small screen, to leave the hint some map (`--panel-room`). */
+  width: min(600px, 100%, var(--panel-room, 600px));
   max-height: 100%;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
@@ -737,11 +756,13 @@ button.primary:hover {
   margin-bottom: 6px;
 }
 
+/* A timetable row: on one line in a full-width panel; in a narrowed one it wraps rather than run off the edge. */
 .panel .stop {
   display: flex;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 3px;
   align-items: center;
-  padding: 4px;
+  padding: 4px 2px;
   border-radius: var(--radius-sm);
   white-space: nowrap;
 }
@@ -752,17 +773,17 @@ button.primary:hover {
 }
 
 .panel .stop .idx {
-  width: 16px;
+  width: 14px;
   text-align: right;
   opacity: 0.6;
 }
 
 .panel .stop select {
-  width: 110px;
+  width: 104px;
 }
 
 .panel .stop select.freight {
-  width: 76px;
+  width: 92px;
 }
 
 .panel .stop input[type="number"] {
@@ -770,7 +791,7 @@ button.primary:hover {
 }
 
 .panel .stop .deps input {
-  width: 110px;
+  width: 72px;
 }
 
 .panel .actions {
@@ -819,6 +840,8 @@ button.primary:hover {
   flex-direction: column;
   gap: 2px;
   min-width: 180px;
+  /* Its height is capped on opening, so on a short screen it scrolls. */
+  overflow-y: auto;
   padding: 6px;
   /* Solid: a blur inside the toolbar's own blur shows nothing behind it. */
   background: var(--surface-solid);
@@ -1272,7 +1295,7 @@ button.locked {
   }
 
   .hint-bar {
-    bottom: 64px;
+    bottom: max(64px, var(--map-bottom, 56px));
     font-size: 14px;
   }
 }
@@ -1304,6 +1327,14 @@ button.locked {
 
   .panel.wide {
     max-height: 100%;
+  }
+}
+
+/* Short screens (a Chromebook): the Game menu's rows closer together, so it fits without scrolling; touch keeps its 40px rows. */
+@media (max-height: 720px) {
+  .menu button {
+    padding-top: 2px;
+    padding-bottom: 2px;
   }
 }
 
@@ -1400,6 +1431,14 @@ button.locked {
   bottom: -7px;
   border-left: none;
   border-top: none;
+}
+
+.right > .coach-arrow {
+  left: -7px;
+  margin-left: 0;
+  margin-top: -6px;
+  border-top: none;
+  border-right: none;
 }
 
 #hud .coach-hint,
@@ -1622,13 +1661,15 @@ button.locked {
 
 /* ---- reports sheet ---- */
 
-/* Reports are read rather than used with the map: a wide sheet, with the checklist and overview out of the way. */
+/* Reports are read rather than used with the map: a wide sheet, with the checklist, overview and tool hint out of the way. */
 .panel.wide {
   width: min(1100px, 100%);
   margin-inline: auto;
 }
 
 .sheet-open .guide,
+.sheet-open .hint-bar,
+.sheet-open .day-summary,
 .panel-open .map-corner {
   display: none;
 }

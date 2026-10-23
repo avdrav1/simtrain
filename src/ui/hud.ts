@@ -133,6 +133,12 @@ const SPEED_TIP_IDLE_MS = 20_000;
 const DAY_SUMMARY_MS = 6_000;
 /** True on a device driven by fingers rather than a mouse. */
 const TOUCH = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+/** The narrowest stretch of map, between the checklist and the panel, a tool hint gets: the panel narrows to leave it. */
+const MAP_GAP_MIN = 300;
+/** The panel narrows for the hint no further than this. */
+const PANEL_MIN_WIDTH = 380;
+/** How high the tool hint sits off the bottom of the screen, clear of the turn buttons, unless a panel below it pushes it up. */
+const HINT_BOTTOM = 56;
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -330,7 +336,7 @@ export class Hud {
     const time = el("div", { className: "group time" });
     const company = el("div", { className: "group company" });
     toolbar.append(build, time, company);
-    this.fitBar(toolbar, [build, time, company]);
+    this.fitBar(toolbar, [build, time, company], build, company);
     const tools = el("div", { className: "tools" });
     /** A tool button, or, where this map keeps the tool back, a dimmed one with a padlock that only says so. */
     const toolButton = (tool: Tool, label: string, key: string, name: IconName, title: string, pick: () => void) => {
@@ -518,6 +524,8 @@ export class Hud {
       onclick: () => {
         showNext();
         menu.hidden = !menu.hidden;
+        // On a short screen it scrolls rather than run off the bottom.
+        if (!menu.hidden) menu.style.maxHeight = `${Math.max(160, innerHeight - menu.getBoundingClientRect().top - 8)}px`;
       },
     }, [
       icon("menu"),
@@ -546,8 +554,11 @@ export class Hud {
       turn(1, "↻", "Turn the map clockwise (.)"),
     ]);
     const corner = el("div", { className: "map-corner" }, [turns, this.overview.element]);
-    root.append(toolbar, this.toolOptions, el("div", { className: "main" }, [this.guide, this.panel]), this.hint, this.daySummary, this.message, corner, this.modal);
-    this.coach = new Coach(root);
+    const main = el("div", { className: "main" }, [this.guide, this.panel]);
+    root.append(toolbar, this.toolOptions, main, this.hint, this.daySummary, this.message, corner, this.modal);
+    this.fitMapGap(main);
+    // Its pointer moves aside rather than cover the tool's choices under the toolbar, the checklist or the panel.
+    this.coach = new Coach(root, [this.toolOptions, this.guide, this.panel]);
     this.seenGoalStatus = world.goal?.status ?? null;
     this.seenBankruptAt = world.bankruptAt;
     this.fundsWatch = new FundsWatch(world);
@@ -564,16 +575,51 @@ export class Hud {
   /**
    * Puts the top bar on two rows (see `.toolbar.bar.stacked`) whenever its three groups don't fit
    * side by side: on a narrow screen, a laptop whose wider mouse-sized buttons need more room, at a
-   * browser zoom, or once the money grows longer. The groups keep their widths either way, so it settles.
+   * browser zoom, or once the money grows longer. Where even the tools and the company island don't fit
+   * side by side (a Chromebook's 1280 pixels), the company joins the time pill on the second row
+   * (`.crowded`) rather than take a third. The groups keep their widths either way, so it settles.
    */
-  private fitBar(bar: HTMLElement, groups: HTMLElement[]): void {
+  private fitBar(bar: HTMLElement, groups: HTMLElement[], build: HTMLElement, company: HTMLElement): void {
     const fit = () => {
       const gap = parseFloat(getComputedStyle(bar).columnGap) || 0;
-      const needed = groups.reduce((sum, g) => sum + (g.hidden ? 0 : g.getBoundingClientRect().width), 0) + gap * (groups.length - 1);
-      bar.classList.toggle("stacked", needed > bar.clientWidth + 0.5);
+      const width = (g: HTMLElement) => (g.hidden ? 0 : g.getBoundingClientRect().width);
+      const room = bar.clientWidth + 0.5;
+      const needed = groups.reduce((sum, g) => sum + width(g), 0) + gap * (groups.length - 1);
+      bar.classList.toggle("stacked", needed > room);
+      bar.classList.toggle("crowded", width(build) + gap + width(company) > room);
     };
     const watch = new ResizeObserver(fit);
     for (const node of [bar, ...groups]) watch.observe(node);
+  }
+
+  /**
+   * Keeps the tool hint and the day's summary over the map between the checklist and the panel
+   * (`--map-left` and `--map-right` on the HUD), so on a short screen, where both run to the bottom,
+   * neither is covered; and narrows the panel (`--panel-room`) where the map left between them would be
+   * too thin to read a hint in. Side by side only: stacked, on a narrow screen, the hint spans it.
+   */
+  private fitMapGap(main: HTMLElement): void {
+    let queued = 0;
+    const fit = () => {
+      queued = 0;
+      const style = getComputedStyle(main);
+      const row = style.flexDirection === "row";
+      const gap = parseFloat(style.columnGap) || 0;
+      const box = main.getBoundingClientRect();
+      const guide = this.guide.getBoundingClientRect();
+      const left = row && guide.width > 0 ? guide.right : box.left;
+      const panel = this.panel.getBoundingClientRect();
+      const right = row && panel.width > 0 ? panel.left : box.right;
+      this.root.style.setProperty("--panel-room", row ? `${Math.max(PANEL_MIN_WIDTH, box.right - left - 2 * gap - MAP_GAP_MIN)}px` : "100%");
+      this.root.style.setProperty("--map-left", `${left + gap}px`);
+      this.root.style.setProperty("--map-right", `${innerWidth - right + gap}px`);
+      // Stacked, the panel runs the screen's width at the bottom: the hint goes above it.
+      const above = !row && panel.height > 0 ? innerHeight - panel.top + gap : 0;
+      this.root.style.setProperty("--map-bottom", `${Math.max(HINT_BOTTOM, above)}px`);
+    };
+    // A frame later: setting the panel's room resizes it, and that is measured on the next pass.
+    const watch = new ResizeObserver(() => (queued ||= requestAnimationFrame(fit)));
+    for (const node of [main, this.guide, this.panel]) watch.observe(node);
   }
 
   private foldGuide(folded: boolean): void {

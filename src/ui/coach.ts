@@ -40,23 +40,47 @@ function boxOf(target: Target): DOMRect | null {
   return new DOMRect(left - PAD, top - PAD, right - left + 2 * PAD, bottom - top + 2 * PAD);
 }
 
+/** Whether two boxes overlap. */
+function meets(a: { left: number; top: number; right: number; bottom: number }, b: DOMRect): boolean {
+  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
+
 /**
  * Puts `bubble` beside `box`, below it if there is room and above it otherwise, kept on screen, with
- * its arrow lined up on the box's centre.
+ * its arrow lined up on the box's centre. Where below would cover one of `clear` (the tool's choices
+ * under the toolbar, the checklist), it goes to the right of `island` (the toolbar group the target
+ * is in, so the rest of the group stays readable) instead, when there is room there and that covers none.
  */
-function place(bubble: HTMLElement, arrow: HTMLElement, box: DOMRect): void {
+function place(bubble: HTMLElement, arrow: HTMLElement, box: DOMRect, clear: readonly DOMRect[] = [], island: DOMRect = box): void {
   const w = bubble.offsetWidth;
   const h = bubble.offsetHeight;
   const margin = 8;
-  const below = box.bottom + GAP + h <= innerHeight - margin || box.top - GAP - h < margin;
-  const top = below ? Math.min(box.bottom + GAP, innerHeight - h - margin) : box.top - GAP - h;
   const centre = box.left + box.width / 2;
   const left = Math.max(margin, Math.min(innerWidth - w - margin, centre - w / 2));
+  const belowTop = Math.min(box.bottom + GAP, innerHeight - h - margin);
+  const middle = box.top + box.height / 2;
+  const side = { left: island.right + GAP, top: Math.max(margin, Math.min(innerHeight - h - margin, middle - h / 2)) };
+  const right =
+    clear.some((r) => meets({ left, top: belowTop, right: left + w, bottom: belowTop + h }, r)) &&
+    side.left + w <= innerWidth - margin &&
+    !clear.some((r) => meets({ ...side, right: side.left + w, bottom: side.top + h }, r));
+  bubble.classList.toggle("right", right);
+  if (right) {
+    bubble.style.left = `${side.left}px`;
+    bubble.style.top = `${side.top}px`;
+    bubble.classList.remove("below", "above");
+    arrow.style.left = "";
+    arrow.style.top = `${Math.max(10, Math.min(h - 10, middle - side.top))}px`;
+    return;
+  }
+  const below = box.bottom + GAP + h <= innerHeight - margin || box.top - GAP - h < margin;
+  const top = below ? belowTop : box.top - GAP - h;
   bubble.style.left = `${left}px`;
   bubble.style.top = `${Math.max(margin, top)}px`;
   bubble.classList.toggle("below", below);
   bubble.classList.toggle("above", !below);
   arrow.style.left = `${Math.max(14, Math.min(w - 14, centre - left))}px`;
+  arrow.style.top = "";
 }
 
 /** Called when a tour closes: whether it was seen to the end, and the stop it closed on (counting from 0). */
@@ -76,7 +100,8 @@ export class Coach {
   private readonly hintRing: HTMLDivElement;
   private tour: { stops: TourStop[]; index: number; done: TourDone } | null = null;
 
-  constructor(root: HTMLElement) {
+  /** `keepClear`: HUD elements the in-play pointer moves aside for rather than cover. */
+  constructor(root: HTMLElement, private readonly keepClear: readonly HTMLElement[] = []) {
     this.spot = el("div", "coach-spot");
     this.cardArrow = el("div", "coach-arrow");
     this.cardBody = el("div", "coach-body");
@@ -168,6 +193,8 @@ export class Coach {
     if (this.hintText.textContent !== hint.text) this.hintText.textContent = hint.text;
     this.hintRing.classList.toggle("round", !Array.isArray(hint.target));
     Object.assign(this.hintRing.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
-    place(this.hint, this.hintArrow, box);
+    const clear = this.keepClear.filter((e) => !e.hidden).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0);
+    const island = Array.isArray(hint.target) ? hint.target[0]?.closest(".group, .toolbar")?.getBoundingClientRect() : undefined;
+    place(this.hint, this.hintArrow, box, clear, island);
   }
 }
