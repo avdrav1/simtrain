@@ -1,6 +1,6 @@
 # Carnegie: Decisions and Triage Rules
 
-Last updated: 2026-10-21.
+Last updated: 2026-10-23.
 
 ## Vision filter (DRAFT, Avniel to confirm)
 
@@ -89,6 +89,29 @@ Side effect: starting money and time scale (C-15, C-16) get tuned on the prototy
 - Time scale (C-16): Ilia ran at 8x and still spent a lot of time waiting; Connor said the date barely moved. Before touching the time scale, check what speed Connor played at. If he was at 1x the whole session, the fix may be making the speed control obvious, not changing the clock.
 
 **Note for round 2 recruiting.** Ilia is the target audience and gave a stronger read on where the fun is than the written review did. Round 2 on the prototype should include at least one more player like him, not only designers.
+
+### 2026-10-23, from Lorenzo "Exillius"'s QA report
+
+**What a third tester adds.** Lorenzo is a paid QA engineer who followed the playtest kit: a written report with timestamps, two in-game reports with saves, and telemetry. He played the 10-19 build, like CT and IP, so everything shipped on 10-23 was new after his session. He rated it 7/10, played 1h30 against a 30-minute stop offer, and was bored "at no point." His fun matches the other two: lines turning a profit, the freight chain once it clicked, carrying on after the objective ended. His confusion also lands where theirs did: freight, the main line, train setup.
+
+**Evidence rule applied.** Report lines count where the report gives a timestamp or a video, or where telemetry or a save backs them. QA-14 ("minor visual bug", no description) and QA-02's video were not received, so QA-14 is not counted anywhere and QA-02 counts on the written steps alone.
+
+**Matched to existing items (evidence bumped):** C-05 (QA-06, QA-11), C-19 (QA-08), C-20 (QA-03 cargo half, QA-04), C-24 (QA-02), C-41 (QA-07). C-05 and C-20 had already shipped on 10-23.
+
+**Added:** C-50 deadlock (Now), C-51 arrow keys change a timetable stop (Now), C-52 main line role (Now), C-53 station vs track tool (Next), C-54 growth visibility, C-55 longer profit periods, C-56 train models (Later).
+
+**Moved up to Now:** C-24 and C-41 (two testers each, cheap; C-24 now includes a bug) and C-19 (three testers, the most-raised open item). Flagged for Avniel: C-19 is M effort, so moving it up is a scheduling call, not a rubric one.
+
+**Already done, no item:** background music, which LE named as worth a point, shipped on 10-23 after his session.
+
+**Not reproduced: QA-05, "no Steel Works for Coal."** All seven maps he played were generated again from their seeds, and every one has a steel works. The map before his new game (seed 511369, 1835) has a works, a colliery and an iron mine. Most likely he did not find it; on that build a works did not say where it was or what it needed, which C-02, C-04 and C-20 have since addressed. No item. Two things the check turned up for Avniel, not raised by any tester: map generation does not promise a whole chain (if no site fits, a works can be left without its mines), and campaign map 1 has a works and a colliery but no iron mine. Fine if map 1 is meant to be passengers only.
+
+**Needs Avniel's call**
+
+- **Let player track join the main line?** It was LE's answer to "what did you want to do that the game wouldn't let you?" Today the main line is the railway's, and it feeds your freight stations from its depot. Opening it changes the game's shape (who runs it, what the depot is for), so the rubric says two testers or Avniel's call. C-52 covers explaining it either way.
+- **Freight tutorial.** LE asked for one. The steel mission (C-01a) is meant to be that. If round 2 finds it isn't enough, the freight map in the C-01 order is where it goes, not a separate tutorial.
+
+**Counter-evidence logged:** C-15 (he won map 2 with $848 left of $1,050,000) and C-16 (never waiting; changed speed himself in three of seven maps).
 
 ## Process notes
 
