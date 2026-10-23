@@ -120,14 +120,33 @@ export function stationIssue(world: World, station: Station, calls = calledAt(wo
 export function factoryIssue(world: World, factory: Factory): Issue | null {
   if (factory.closed) return null;
   if (world.events.some((e) => e.kind === "strike" && e.factoryId === factory.id)) return { kind: "strike", text: "On strike: no output for now" };
-  const yards = [...world.stations.values()].filter((s) => s.factoryId === factory.id);
-  if (yards.length === 0) return { kind: "noStation", text: "No station collects from it" };
-  if (factory.kind !== "steelWorks") return null;
-  const era = worksEra(world);
-  const coal = yards.reduce((sum, s) => sum + s.stock.coal, 0) < era.coal;
-  const ore = yards.reduce((sum, s) => sum + s.stock.ore, 0) < era.ore;
+  const works = factory.kind === "steelWorks";
+  if (![...world.stations.values()].some((s) => s.factoryId === factory.id)) {
+    return { kind: "noStation", text: works ? "No station collects from it: it needs coal and iron ore" : "No station collects from it" };
+  }
+  if (!works) return null;
+  const [coal, ore] = worksInputs(world, factory).map((input) => input.short);
   if (coal && ore) return { kind: "needsCoalOre", text: "Waiting for coal and ore" };
   if (coal) return { kind: "needsCoal", text: "Waiting for coal" };
   if (ore) return { kind: "needsOre", text: "Waiting for ore" };
   return null;
+}
+
+/** One of a steel works' inputs: what a tonne of its metal takes, what its yards hold, and whether that is too little for a tonne. */
+export interface WorksInput {
+  cargo: "coal" | "ore";
+  perTonne: number;
+  held: number;
+  short: boolean;
+}
+
+/** A steel works' coal and ore, in that order, as its yards hold them; none for any other factory. */
+export function worksInputs(world: World, factory: Factory): WorksInput[] {
+  if (factory.kind !== "steelWorks") return [];
+  const era = worksEra(world);
+  const yards = [...world.stations.values()].filter((s) => s.factoryId === factory.id);
+  return (["coal", "ore"] as const).map((cargo) => {
+    const held = yards.reduce((sum, s) => sum + s.stock[cargo], 0);
+    return { cargo, perTonne: era[cargo], held, short: held < era[cargo] };
+  });
 }
