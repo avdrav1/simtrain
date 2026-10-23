@@ -116,6 +116,11 @@ export interface TrainWorld extends TrackView {
   lineHold(train: Train, route: readonly RouteStep[]): { by: Train; section: number } | undefined;
   /** Whether `tile` is in single-track section `section`. */
   inSection(tile: number, section: number): boolean;
+  /**
+   * Another train standing on, or running through, the platform of `stationId` that this one is about
+   * to run onto at `tile` to stop there: it waits short of the platform until that train is off it.
+   */
+  platformHold(train: Train, tile: number, stationId: number): Train | undefined;
 }
 
 /** A held-up train looks for a way round this often, in game minutes. */
@@ -269,7 +274,8 @@ function move(world: TrainWorld, train: Train, dt: number): void {
     const inTheWay = world.occupant(train, next.tile);
     const hold = inTheWay ? undefined : world.signalHold(train, train.route);
     const line = inTheWay || hold ? undefined : world.lineHold(train, train.route);
-    const occupant = inTheWay ?? hold?.by ?? line?.by;
+    const platform = inTheWay || hold || line ? undefined : world.platformHold(train, next.tile, stop.stationId);
+    const occupant = inTheWay ?? hold?.by ?? line?.by ?? platform;
     if (occupant) {
       if (train.status !== "blocked") train.retryAt = world.time + REROUTE_EVERY;
       train.status = "blocked";

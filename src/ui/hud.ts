@@ -274,6 +274,11 @@ export class Hud {
   private stepButton: HTMLButtonElement | null = null;
   private addStopButton: HTMLButtonElement | null = null;
   private buyTrainButton: HTMLButtonElement | null = null;
+  /** The open train's Back up button and its Overview tab, where the pointer leads when two trains are stuck. */
+  private backUpButton: HTMLButtonElement | null = null;
+  private overviewTab: HTMLButtonElement | null = null;
+  /** The pair of trains last found stuck nose to nose ("4:5"), so each jam is announced once. */
+  private seenStuck = "";
   private readonly menuButton: HTMLButtonElement;
   private shownMessage: unknown = null;
   private readonly overview: Overview;
@@ -1477,10 +1482,43 @@ export class Hud {
     this.coach.startTour([tip], () => {});
   }
 
+  /** Two of the player's trains stuck nose to nose, each waiting for the other, if any. */
+  private stuckPair(): [Train, Train] | null {
+    for (const train of this.world.trains) {
+      const other = train.railway ? undefined : this.world.deadlockedWith(train);
+      if (other) return [train, other];
+    }
+    return null;
+  }
+
+  /**
+   * Two trains stuck nose to nose come before anything else the pointer would show, on any map: it
+   * points at one of them, then, with its panel open, at Overview and Back up.
+   */
+  private stuckPointer(): { target: Target; text: string } | null {
+    const pair = this.stuckPair();
+    if (!pair) return null;
+    const sel = this.ui.selection;
+    const open = sel?.kind === "train" ? pair.find((t) => t.id === sel.id) : undefined;
+    if (open) {
+      const other = pair.find((t) => t !== open)!;
+      if (this.backUpButton?.isConnected && this.backUpButton.offsetParent !== null) return { target: [this.backUpButton], text: `Back up to let ${other.name} by` };
+      if (this.overviewTab?.isConnected) return { target: [this.overviewTab], text: "Open Overview to back it up" };
+    }
+    const head = pair[0].path[0]!.tile;
+    return {
+      target: this.controller.screenPoint((head % this.world.width) + 0.5, Math.floor(head / this.world.width) + 0.5),
+      text: `${pair[0].name} and ${pair[1].name} are stuck waiting for each other: ${TOUCH ? "tap" : "click"} one, then Back up`,
+    };
+  }
+
   /** Where the in-play pointer goes: the control or the spot on the map for the step at hand. */
   private pointer(): { target: Target; text: string } | null {
+    if (!this.modal.hidden) return null;
+    const stuck = this.stuckPointer();
+    if (stuck) return stuck;
     const goal = this.world.goal;
-    if (goal?.status !== "playing" || this.guideFolded || !this.modal.hidden) return null;
+    if (goal?.status !== "playing" || this.guideFolded) return null;
     if (goal.steel) return this.missionPointer();
     if (!this.obj) return null;
     const step = this.obj.steps.find((s) => !s.done);
@@ -2504,6 +2542,16 @@ export class Hud {
       this.toast(news.text, news.tone === "bad" ? "error" : news.tone);
       if (news.tone === "good") this.controller.sound.play("step");
     }
+    // A jam is said once, with the way out, when no dialog is open; the pointer then leads there (stuckPointer).
+    const pair = this.stuckPair();
+    const stuck = pair ? pair.map((t) => t.id).sort((a, b) => a - b).join(":") : "";
+    if (stuck !== this.seenStuck && this.modal.hidden) {
+      this.seenStuck = stuck;
+      if (pair) {
+        this.toast(`${pair[0].name} and ${pair[1].name} are stuck, each waiting for the other on single track. Open one and press Back up; a passing loop stops it happening again.`, "error");
+        this.controller.sound.play("error");
+      }
+    }
     const msg = this.ui.message;
     if (msg !== null && msg !== this.shownMessage) {
       this.shownMessage = msg;
@@ -2660,6 +2708,7 @@ export class Hud {
       },
     }, ["⇦ Back up"]);
     const stuck = el("div", { className: "actions" }, [backUp]);
+    this.backUpButton = backUp;
     this.live = () => {
       performance.refresh();
       status.textContent = describeTrain(this.world, train);
@@ -2940,16 +2989,18 @@ export class Hud {
         return swatchButton;
       }),
     );
+    const tabbed = this.tabs("train", [
+      { id: "overview", label: "Overview", content: overview },
+      { id: "timetable", label: `Timetable (${train.stops.length})`, content: timetable },
+      { id: "tools", label: "Tools", content: tools },
+    ], this.world.deadlockedWith(train) ? "overview" : fresh ? "timetable" : undefined);
+    this.overviewTab = tabbed[0]!.firstElementChild as HTMLButtonElement;
     this.panel.append(
       el("button", { className: "link", onclick: () => this.controller.select({ kind: "trains", id: 0 }) }, ["← All trains"]),
       el("h2", {}, [swatch, train.name, chip]),
       el("label", { className: "field" }, ["Name ", name]),
       colours,
-      ...this.tabs("train", [
-        { id: "overview", label: "Overview", content: overview },
-        { id: "timetable", label: `Timetable (${train.stops.length})`, content: timetable },
-        { id: "tools", label: "Tools", content: tools },
-      ], fresh ? "timetable" : undefined),
+      ...tabbed,
     );
   }
 
