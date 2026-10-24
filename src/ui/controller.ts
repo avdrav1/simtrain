@@ -7,7 +7,7 @@ import { type Axis, COSTS, type RailKind, ROUGH_GROUND, World } from "../sim/wor
 import { DISTRICT_RADIUS } from "../sim/growth";
 import { MODELS, type ModelId, modelSummary } from "../sim/models";
 import { BUSINESSES, type BusinessKind, LAND_PRICE } from "../sim/business";
-import { UPKEEP_PER_PLOT } from "../sim/economy";
+import { UPKEEP_PER_PLOT, UPKEEP_PER_STATION } from "../sim/economy";
 import { formatMoney } from "./format";
 import type { Sound } from "./sound";
 
@@ -272,10 +272,14 @@ export class Controller {
         // A single tile before dragging is just a cursor, not an error.
         if (path.length < 2) break;
         const reason = world.checkTrack(path, rail);
-        const cost = world.trackCost(path, rail);
+        const quote = world.trackQuote(path, rail);
+        const cost = quote.cost;
         previewValid = reason === null;
         previewPath = path;
-        previewLabel = reason ?? (cost === 0 ? "Already built" : formatMoney(cost));
+        previewLabel = reason ?? (cost === 0 ? "Already built" : this.priceTag(cost, quote.upkeep, "a day to keep", [
+          quote.bridge > 0 ? `bridge ${formatMoney(quote.bridge)}` : "",
+          quote.tunnel > 0 ? `tunnel ${formatMoney(quote.tunnel)}` : "",
+        ]));
         const bridge = preview.some((t) => world.terrain[t] === "water");
         const tunnel = preview.some((t) => world.terrain[t] === "mountain");
         const rough = preview.filter((t) => ROUGH_GROUND[world.terrain[t]!] !== undefined).length;
@@ -306,6 +310,7 @@ export class Controller {
         preview = freight ? [...tiles, ...tiles.map((t) => world.neighbor(t, yard)).filter((t) => t >= 0)] : tiles;
         const reason = world.checkStation(hover.x, hover.y, axis, freight ? yard : null);
         previewValid = reason === null;
+        previewLabel = this.priceTag(world.price(freight ? COSTS.freightStation : COSTS.station), world.upkeepPrice(UPKEEP_PER_STATION), "a day to keep");
         const town = world.townNear(tiles);
         const factory = freight ? world.factoryNear(tiles) : undefined;
         const depot = freight ? world.depotNear(tiles) : undefined;
@@ -321,10 +326,12 @@ export class Controller {
         const running = world.money === null ? "" : `, runs ${formatMoney(world.runningPrice(this.ui.cars, model))} an hour`;
         const price = `Buy a ${this.ui.cars}-car ${MODELS[model].name} (${MODELS[model].blurb.toLowerCase()}): ${modelSummary(MODELS[model], this.ui.cars)}, ${formatMoney(world.trainPrice(this.ui.cars, model))}${running}`;
         const stationId = hover ? world.stationOf[world.index(hover.x, hover.y)]! : -1;
-        hint =
-          stationId < 0
-            ? `${price}: click a station to put it there`
-            : (world.checkTrain(stationId, this.ui.cars, this.ui.trainKind, model) ?? price);
+        const reason = stationId < 0 ? null : world.checkTrain(stationId, this.ui.cars, this.ui.trainKind, model);
+        hint = stationId < 0 ? `${price}: click a station to put it there` : (reason ?? price);
+        if (hover) {
+          previewLabel = this.priceTag(world.trainPrice(this.ui.cars, model), world.runningPrice(this.ui.cars, model), "an hour to run");
+          previewValid = stationId >= 0 && reason === null;
+        }
         break;
       }
       case "signal": {
@@ -333,6 +340,7 @@ export class Controller {
         const reason = world.checkSignal(hover.x, hover.y);
         previewValid = reason === null;
         preview = [world.index(hover.x, hover.y)];
+        previewLabel = this.priceTag(world.price(COSTS.signal));
         if (reason) hint = reason;
         break;
       }
@@ -345,6 +353,12 @@ export class Controller {
         const reason = world.checkPlot(hover.x, hover.y);
         previewValid = reason === null;
         hint = reason ?? `Land ${price} by ${world.businessStation([tile])!.name}`;
+        // While dragging, the tag keeps the tally of what this drag has bought so far.
+        const upkeep = world.upkeepPrice(UPKEEP_PER_PLOT);
+        if (this.buying && this.boughtCount > 0) {
+          previewLabel = this.priceTag(this.boughtCost, upkeep * this.boughtCount, "a day to keep", [`${this.boughtCount} plot${this.boughtCount === 1 ? "" : "s"}`]);
+          previewValid = true;
+        } else previewLabel = this.priceTag(world.price(LAND_PRICE), upkeep, "a day to keep");
         break;
       }
       case "business": {
@@ -356,6 +370,7 @@ export class Controller {
         preview = world.businessTiles(hover.x, hover.y, kind) ?? [];
         const reason = world.checkBusiness(hover.x, hover.y, kind);
         previewValid = reason === null;
+        previewLabel = this.priceTag(world.price(type.price), world.price(type.upkeep), "an hour to keep");
         const station = world.businessStation(preview);
         if (reason) hint = reason;
         else if (station) hint = `${type.name} ${price} by ${station.name}`;
@@ -383,6 +398,17 @@ export class Controller {
       selectedPlotId: sel?.kind === "plot" ? sel.id : null,
       pointer: this.pointer && performance.now() < this.pointer.until ? this.localAt(this.pointer.x, this.pointer.y) : null,
     };
+  }
+
+  /**
+   * The tag beside the cursor saying what the tool would cost: the price, with any big part of it named ("bridge $300,000"),
+   * and on a second line what it adds to the bills. Nothing where money doesn't count.
+   */
+  private priceTag(cost: number, running = 0, per = "", parts: string[] = []): string | null {
+    if (this.world.money === null) return null;
+    const named = parts.filter(Boolean);
+    const first = named.length > 0 ? `${formatMoney(cost)} (${named.join(", ")})` : formatMoney(cost);
+    return running > 0 ? `${first}\n+${formatMoney(running)} ${per}` : first;
   }
 
   /** A point on the screen, in client pixels, in the camera's pixels. */

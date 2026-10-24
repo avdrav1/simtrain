@@ -25,7 +25,7 @@ export interface Overlay {
   showBusinessLand: boolean;
   /** A track drag, tile by tile in order, drawn as a ghost of the line it would lay. */
   previewPath: ReadonlyArray<readonly [number, number]>;
-  /** What the preview would cost, or why it can't be built, shown beside its far end. */
+  /** What the preview would cost, or why it can't be built, shown beside its far end (or beside the cursor's tile). */
   previewLabel: string | null;
   selectedTrainId: number | null;
   selectedStationId: number | null;
@@ -1221,9 +1221,10 @@ export class Renderer {
   /** A track drag drawn as the line it would lay, dark-edged so it shows on any ground, with its ends marked and its cost. */
   private drawGhostTrack(g: Graphics, overlay: Overlay): void {
     const path = overlay.previewPath;
-    const label = this.previewText;
-    label.visible = overlay.previewLabel !== null && path.length > 0;
-    if (path.length === 0) return;
+    if (path.length === 0) {
+      this.placePreviewLabel(overlay, this.previewAnchor(overlay));
+      return;
+    }
     const centre = ([x, y]: readonly [number, number]) => toScreen(x + 0.5, y + 0.5);
     const points = path.map(centre);
     if (points.length > 1) {
@@ -1242,15 +1243,30 @@ export class Renderer {
     for (const p of [points[0]!, points.at(-1)!]) {
       g.circle(p.x, p.y, 5).fill(overlay.previewValid ? PREVIEW_OK : PREVIEW_BAD).stroke({ width: 2, color: 0x1b1f24 });
     }
-    if (overlay.previewLabel !== null) {
-      const end = points.at(-1)!;
-      if (label.text !== overlay.previewLabel) label.text = overlay.previewLabel;
-      const fill = overlay.previewValid ? 0xffffff : 0xffb4b4;
-      if (label.style.fill !== fill) label.style.fill = fill;
-      const zoom = this.camera.scale.x || 1;
-      label.scale.set(1 / zoom);
-      label.position.set(end.x + 10 / zoom, end.y - 8 / zoom);
+    this.placePreviewLabel(overlay, points.at(-1)!);
+  }
+
+  /** Where a tool's price goes without a track drag: by the right-hand corner of what it would build, or of the tile under the cursor. */
+  private previewAnchor(overlay: Overlay): Pt | null {
+    const tiles = overlay.preview.length > 0 ? overlay.preview : overlay.hover !== null ? [overlay.hover] : [];
+    let best: Pt | null = null;
+    for (const tile of tiles) {
+      for (const corner of this.tileCorners(tile)) if (!best || corner.x > best.x) best = corner;
     }
+    return best;
+  }
+
+  /** The preview's price (or why not) beside `at`, a readable size at any zoom, pink when it can't be built. */
+  private placePreviewLabel(overlay: Overlay, at: Pt | null): void {
+    const label = this.previewText;
+    label.visible = overlay.previewLabel !== null && at !== null;
+    if (!label.visible) return;
+    if (label.text !== overlay.previewLabel) label.text = overlay.previewLabel!;
+    const fill = overlay.previewValid ? 0xffffff : 0xffb4b4;
+    if (label.style.fill !== fill) label.style.fill = fill;
+    const zoom = this.camera.scale.x || 1;
+    label.scale.set(1 / zoom);
+    label.position.set(at!.x + 10 / zoom, at!.y - 8 / zoom);
   }
 
   private drawTrains(selectedId: number | null): void {

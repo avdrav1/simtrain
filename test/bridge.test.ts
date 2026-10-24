@@ -32,6 +32,21 @@ describe("bridges", () => {
     expect(world.track[world.index(15, 5)]).not.toBe(0);
   });
 
+  it("are quoted apart from the rest of the track, with what the new tiles add to the upkeep", () => {
+    const world = river();
+    const path = World.trackPath(10, 5, 20, 5);
+    const quote = world.trackQuote(path);
+    expect(quote.cost).toBe(world.trackCost(path));
+    expect(quote.bridge).toBe(4 * world.connectionPrice("bridge", world.defaultRail()));
+    expect(quote.tunnel).toBe(0);
+    const before = world.upkeepDue();
+    unwrap(world.layTrack(path));
+    const after = world.upkeepDue();
+    expect(quote.upkeep).toBe(Math.round((after.track - before.track) * after.modifier * after.level));
+    // Track already laid costs nothing more, to build or to keep.
+    expect(world.trackQuote(path)).toEqual({ cost: 0, bridge: 0, tunnel: 0, upkeep: 0 });
+  });
+
   it("must run straight from land to land, and carry nothing else", () => {
     const world = river();
     expect(world.checkTrack(World.trackPath(10, 5, 15, 5))).toMatch(/reach land/);

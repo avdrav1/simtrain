@@ -49,6 +49,8 @@ import {
   SHRINK_AFTER,
   type Service,
   UPKEEP_PER_PLOT,
+  UPKEEP_PER_STATION,
+  UPKEEP_PER_TRACK_TILE,
   isRushHour,
   type YearReport,
   addLedger,
@@ -2355,6 +2357,11 @@ export class Hud {
         const type = BUSINESSES[option.value as BusinessKind];
         option.textContent = `${type.name} ${formatMoney(this.world.price(type.price))}`;
       }
+      // So is each tool's tooltip, where this map offers it.
+      for (const { tool, label, key } of TOOLS) {
+        const button = this.toolButtons.get(tool)!;
+        if (!button.classList.contains("locked")) button.title = toolTitle(this.world, tool, label, key);
+      }
     }
     if (this.stationKindSelect.value !== this.ui.stationKind) this.stationKindSelect.value = this.ui.stationKind;
     if (this.kindSelect.value !== this.ui.trainKind) this.kindSelect.value = this.ui.trainKind;
@@ -4468,6 +4475,31 @@ export class Hud {
 function biggestBill(warning: FundsWarning): string {
   const top = warning.bills.bills[0];
   return top ? `Biggest cost: ${top.label}, ${formatMoney(top.amount)} a day. ` : "";
+}
+
+/** "Station (S): $50,000, then $2,000 a day to keep": a tool button's tooltip, at this year's prices. */
+function toolTitle(world: World, tool: Tool, label: string, key: string): string {
+  const name = `${label} (${key})`;
+  if (world.money === null) return name;
+  const day = (list: number) => formatMoney(world.upkeepPrice(list));
+  switch (tool) {
+    case "track": {
+      const rail = world.defaultRail();
+      return `${name}: ${formatMoney(world.connectionPrice("track", rail))} a tile, bridges ${formatMoney(world.connectionPrice("bridge", rail))} a span, tunnels ${formatMoney(world.price(COSTS.tunnel))} a tile; then ${day(UPKEEP_PER_TRACK_TILE)} a tile a day to keep`;
+    }
+    case "station":
+      return `${name}: passenger ${formatMoney(world.price(COSTS.station))}, freight ${formatMoney(world.price(COSTS.freightStation))}; then ${day(UPKEEP_PER_STATION)} a day to keep`;
+    case "signal":
+      return `${name}: ${formatMoney(world.price(COSTS.signal))}`;
+    case "business": {
+      const cheapest = Math.min(...BUSINESS_KINDS.map((k) => BUSINESSES[k].price));
+      return `${name}: from ${formatMoney(world.price(cheapest))}, with upkeep every hour`;
+    }
+    case "land":
+      return `${name}: ${formatMoney(world.price(LAND_PRICE))} a tile, then ${day(UPKEEP_PER_PLOT)} a day to keep`;
+    default:
+      return name;
+  }
 }
 
 /** "Prices: 59% of list in 1875, 55% in 1876…": the price level, for Finances. */

@@ -1533,8 +1533,19 @@ export class World implements TrainWorld {
 
   /** Price of laying `path` with `rail` rails at this year's prices: only connections that do not exist yet, plus any woods cleared for them. */
   trackCost(path: ReadonlyArray<readonly [number, number]>, rail: RailKind = this.defaultRail()): number {
+    return this.trackQuote(path, rail).cost;
+  }
+
+  /**
+   * What laying `path` with `rail` rails costs this year (see trackCost), how much of that is bridges and tunnels, and what
+   * the tiles it newly takes add to the upkeep each midnight.
+   */
+  trackQuote(path: ReadonlyArray<readonly [number, number]>, rail: RailKind = this.defaultRail()): { cost: number; bridge: number; tunnel: number; upkeep: number } {
     let cost = 0;
+    let bridge = 0;
+    let tunnel = 0;
     const cleared = new Set<number>();
+    const added = new Set<number>();
     for (let i = 0; i + 1 < path.length; i++) {
       const [ax, ay] = path[i]!;
       const [bx, by] = path[i + 1]!;
@@ -1542,13 +1553,36 @@ export class World implements TrainWorld {
       const b = this.index(bx, by);
       const d = dirBetween(ax, ay, bx, by);
       if (a < 0 || b < 0 || d === null || (this.track[a]! & bit(d)) !== 0) continue;
-      cost += this.connectionPrice(SPAN[this.terrain[a]!] ?? SPAN[this.terrain[b]!] ?? "track", rail);
-      for (const t of [a, b]) if (this.terrain[t] !== "grass") cleared.add(t);
+      const span = SPAN[this.terrain[a]!] ?? SPAN[this.terrain[b]!] ?? "track";
+      const price = this.connectionPrice(span, rail);
+      cost += price;
+      if (span === "bridge") bridge += price;
+      else if (span === "tunnel") tunnel += price;
+      for (const t of [a, b]) {
+        if (this.terrain[t] !== "grass") cleared.add(t);
+        if (this.track[t] === 0) added.add(t);
+      }
     }
     // Each tile of forest cleared or rough ground worked once, however many connections it gets.
     let extra = 0;
     for (const t of cleared) extra += this.price(this.terrain[t] === "forest" ? COSTS.clearing : (ROUGH_GROUND[this.terrain[t]!] ?? 0));
-    return cost + extra;
+    // Kept as upkeepDue keeps it: bridges and tunnels by the tile, marsh dearer.
+    let upkeep = 0;
+    for (const t of added) {
+      const terrain = this.terrain[t];
+      upkeep +=
+        terrain === "water"
+          ? UPKEEP_PER_BRIDGE_TILE * (this.bridgeMetal() === "iron" ? IRON_BRIDGE_UPKEEP : 1)
+          : terrain === "mountain"
+            ? UPKEEP_PER_TUNNEL_TILE
+            : UPKEEP_PER_TRACK_TILE + (terrain === "marsh" ? UPKEEP_MARSH_EXTRA : 0);
+    }
+    return { cost: cost + extra, bridge, tunnel, upkeep: this.upkeepPrice(upkeep) };
+  }
+
+  /** A list upkeep a day at this year's price level, with the run's cards. */
+  upkeepPrice(list: number): number {
+    return Math.round(list * this.mods().upkeep * this.priceLevel());
   }
 
   /** Why the track along `path` cannot be laid with `rail` rails, or null if it can. */
