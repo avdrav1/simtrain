@@ -364,7 +364,7 @@ test/           vitest, simulation only
 8. Train models and upgrades ← done
 9. Bridges, and towns on islands ← done
 10. Charts of the company's history ← done
-11. A campaign of maps ← done
+11. A campaign of maps ← done; each map teaching one thing, building to the steel mission ← done
 12. Mountains and tunnels, hills, rivers, rough ground ← done
 13. Two cargoes, Timber and Stone ← done
 14. Town requests and happenings on the map ← done
@@ -374,4 +374,4 @@ test/           vitest, simulation only
 18. Name and colour your lines, and a picture of the whole map to keep ← done
 19. The steel age: calendar years and historical prices, a steel economy, iron and steel rails, dated locomotives, skyscrapers and railroad technology ← done
 20. Tune contracts, coaches, station upgrades, cards, combos, heat and the steel economy from the play statistics
-21. Missions: one map that teaches one thing, then lets you get on with it ← the steel mission, a prototype
+21. Missions: one map that teaches one thing, then lets you get on with it ← the steel mission, the campaign's finale
