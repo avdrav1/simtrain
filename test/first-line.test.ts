@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildFirstLine, cheapestLink, createScenario } from "../src/sim/scenario";
+import { buildFirstLine, cheapestLink, createScenario, suggestedStationTile } from "../src/sim/scenario";
 import type { Terrain } from "../src/sim/terrain";
 import { MINUTES_PER_DAY } from "../src/sim/time";
 import { type MapMoment, World } from "../src/sim/world";
@@ -76,5 +76,22 @@ describe("the checklist's pointer", () => {
     const s = unwrap(world.placeStation(6, 8, "x"));
     expect(s.townId).toBe(a.id);
     expect(cheapestLink(world, s, new Set([a.id]))![1].id).toBe(c.id);
+  });
+
+  it("rings a spot a station can be built on, serving the town, not the town's buildings", () => {
+    for (const seed of [5, 23]) {
+      const world = createScenario(seed);
+      for (const town of world.towns) {
+        for (const axis of ["x", "y"] as const) {
+          const tile = suggestedStationTile(world, town, town, axis);
+          expect(tile, `${town.name} on map ${seed}`).not.toBeNull();
+          const [x, y] = [tile! % world.width, Math.floor(tile! / world.width)];
+          // A click there builds a platform centred on it: the tool's way round, or else the other (the suggestion's fallback).
+          const turn = [axis, axis === "x" ? "y" : "x"].find((a) => world.checkStation(x, y, a as "x" | "y") === null) as "x" | "y" | undefined;
+          expect(turn, `${town.name} on map ${seed}, ${axis}`).toBeDefined();
+          expect(world.townNear(world.stationTiles(x, y, turn!)!)?.id).toBe(town.id);
+        }
+      }
+    }
   });
 });

@@ -734,7 +734,7 @@ export function buildReferenceNetwork(
 /**
  * Where a passenger station for `town` can go: in its catchment, off the main line and on the town's
  * side of it (`firstSide` marks one side; `townOnFirstSide` says whether the town is on it), nearest
- * `toward`. Null if there is nowhere it can be built.
+ * `toward`, running along one of `axes`. Null if there is nowhere it can be built.
  */
 function stationSite(
   world: World,
@@ -742,11 +742,12 @@ function stationSite(
   toward: { x: number; y: number },
   firstSide: Uint8Array,
   townOnFirstSide: boolean,
+  axes: readonly Axis[] = ["x", "y"],
 ): { x: number; y: number; axis: Axis } | null {
   let best: { x: number; y: number; axis: Axis; score: number } | null = null;
   for (let oy = -CATCHMENT; oy <= CATCHMENT; oy++) {
     for (let ox = -CATCHMENT; ox <= CATCHMENT; ox++) {
-      for (const axis of ["x", "y"] as const) {
+      for (const axis of axes) {
         const x = town.x + ox;
         const y = town.y + oy;
         const tiles = world.stationTiles(x, y, axis);
@@ -760,6 +761,18 @@ function stationSite(
     }
   }
   return best ? { x: best.x, y: best.y, axis: best.axis } : null;
+}
+
+/**
+ * The tile at the middle of a passenger platform the player could build for `town` right now, nearest `toward`:
+ * the free site "Build my first line for me" would pick (stationSite), for the checklist to point at instead of the
+ * town's centre, which its buildings fill. Running along `axis` (the Station tool's turn), so a click there builds it,
+ * unless only the other way fits. Null if there is nowhere a station can go.
+ */
+export function suggestedStationTile(world: World, town: Town, toward: { x: number; y: number }, axis: Axis): number | null {
+  const side = sideOfMainLine(world, world.index(town.x, town.y));
+  const site = stationSite(world, town, toward, side, true, [axis]) ?? stationSite(world, town, toward, side, true);
+  return site ? world.stationTiles(site.x, site.y, site.axis)![1]! : null;
 }
 
 /** Lays track from an end of `a` to an end of `b`, trying the nearest pair of ends first. `separate`: off all other track. */

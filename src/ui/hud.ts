@@ -56,7 +56,7 @@ import {
   serviceOf,
 } from "../sim/economy";
 import { TECH, priceLevel, worksEra } from "../sim/history";
-import { MAP_SIZES, type MapSize, buildFirstLine, cheapestLink } from "../sim/scenario";
+import { MAP_SIZES, type MapSize, buildFirstLine, cheapestLink, suggestedStationTile } from "../sim/scenario";
 import { Coach, SPOT_RADIUS, type Target, type TourStop } from "./coach";
 import { Replay, hasGrowth } from "./replay";
 import { type LineReport, type LineSort, type Tone, compareLines, formatMinutes, lineReport, routeSummary, shortMinutes } from "./lines";
@@ -268,6 +268,9 @@ export class Hud {
   private looseMine: Station | null = null;
   /** The checklist's cheapest link, worked out once per set of served towns (pricing routes is too slow for every frame). */
   private linkFor: { key: string; pair: [Town, Town] | null } | null = null;
+  /** Where the "Click inside the outline" pointer rings: the middle tile of a platform that can be built there, worked out
+   * again only when something is built (a scan of the town's catchment is too slow for every frame). Null: no room. */
+  private stationSpot: { key: string; tile: number | null } | null = null;
   /** The pointer text a hidden map spot was last revealed for: each target is revealed once, so it never fights the player's own panning. */
   private revealedFor = "";
   /** The current step's button in the checklist, the open train's "+ Add stop" and the Trains list's "Buy a train". */
@@ -1533,9 +1536,11 @@ export class Hud {
       case "second": {
         const town = this.nextTown(mine.map((s) => s.townId!));
         if (!town) return null;
+        // Ring a spot a station can go, facing the town it will be linked to: the town's centre is all buildings.
+        const spot = this.stationSpotFor(town);
         return (
           pick("station", "Station") ?? {
-            target: this.controller.screenPoint(town.x + 0.5, town.y + 0.5),
+            target: spot === null ? this.controller.screenPoint(town.x + 0.5, town.y + 0.5) : centre(spot),
             text: `${tap} inside the outline round ${town.name}`,
           }
         );
@@ -1566,6 +1571,16 @@ export class Hud {
       default:
         return null;
     }
+  }
+
+  /** The middle tile of a platform the player could build in `town` now, nearest the town it would be linked to and turned
+   * the way the Station tool is (see stationSpot). */
+  private stationSpotFor(town: Town): number | null {
+    const partner = this.linkFor?.pair?.find((t) => t !== town);
+    const { axis } = STATION_TURNS[this.ui.stationTurn]!;
+    const key = `${town.id}:${partner?.id ?? ""}:${axis}:${this.world.version}:${this.world.buildingsVersion}`;
+    if (this.stationSpot?.key !== key) this.stationSpot = { key, tile: suggestedStationTile(this.world, town, partner ?? town, axis) };
+    return this.stationSpot.tile;
   }
 
   /**
