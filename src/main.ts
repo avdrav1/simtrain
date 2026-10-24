@@ -202,11 +202,11 @@ for (const type of ["gesturestart", "gesturechange"]) document.addEventListener(
 const ui: UiState = {
   // A finger dragging the map with Track picked would lay track, so touch starts on Select.
   tool: matchMedia("(pointer: coarse)").matches ? "select" : "track",
-  // A mission about freight starts on freight stations and trains.
-  stationKind: world.mission ? "freight" : "passenger",
+  // A map about freight (a mission, the campaign's Coal and ore) starts on freight stations and trains.
+  stationKind: world.goal?.steel ? "freight" : "passenger",
   stationTurn: 0,
   cars: 1,
-  trainKind: world.mission ? "freight" : "passenger",
+  trainKind: world.goal?.steel ? "freight" : "passenger",
   models: { passenger: world.defaultModel("passenger"), freight: world.defaultModel("freight") },
   rail: "steel",
   businessKind: "shop",
@@ -227,8 +227,8 @@ try {
 }
 app.stage.addChild(renderer.camera);
 const controller = new Controller(world, renderer, ui, app.canvas, new Sound());
-// Start looking at what the goal is about: a mission's works and mines, or the towns.
-const focus = world.mission
+// Start looking at what the goal is about: the works and mines on a goal of making steel, or the towns.
+const focus = world.goal?.steel
   ? world.factories.filter((f) => ["steelWorks", "colliery", "coalMine", "ironMine"].includes(f.kind)).map((f) => ({ x: f.x + FACTORY_SIZE / 2, y: f.y + FACTORY_SIZE / 2 }))
   : world.towns.length > 0
     ? world.towns

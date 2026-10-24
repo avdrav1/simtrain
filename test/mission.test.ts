@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createCampaignLevel, createMission, offers } from "../src/sim/campaign";
+import { createMission, offers } from "../src/sim/campaign";
 import { N } from "../src/sim/dir";
 import { STOCKPILE_CAPACITY, emptyStock, factoryCargo } from "../src/sim/industry";
 import { MISSIONS, MISSION_KEEP_SHARE, missionStars } from "../src/sim/mission";
@@ -7,7 +7,7 @@ import { deserializeWorld, serializeWorld } from "../src/sim/save";
 import { createScenario } from "../src/sim/scenario";
 import { MINUTES_PER_DAY } from "../src/sim/time";
 import { World } from "../src/sim/world";
-import { steelLesson } from "../src/ui/lesson";
+import { lessonFor } from "../src/ui/lesson";
 import { playSteel } from "./steel-play";
 
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
@@ -74,16 +74,12 @@ describe("the steel mission", () => {
     expect(world.goal!.steel!.made).toBe(STOCKPILE_CAPACITY);
   });
 
-  it("offers only the tools it teaches, and no borrowing, while every other game offers everything", () => {
+  it("offers only the tools it teaches, and no borrowing, while a game outside the campaign offers everything", () => {
     const world = createMission("steel");
-    for (const tool of ["select", "track", "station", "bulldoze", "train"] as const) expect(offers(world, tool)).toBe(true);
+    for (const tool of ["select", "track", "station", "bulldoze", "train", "freight"] as const) expect(offers(world, tool)).toBe(true);
     for (const kept of ["signal", "business", "land", "loan"] as const) expect(offers(world, kept)).toBe(false);
     const plain = createScenario(1);
-    const campaign = createCampaignLevel(0);
-    for (const feature of ["signal", "business", "land", "loan", "train"] as const) {
-      expect(offers(plain, feature)).toBe(true);
-      expect(offers(campaign, feature)).toBe(true);
-    }
+    for (const feature of ["signal", "business", "land", "loan", "train", "freight"] as const) expect(offers(plain, feature)).toBe(true);
   });
 
   it("saves which mission it is and how much steel is made; older saves are neither", () => {
@@ -177,7 +173,7 @@ describe("a goal of making steel", () => {
 describe("the steel mission's lesson", () => {
   it("asks for stations, then a train to the works, then, once steel is made, a train to sell it", () => {
     const world = createMission("steel");
-    const lesson = () => Object.fromEntries(steelLesson(world).map((t) => [t.id, [t.relevant, t.done]]));
+    const lesson = () => Object.fromEntries(lessonFor(world)!.tips.map((t) => [t.id, [t.relevant, t.done]]));
     expect(lesson()).toEqual({ stations: [true, false], train: [false, false], sell: [false, false] });
     const { works, coal, market } = playSteel(world);
     expect(lesson()).toEqual({ stations: [true, true], train: [true, true], sell: [false, true] });

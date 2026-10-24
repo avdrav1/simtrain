@@ -178,6 +178,56 @@ describe("the connect-the-towns goal", () => {
   });
 });
 
+describe("counted goals", () => {
+  it("count riders as they get off in the town they were going to, and are won at the target", () => {
+    const world = goalWorld();
+    world.goal!.quota = { kind: "riders", target: 30, done: 0 };
+    unwrap(world.layTrack(World.trackPath(2, 10, 58, 10)));
+    const a = unwrap(world.placeStation(8, 10, "x"));
+    const b = unwrap(world.placeStation(30, 10, "x"));
+    const c = unwrap(world.placeStation(52, 10, "x"));
+    const train = unwrap(world.addTrain(a.id, 3));
+    // Twenty for Brookvale, and twenty for Cedar Hill changing at Brookvale onto a train that never comes.
+    train.passengers.push({ count: 20, from: a.id, to: 2, via: null }, { count: 20, from: a.id, to: 3, via: b.id });
+    // One stop only, so nobody boards: just the riders above get off.
+    unwrap(world.setTimetable(train.id, [{ stationId: b.id, dwell: 1, departures: [] }]));
+    run(world, 120);
+    // Only those who reached their own town count; changing trains isn't arriving.
+    expect(world.goal!.quota!.done).toBe(20);
+    expect(world.goal!.status).toBe("playing");
+    // Linking towns counts for nothing on a counted goal.
+    expect(world.goal!.connected).toEqual([]);
+    train.passengers.push({ count: 15, from: b.id, to: 3, via: null });
+    unwrap(world.setTimetable(train.id, [{ stationId: c.id, dwell: 1, departures: [] }]));
+    run(world, 240);
+    expect(world.goal!.quota!.done).toBe(35);
+    expect(world.goal!.status).toBe("won");
+  });
+
+  it("count timber and stone unloaded at a town's freight station, not coal, and not at a factory", () => {
+    const world = goalWorld();
+    world.goal!.quota = { kind: "materials", target: 1000, done: 0 };
+    unwrap(world.layTrack(World.trackPath(2, 10, 58, 10)));
+    const town = unwrap(world.placeStation(30, 10, "x", 2));
+    const away = unwrap(world.placeStation(45, 10, "x", 2));
+    const unload = (station: typeof town, cargo: "timber" | "coal") => {
+      const train = unwrap(world.addTrain(station.id, 1, "freight"));
+      train.cargo = 20;
+      train.cargoKind = cargo;
+      unwrap(world.setTimetable(train.id, [{ stationId: station.id, dwell: 1, departures: [], freight: "unload" }]));
+      run(world, 30);
+      unwrap(world.removeTrain(train.id));
+    };
+    expect(town.townId).toBe(2);
+    expect(away.townId).toBeNull();
+    unload(town, "timber");
+    expect(world.goal!.quota!.done).toBe(20);
+    unload(town, "coal");
+    unload(away, "timber");
+    expect(world.goal!.quota!.done).toBe(20);
+  });
+});
+
 describe("generated scenarios", () => {
   it.each([1, 2, 3, 5, 10, 42, 1985])("seed %i can be won with the money and time the player is given", (seed) => {
     const world = createScenario(seed);

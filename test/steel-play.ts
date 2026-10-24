@@ -1,22 +1,23 @@
 /**
  * A reference play of the steel mission, built the way a player would build it: freight stations at the
  * works and its mines, track dragged between platform ends with the Track tool's own route planner,
- * and freight trains bought and given Load and Unload stops. Not a test itself; mission.test.ts uses it.
+ * and freight trains bought and given Load and Unload stops. Not a test itself; mission.test.ts uses it,
+ * and campaign-play.ts builds the campaign's maps with its helpers.
  */
 import { type Dir, E, N, S, W, bit } from "../src/sim/dir";
 import { FACTORY_CATCHMENT, FACTORY_SIZE, type Factory, factoryCargo } from "../src/sim/industry";
 import type { Train } from "../src/sim/train";
 import { INTERCHANGE_REACH, type Station, type World, yardSides } from "../src/sim/world";
 
-function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
+export function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
   if (!result.ok) throw new Error(result.reason);
   return result.value;
 }
 
-const xy = (world: World, t: number) => ({ x: t % world.width, y: Math.floor(t / world.width) });
+export const xy = (world: World, t: number) => ({ x: t % world.width, y: Math.floor(t / world.width) });
 
 /** The best freight station site among (x, y) in `area` passing `fits`, nearest `toward`, built. */
-function placeNear(
+export function placeNear(
   world: World,
   area: { x0: number; y0: number; x1: number; y1: number },
   fits: (tiles: number[]) => boolean,
@@ -41,7 +42,7 @@ function placeNear(
 }
 
 /** A freight station collecting from `factory` and serving no town, as near `toward` as it can be. */
-function stationAt(world: World, factory: Factory, toward: { x: number; y: number }): Station {
+export function stationAt(world: World, factory: Factory, toward: { x: number; y: number }): Station {
   const reach = FACTORY_CATCHMENT + 1;
   return placeNear(
     world,
@@ -65,7 +66,7 @@ function interchangeAt(world: World, toward: { x: number; y: number }): Station 
 }
 
 /** The platform ends of `station` with nothing built beyond them yet. */
-function freeEnds(world: World, station: Station): number[] {
+export function freeEnds(world: World, station: Station): number[] {
   return [station.tiles[0]!, station.tiles.at(-1)!].filter((end) => {
     const inner = end === station.tiles[0] ? station.tiles[1]! : station.tiles.at(-2)!;
     const beyond = 2 * end - inner;
@@ -74,7 +75,7 @@ function freeEnds(world: World, station: Station): number[] {
 }
 
 /** Drags track from a free platform end of `a` to `to` (a free end of a station, or a tile of track), the shortest such route; the tiles it laid on. */
-function drag(world: World, a: Station, to: Station | number): number[] {
+export function drag(world: World, a: Station, to: Station | number): number[] {
   const targets = typeof to === "number" ? [to] : freeEnds(world, to);
   let best: Array<[number, number]> | null = null;
   for (const from of freeEnds(world, a)) {
@@ -91,7 +92,7 @@ function drag(world: World, a: Station, to: Station | number): number[] {
 }
 
 /** Of the plain track tiles of `line` (not platforms, not the main line, straight), the nearest to `toward`. */
-function junctionOn(world: World, line: readonly number[], toward: { x: number; y: number }): number {
+export function junctionOn(world: World, line: readonly number[], toward: { x: number; y: number }): number {
   const dist = (t: number) => Math.hypot(xy(world, t).x - toward.x, xy(world, t).y - toward.y);
   const straight = [bit(N) | bit(S), bit(E) | bit(W)];
   const candidates = line.filter((t) => world.stationOf[t] === -1 && !world.mainLine.has(t) && straight.includes(world.track[t]!));
@@ -100,14 +101,14 @@ function junctionOn(world: World, line: readonly number[], toward: { x: number; 
 }
 
 /** A freight train of the default model and `cars` cars at `stops[0]`, running the stops in turn. */
-function freightTrain(world: World, cars: number, stops: ReadonlyArray<{ station: Station; freight: "load" | "unload"; dwell: number }>): Train {
+export function freightTrain(world: World, cars: number, stops: ReadonlyArray<{ station: Station; freight: "load" | "unload"; dwell: number }>): Train {
   const train = unwrap(world.addTrain(stops[0]!.station.id, cars, "freight"));
   unwrap(world.setTimetable(train.id, stops.map((s) => ({ stationId: s.station.id, dwell: s.dwell, departures: [], freight: s.freight }))));
   return train;
 }
 
 /** Where a station's middle platform tile is, or a factory's middle. */
-function centre(world: World, s: Station | Factory): { x: number; y: number } {
+export function centre(world: World, s: Station | Factory): { x: number; y: number } {
   if ("axis" in s) return xy(world, s.tiles[1]!);
   return { x: s.x + FACTORY_SIZE / 2, y: s.y + FACTORY_SIZE / 2 };
 }
@@ -123,12 +124,11 @@ function steelSites(world: World): { works: Factory; coal: Factory; ore: Factory
 }
 
 /**
- * The reference play: a freight station at the works and at each mine, track from each mine's
- * station to the works' (by the works' platform end, or a junction on the first line), one 1-car
- * freight train fetching coal and then ore, and one taking the steel to an interchange by the depot
- * to sell. Everything at the default model and one car, as Buy a train gives it.
+ * Feeding the works: a freight station at the works and at each mine, track from each mine's station
+ * to the works' (by the works' platform end, or a junction on the first line), and one 1-car freight
+ * train fetching coal and then ore. The default model and one car, as Buy a train gives it.
  */
-export function playSteel(world: World): { works: Station; coal: Station; ore: Station; market: Station } {
+export function feedWorks(world: World): { works: Station; coal: Station; ore: Station; lines: number[] } {
   const sites = steelSites(world);
   const mid = { x: (centre(world, sites.coal).x + centre(world, sites.ore).x) / 2, y: (centre(world, sites.coal).y + centre(world, sites.ore).y) / 2 };
   const works = stationAt(world, sites.works, mid);
@@ -141,18 +141,27 @@ export function playSteel(world: World): { works: Station; coal: Station; ore: S
   } catch {
     second = drag(world, ore, junctionOn(world, first, centre(world, ore)));
   }
-  const market = interchangeAt(world, centre(world, works));
-  try {
-    drag(world, market, works);
-  } catch {
-    drag(world, market, junctionOn(world, [...first, ...second], centre(world, market)));
-  }
   freightTrain(world, 1, [
     { station: coal, freight: "load", dwell: 20 },
     { station: works, freight: "unload", dwell: 5 },
     { station: ore, freight: "load", dwell: 20 },
     { station: works, freight: "unload", dwell: 5 },
   ]);
+  return { works, coal, ore, lines: [...first, ...second] };
+}
+
+/**
+ * The reference play: the works fed as feedWorks does, and one 1-car freight train taking the steel
+ * to an interchange by the depot to sell.
+ */
+export function playSteel(world: World): { works: Station; coal: Station; ore: Station; market: Station } {
+  const { works, coal, ore, lines } = feedWorks(world);
+  const market = interchangeAt(world, centre(world, works));
+  try {
+    drag(world, market, works);
+  } catch {
+    drag(world, market, junctionOn(world, lines, centre(world, market)));
+  }
   freightTrain(world, 1, [
     { station: works, freight: "load", dwell: 30 },
     { station: market, freight: "unload", dwell: 5 },

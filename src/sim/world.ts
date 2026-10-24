@@ -462,6 +462,12 @@ const RAILWAY_COLOR = 0x8a96a3;
 
 export type GoalStatus = "playing" | "won" | "lost";
 
+/** What a counted goal counts: riders carried to their town, or tonnes of timber and stone delivered to towns. */
+export const QUOTA_KINDS = ["riders", "materials"] as const;
+export type QuotaKind = (typeof QUOTA_KINDS)[number];
+/** Cargoes that count as building materials for a materials goal. */
+export const QUOTA_MATERIALS: readonly Cargo[] = ["timber", "stone"];
+
 export interface Goal {
   /** The goal must be met before the end of this day. */
   deadlineDay: number;
@@ -478,6 +484,8 @@ export interface Goal {
    * a yard; what a full yard loses doesn't count). Absent: the goal is to connect every town.
    */
   steel?: { target: number; made: number };
+  /** A campaign map's counted goal: riders or tonnes to reach, and how many so far. Absent: another goal. */
+  quota?: { kind: QuotaKind; target: number; done: number };
 }
 
 /** Something the player should hear about: a town's request made, met or missed, or a happening on the map. */
@@ -2751,7 +2759,7 @@ export class World implements TrainWorld {
 
   private markConnected(townId: number): void {
     const goal = this.goal;
-    if (!goal || goal.status !== "playing" || goal.steel || goal.connected.includes(townId)) return;
+    if (!goal || goal.status !== "playing" || goal.steel || goal.quota || goal.connected.includes(townId)) return;
     goal.connected = [...goal.connected, townId].sort((a, b) => a - b);
     if (goal.connected.length === this.towns.length) this.winGoal();
     this.version++;
@@ -2771,6 +2779,15 @@ export class World implements TrainWorld {
     if (!steel || this.goal!.status !== "playing" || tonnes <= 0) return;
     steel.made += tonnes;
     if (steel.made >= steel.target) this.winGoal();
+    this.version++;
+  }
+
+  /** Counts riders carried or materials delivered towards a counted goal of that kind, and wins it once there are enough. */
+  private countQuota(kind: QuotaKind, amount: number): void {
+    const quota = this.goal?.quota;
+    if (!quota || quota.kind !== kind || this.goal!.status !== "playing" || amount <= 0) return;
+    quota.done += amount;
+    if (quota.done >= quota.target) this.winGoal();
     this.version++;
   }
 
@@ -3186,6 +3203,7 @@ export class World implements TrainWorld {
         }
         station.arrived.riders += group.count;
         station.arrived.riderTiles += group.count * distance;
+        if (!train.railway) this.countQuota("riders", group.count);
       }
       train.passengers = train.passengers.filter((g) => !alights(g));
       if (earned > 0) this.moment({ kind: "earned", stationId: station.id, trainId: train.id, amount: earned, freight: false, first: this.takings() === earned });
@@ -3815,7 +3833,10 @@ export class World implements TrainWorld {
         const paid = this.earn("freight", moved * Math.round(pay * this.mods().freight));
         train.stats.today.earned += paid;
         if (paid > 0) this.moment({ kind: "earned", stationId: station.id, trainId: train.id, amount: paid, freight: true, first: this.takings() === paid });
-        if (station.townId !== null) recordDelivery(this, station.townId, kind, moved);
+        if (station.townId !== null) {
+          recordDelivery(this, station.townId, kind, moved);
+          if (QUOTA_MATERIALS.includes(kind)) this.countQuota("materials", moved);
+        }
       }
     }
   }

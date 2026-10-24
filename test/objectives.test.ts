@@ -66,7 +66,7 @@ describe("the goal checklist", () => {
   it("does not count the railway's depot as the player's station", () => {
     const world = createScenario(1);
     expect(todo(world)[0]).toBe("station");
-    expect(objectives(world).bonus.done).toBe(false);
+    expect(objectives(world).bonus!.done).toBe(false);
   });
 
   it("ticks the bonus when a freight train unloads at a town's freight station", () => {
@@ -74,9 +74,9 @@ describe("the goal checklist", () => {
     const yard = unwrap(world.placeStation(8, 10, "x", 2));
     const train = unwrap(world.addTrain(yard.id, 1, "freight"));
     unwrap(world.setTimetable(train.id, [{ stationId: yard.id, dwell: 1, departures: [], freight: "load" }]));
-    expect(objectives(world).bonus.done).toBe(false);
+    expect(objectives(world).bonus!.done).toBe(false);
     unwrap(world.setTimetable(train.id, [{ stationId: yard.id, dwell: 1, departures: [], freight: "unload" }]));
-    expect(objectives(world).bonus.done).toBe(true);
+    expect(objectives(world).bonus!.done).toBe(true);
   });
   it("waits for track a train can run on, not track that only meets by way of the main line", () => {
     const world = goalWorld();

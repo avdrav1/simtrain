@@ -10,7 +10,7 @@ import type { RouteStep, Seg } from "./route";
 import type { Terrain } from "./terrain";
 import { FIRST_START_YEAR, LAST_START_YEAR } from "./time";
 import { MAX_CARS, type Train, cargoCapacity } from "./train";
-import { type Result, STATION_LENGTH, type Station, World, axisOf, yardSides } from "./world";
+import { QUOTA_KINDS, type Result, STATION_LENGTH, type Station, World, axisOf, yardSides } from "./world";
 
 /**
  * Save files are plain JSON. `version` changes whenever the shape does; older versions are refused
@@ -262,6 +262,8 @@ const saveSchema = z.object({
       bankrupt: z.boolean(),
       // Missing from goals saved before missions, and on the goal of connecting the towns.
       steel: z.object({ target: z.number().int().positive(), made: count }).optional(),
+      // Missing from goals saved before counted goals, and on every other goal.
+      quota: z.object({ kind: z.enum(QUOTA_KINDS), target: z.number().int().positive(), done: count }).optional(),
     })
     .nullable(),
   stations: z.array(
@@ -430,7 +432,14 @@ export function serializeWorld(world: World): SaveData {
       lostToday: f.lostToday,
       lossDays: f.lossDays,
     })),
-    goal: world.goal ? { ...world.goal, connected: [...world.goal.connected], ...(world.goal.steel ? { steel: { ...world.goal.steel } } : {}) } : null,
+    goal: world.goal
+      ? {
+          ...world.goal,
+          connected: [...world.goal.connected],
+          ...(world.goal.steel ? { steel: { ...world.goal.steel } } : {}),
+          ...(world.goal.quota ? { quota: { ...world.goal.quota } } : {}),
+        }
+      : null,
     stations: [...world.stations.values()].map((s) => ({
       id: s.id,
       name: s.name,
@@ -747,8 +756,8 @@ export function deserializeWorld(json: unknown): Result<World> {
   world.bankruptAt = data.bankruptAt;
   world.unlimitedMoney = data.unlimitedMoney;
   if (data.goal) {
-    const { steel, ...goal } = data.goal;
-    world.goal = { ...goal, connected: [...goal.connected], ...(steel ? { steel: { ...steel } } : {}) };
+    const { steel, quota, ...goal } = data.goal;
+    world.goal = { ...goal, connected: [...goal.connected], ...(steel ? { steel: { ...steel } } : {}), ...(quota ? { quota: { ...quota } } : {}) };
   } else {
     world.goal = null;
   }

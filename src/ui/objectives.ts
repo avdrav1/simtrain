@@ -1,4 +1,5 @@
 import { DIRS, bit } from "../sim/dir";
+import { offers } from "../sim/campaign";
 import { operatingProfit, serviceOf } from "../sim/economy";
 import { exitsFrom, findRoute } from "../sim/route";
 import type { TrainKind } from "../sim/train";
@@ -27,8 +28,8 @@ export interface Objectives {
   steps: Step[];
   /** Making the railway pay: shown once the first line runs, where there is money at all. */
   profit: Step | null;
-  /** Optional steps: freight and town growth, and good passenger service. */
-  bonus: Step;
+  /** Optional steps: freight and town growth (where the map offers freight), and good passenger service. */
+  bonus: Step | null;
   service: Step;
 }
 
@@ -151,14 +152,16 @@ export function objectives(world: World): Objectives {
       t.kind === "freight" &&
       t.stops.some((s) => s.freight === "unload" && world.stations.get(s.stationId)?.kind === "freight" && townOf(s.stationId) !== null),
   );
-  const bonus: Step = {
-    id: "grow",
-    title: "Bonus: grow a town",
-    detail:
-      "Build a freight station in a town and one beside a factory or the railway's depot, join them with track, then run a freight train that loads there and unloads at the town. Towns build with what you bring.",
-    done: growing,
-    action: { label: "Freight station", do: { kind: "tool", tool: "station", stationKind: "freight" } },
-  };
+  const bonus: Step | null = offers(world, "freight")
+    ? {
+        id: "grow",
+        title: "Bonus: grow a town",
+        detail:
+          "Build a freight station in a town and one beside a factory or the railway's depot, join them with track, then run a freight train that loads there and unloads at the town. Towns build with what you bring.",
+        done: growing,
+        action: { label: "Freight station", do: { kind: "tool", tool: "station", stationKind: "freight" } },
+      }
+    : null;
   const profit: Step | null =
     world.money === null
       ? null

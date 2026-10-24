@@ -1,7 +1,7 @@
 /**
- * Missions: one map, one mechanic, one goal, on a fixed seed so every player gets the same map. The
- * steel mission is the first, a prototype for campaign maps that each teach one thing and then let
- * the player get on with it. A mission's map offers only the tools it teaches (see `offers` in
+ * Missions: one map, one goal, on a fixed seed so every player gets the same map. The steel mission
+ * is the campaign's last step, after its six maps (campaign.ts), and puts what they taught together.
+ * A mission's map offers only the tools it uses (see `offers` in
  * campaign.ts); its goal lives on World.goal, its definition here, so a save names only which mission
  * it is. campaign.ts builds the map (this module stays free of the generator, which save.ts needs it to be).
  */
@@ -37,7 +37,7 @@ export const MISSIONS: Record<MissionId, Mission> = {
     config: { size: 60, towns: 3, factories: 1, deadlineDay: 5, budgetMargin: 1, startYear: 1884, steel: { works: 1, coal: 1, ore: 1 } },
     funds: 400_000,
     steel: 300,
-    features: ["select", "track", "station", "bulldoze", "train"],
+    features: ["select", "track", "station", "bulldoze", "train", "freight"],
   },
 };
 
