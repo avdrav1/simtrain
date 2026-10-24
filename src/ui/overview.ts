@@ -21,6 +21,8 @@ const GRASS = "#6fae4f";
 const GROUND: Record<string, string> = { hill: "#86b35a", mountain: "#8a8072", rock: "#84a861", marsh: "#5d7a4c" };
 const BUILDING = "#efe3c6";
 const TRACK = "#2a2f35";
+/** The railway's main line, in the grey of its own trains, apart from the player's track. */
+const MAIN_LINE = "#8a96a3";
 const TOWN = "#ffd479";
 
 export class Overview {
@@ -160,7 +162,7 @@ export class Overview {
   }
 
   private drawBase(): void {
-    const { width, height, terrain, track, buildingOf } = this.world;
+    const { width, height, terrain, track, buildingOf, mainLine } = this.world;
     const ctx = this.base.getContext("2d")!;
     const ratio = this.base.width / WIDTH;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -173,7 +175,17 @@ export class Overview {
       for (let x = 0; x < width; x++) {
         const t = y * width + x;
         ctx.fillStyle =
-          track[t] !== 0 ? TRACK : buildingOf[t]! >= 0 ? BUILDING : terrain[t] === "water" ? WATER : terrain[t] === "forest" ? FOREST : (GROUND[terrain[t]!] ?? GRASS);
+          track[t] !== 0
+            ? mainLine.has(t)
+              ? MAIN_LINE
+              : TRACK
+            : buildingOf[t]! >= 0
+              ? BUILDING
+              : terrain[t] === "water"
+                ? WATER
+                : terrain[t] === "forest"
+                  ? FOREST
+                  : (GROUND[terrain[t]!] ?? GRASS);
         const p = this.toPixel(x + 0.5, y + 0.5);
         ctx.fillRect(p.x - size / 2, p.y - size / 4, size, size / 2);
       }

@@ -101,6 +101,10 @@ const BRIDGE_EDGE = 0x55402b;
 const BRIDGE_PIER = 0x8d8a84;
 const SLEEPER = 0x5a4636;
 const RAIL = 0xd4d7dc;
+/** The railway's main line: dark cinder ballast edged in the grey of the railway's own trains, and darker sleepers, so it reads apart from the player's track. */
+const MAIN_LINE_BALLAST = 0x4c4743;
+const MAIN_LINE_EDGE = 0x8a96a3;
+const MAIN_LINE_SLEEPER = 0x2b2420;
 const PLATFORM = 0xbdb9ad;
 const PLATFORM_EDGE = 0x8f8b80;
 const FREIGHT_PLATFORM = 0xb8a582;
@@ -972,6 +976,14 @@ export class Renderer {
         for (let j = i + 1; j < edges.length; j++) pieces.push({ tile, entry: edges[i]!, exit: edges[j]!, to: 1 });
       }
     }
+    // The railway's pieces: on the main line, and at a crossing only the piece running along it, not the player's across.
+    const mainLine = this.world.mainLine;
+    const along = (tile: number, d: Dir) => {
+      const n = this.world.neighbor(tile, d);
+      return n < 0 || mainLine.has(n);
+    };
+    const railway = (p: { tile: number; entry: Dir; exit: Dir }) =>
+      mainLine.has(p.tile) && (track[p.tile] !== 0b1111 || (along(p.tile, p.entry) && along(p.tile, p.exit)));
     const samples = pieces.map((p) => {
       const pts: Array<{ p: Pt; n: Pt }> = [];
       const steps = p.entry === opposite(p.exit) ? 2 : 8;
@@ -982,7 +994,7 @@ export class Renderer {
         const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
         pts.push({ p: segPoint(width, p, t), n: { x: -(b.y - a.y) / len, y: (b.x - a.x) / len } });
       }
-      return { piece: p, pts };
+      return { piece: p, pts, railway: railway(p) };
     });
 
     const polyline = (pts: Pt[]) => {
@@ -1011,29 +1023,35 @@ export class Renderer {
       g.poly(corners.flatMap((c) => [c.x, c.y])).fill(BRIDGE_DECK);
     }
 
-    for (const { pts } of samples) polyline(pts.map((q) => q.p));
+    for (const { pts } of samples.filter((s) => s.railway)) polyline(pts.map((q) => q.p));
+    g.stroke({ width: 14, color: MAIN_LINE_EDGE, cap: "round", join: "round" });
+    for (const { pts } of samples.filter((s) => s.railway)) polyline(pts.map((q) => q.p));
+    g.stroke({ width: 10, color: MAIN_LINE_BALLAST, cap: "round", join: "round" });
+    for (const { pts } of samples.filter((s) => !s.railway)) polyline(pts.map((q) => q.p));
     g.stroke({ width: 11, color: BALLAST, cap: "round", join: "round" });
 
-    for (const { pts } of samples) {
-      for (let s = 0; s < pts.length; s += pts.length > 3 ? 2 : 1) {
-        const { p, n } = pts[s]!;
-        const a = toScreen(p.x + n.x * 0.17, p.y + n.y * 0.17);
-        const b = toScreen(p.x - n.x * 0.17, p.y - n.y * 0.17);
-        g.moveTo(a.x, a.y).lineTo(b.x, b.y);
-      }
-      if (pts.length === 3) {
-        // Straight pieces only sample their ends; add sleepers between.
-        const mid = pts[1]!;
-        for (const f of [-0.25, 0.25]) {
-          const dir = { x: mid.n.y, y: -mid.n.x };
-          const c = { x: mid.p.x + dir.x * f, y: mid.p.y + dir.y * f };
-          const a = toScreen(c.x + mid.n.x * 0.17, c.y + mid.n.y * 0.17);
-          const b = toScreen(c.x - mid.n.x * 0.17, c.y - mid.n.y * 0.17);
+    for (const main of [false, true]) {
+      for (const { pts } of samples.filter((s) => s.railway === main)) {
+        for (let s = 0; s < pts.length; s += pts.length > 3 ? 2 : 1) {
+          const { p, n } = pts[s]!;
+          const a = toScreen(p.x + n.x * 0.17, p.y + n.y * 0.17);
+          const b = toScreen(p.x - n.x * 0.17, p.y - n.y * 0.17);
           g.moveTo(a.x, a.y).lineTo(b.x, b.y);
         }
+        if (pts.length === 3) {
+          // Straight pieces only sample their ends; add sleepers between.
+          const mid = pts[1]!;
+          for (const f of [-0.25, 0.25]) {
+            const dir = { x: mid.n.y, y: -mid.n.x };
+            const c = { x: mid.p.x + dir.x * f, y: mid.p.y + dir.y * f };
+            const a = toScreen(c.x + mid.n.x * 0.17, c.y + mid.n.y * 0.17);
+            const b = toScreen(c.x - mid.n.x * 0.17, c.y - mid.n.y * 0.17);
+            g.moveTo(a.x, a.y).lineTo(b.x, b.y);
+          }
+        }
       }
+      g.stroke({ width: 2.5, color: main ? MAIN_LINE_SLEEPER : SLEEPER });
     }
-    g.stroke({ width: 2.5, color: SLEEPER });
 
     for (const side of [1, -1]) {
       for (const { pts } of samples) {
