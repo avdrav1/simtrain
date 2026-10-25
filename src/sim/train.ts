@@ -4,6 +4,7 @@ import { MODELS, type ModelId } from "./models";
 import { type RouteStep, type Seg, type TrackView, findRoute, flip, isBerth, segIsValid } from "./route";
 import { nextDeparture } from "./time";
 import type { Cargo } from "./industry";
+import type { Engine } from "./engines";
 
 /** Length of one car, in tiles. Stations are 3 tiles, so a 3-car train exactly fills a platform. */
 export const CAR_LENGTH = 1;
@@ -80,6 +81,8 @@ export interface Train {
   builtAt: number;
   /** While broken down, when it can move again. */
   brokenUntil: number | null;
+  /** The engine at its head: number, name and miles (see engines.ts). Flavour only. */
+  engine: Engine;
 }
 
 /** Riders who boarded together at station `from`, bound for town `to` (null: any other town, from older saves). */
@@ -241,10 +244,12 @@ function move(world: TrainWorld, train: Train, dt: number): void {
     const room = 1 - train.progress;
     if (remaining < room) {
       train.progress += remaining;
+      train.engine.miles += remaining;
       return;
     }
     train.progress = 1;
     remaining -= room;
+    train.engine.miles += room;
 
     const stop = currentStop(train);
     if (!stop) {
@@ -365,6 +370,8 @@ export function createTrainAt(
     railway: false,
     builtAt: 0,
     brokenUntil: null,
+    // The world issues the real one when it places the train.
+    engine: { no: 0, name: "", since: 0, home: null, miles: 0 },
   };
   trimPath(train);
   return train;

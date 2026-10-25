@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { VETERAN_MILES, engineLabel } from "../src/sim/engines";
 import { checkMilestones } from "../src/sim/milestones";
 import { deserializeWorld, serializeWorld } from "../src/sim/save";
 import { MINUTES_PER_DAY } from "../src/sim/time";
@@ -88,5 +89,49 @@ describe("milestones", () => {
     expect(loaded.news).toEqual([]);
     delete data.milestones;
     expect(unwrap(deserializeWorld(data)).milestones).toBeNull();
+  });
+
+  it("mark an engine's Veteran miles once, and a new engine on the line earns its own", () => {
+    const world = new World(40, 16);
+    world.startYear = 1850;
+    world.addTown("Westby", 4, 6, [world.index(4, 6)]);
+    world.addTown("Eastby", 34, 6, [world.index(34, 6)]);
+    unwrap(world.layTrack(World.trackPath(2, 10, 36, 10)));
+    const a = unwrap(world.placeStation(4, 10, "x"));
+    world.money = 50_000_000;
+    const train = unwrap(world.addTrain(a.id, 1, "passenger", "american"));
+    checkMilestones(world, MINUTES_PER_DAY);
+    train.engine.miles = VETERAN_MILES;
+    const label = engineLabel(train.engine);
+    checkMilestones(world, 2 * MINUTES_PER_DAY);
+    expect(world.news.map((n) => n.text)).toEqual([`★ ${label} is a veteran: ${VETERAN_MILES.toLocaleString("en-US")} miles`]);
+    checkMilestones(world, 3 * MINUTES_PER_DAY);
+    expect(world.news).toHaveLength(1);
+    unwrap(world.changeModel(train.id, "ten_wheeler"));
+    expect(world.news.at(-1)!.text).toMatch(/retires after [\d,]+ miles/);
+    train.engine.miles = VETERAN_MILES;
+    checkMilestones(world, 4 * MINUTES_PER_DAY);
+    expect(world.news.at(-1)!.text).toBe(`★ ${engineLabel(train.engine)} is a veteran: ${VETERAN_MILES.toLocaleString("en-US")} miles`);
+    expect(engineLabel(train.engine)).not.toBe(label);
+  });
+
+  it("never mark the railway's engines, nor any already a Veteran when records begin", () => {
+    const world = new World(40, 16);
+    world.addTown("Westby", 4, 6, [world.index(4, 6)]);
+    world.addTown("Eastby", 34, 6, [world.index(34, 6)]);
+    unwrap(world.layTrack(World.trackPath(2, 10, 36, 10)));
+    const a = unwrap(world.placeStation(4, 10, "x"));
+    const b = unwrap(world.placeStation(34, 10, "x"));
+    world.money = 50_000_000;
+    const old = unwrap(world.addTrain(a.id, 1));
+    old.engine.miles = VETERAN_MILES * 2;
+    const railway = unwrap(world.addTrain(b.id, 1));
+    railway.railway = true;
+    checkMilestones(world, MINUTES_PER_DAY);
+    expect(world.news).toEqual([]);
+    expect(world.milestones!.map((m) => m.id)).toEqual([`engine:${old.engine.no}:veteran`]);
+    railway.engine.miles = VETERAN_MILES;
+    checkMilestones(world, 2 * MINUTES_PER_DAY);
+    expect(world.news).toEqual([]);
   });
 });

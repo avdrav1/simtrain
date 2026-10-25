@@ -5,6 +5,7 @@
  * starts big isn't announced for it.
  */
 import { operatingProfit, serviceOf } from "./economy";
+import { VETERAN_MILES, engineLabel } from "./engines";
 import { MINUTES_PER_DAY } from "./time";
 import type { World } from "./world";
 
@@ -42,6 +43,11 @@ function reached(world: World): Array<{ id: string; text: string; group: string 
     for (const n of LINE_MILESTONES) {
       if (train.carried < n) break;
       out.push({ id: `line:${train.id}:${n}`, text: `${train.name} has carried ${n.toLocaleString("en-US")} riders`, group: `line:${train.id}` });
+    }
+    // Kept by engine number, so a new engine on the line earns its own.
+    const { engine } = train;
+    if (engine.miles >= VETERAN_MILES) {
+      out.push({ id: `engine:${engine.no}:veteran`, text: `${engineLabel(engine)} is a veteran: ${VETERAN_MILES.toLocaleString("en-US")} miles`, group: `engine:${engine.no}` });
     }
   }
   const company = (id: string, text: string) => out.push({ id, text, group: id });
