@@ -147,9 +147,9 @@ export class Sound {
         for (let i = 0; i < 6; i++) this.burst(now + 0.5 + i * 0.035, 0.02, 3000, 0.25);
         break;
       case "train":
-        // A two-note horn.
-        this.horn(now, 0.22, [330, 415]);
-        this.horn(now + 0.28, 0.4, [277, 349]);
+        // A steam whistle greeting the engine: a short toot, then a longer one a fourth higher.
+        this.whistle(now, 0.16, 392);
+        this.whistle(now + 0.24, 0.5, 523);
         break;
       case "bulldoze":
         this.rumble(now, 0.35);
@@ -236,25 +236,37 @@ export class Sound {
     this.burst(at, 0.04, 900, 0.4 * level, 1.5);
   }
 
-  private horn(at: number, length: number, freqs: number[]): void {
+  /**
+   * A three-chime steam whistle: a major chord on `root` that scoops up to pitch as the steam comes
+   * on and sags as it is shut off, over a breath of hiss.
+   */
+  private whistle(at: number, length: number, root: number): void {
     const ctx = this.ctx!;
-    const filter = ctx.createBiquadFilter();
-    filter.type = "lowpass";
-    filter.frequency.value = 1400;
     const env = ctx.createGain();
     env.gain.setValueAtTime(0.0001, at);
-    env.gain.exponentialRampToValueAtTime(0.12, at + 0.03);
-    env.gain.setValueAtTime(0.12, at + length - 0.05);
+    env.gain.exponentialRampToValueAtTime(1, at + 0.04);
+    env.gain.setValueAtTime(1, at + length - 0.06);
     env.gain.exponentialRampToValueAtTime(0.0001, at + length);
-    filter.connect(env).connect(this.out!);
-    for (const f of freqs) {
+    env.connect(this.out!);
+    for (const [ratio, gain] of [
+      [1, 0.11],
+      [1.25, 0.08],
+      [1.5, 0.06],
+    ]) {
       const osc = ctx.createOscillator();
-      osc.type = "sawtooth";
-      osc.frequency.value = f;
-      osc.connect(filter);
+      const level = ctx.createGain();
+      level.gain.value = gain!;
+      osc.type = "triangle";
+      const f = root * ratio!;
+      osc.frequency.setValueAtTime(f * 0.92, at);
+      osc.frequency.exponentialRampToValueAtTime(f, at + 0.05);
+      osc.frequency.setValueAtTime(f, at + length - 0.06);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.96, at + length);
+      osc.connect(level).connect(env);
       osc.start(at);
       osc.stop(at + length + 0.05);
     }
+    this.burst(at, length, 3000, 0.04, 0.6);
   }
 
   /** Low, falling noise: something coming down. */
