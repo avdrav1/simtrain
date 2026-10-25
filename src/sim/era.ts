@@ -288,6 +288,8 @@ export function rollBeat(world: World, at: number): EraBeat | null {
     era.lastPanicDay = day;
     relieveTargets(world, beat, day);
   }
+  // From the steel rails card on, worn iron counts.
+  if (beat.kind === "rails") world.wornCount = wornIron(world, at).length;
   refreshEraMods(world, at);
   world.version++;
   return beat;

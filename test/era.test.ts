@@ -379,6 +379,7 @@ describe("steel rails", () => {
     expect(beats.map((b) => b.kind)).toEqual(["rails"]);
     expect(world.era.railsAt).toBe(5);
     expect(wornIron(world)).toEqual([tiles[0]]);
+    expect(world.wornCount).toBe(1);
     expect(world.upkeepDue().track).toBe(before + WORN_IRON_EXTRA * UPKEEP_PER_TRACK_TILE);
     expect(choiceOptions(world, beats[0]!).map((o) => o.choice)).toEqual(["relay", "wait"]);
     unwrap(world.chooseBeat(beats[0]!.id, "wait"));
