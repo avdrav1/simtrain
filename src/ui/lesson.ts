@@ -174,7 +174,7 @@ function loopTips(world: World): Tip[] {
     {
       id: "loop",
       title: "A passing loop",
-      text: "Two trains facing each other on single track can't pass. Lay a second track beside the line for a stretch halfway along, joined to it at both ends: each train waits there for the other, then goes on.",
+      text: "Two trains facing each other on single track can't pass. Pick Track, choose Passing loop in the bar below the tools, and drag along a straight stretch of the line about halfway: it lays a second track beside it, joined at both ends. Each train waits there for the other, then goes on. If two trains are already stuck, open one and press Add a passing loop.",
       relevant: shared.length > 0,
       // Passed: every train sharing the line has got riders through, so none is stuck behind another.
       done: shared.some((trains) => trains.every((t) => t.carried > 0)),
