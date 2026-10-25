@@ -266,6 +266,8 @@ export class Hud {
   private readonly root: HTMLElement;
   /** On a phone, whether the panel's sheet is pulled up to the whole height of the map. */
   private sheetTall = false;
+  /** The step the folded pill last named, so it pulses only when that changes. */
+  private guideNext: string | null = null;
   /** On a phone, whether the checklist shows everything rather than just what to do now (`.brief` parts). */
   private guideFull = false;
   /** The goal checklist under the toolbar. */
@@ -582,7 +584,8 @@ export class Hud {
     this.panel = el("div", { className: "panel", hidden: true });
     this.modal = el("div", { className: "modal-backdrop", hidden: true });
     this.guide = el("div", { className: "guide" });
-    this.guideFolded = readFolded();
+    // A phone starts with it folded to its pill, which names the step at hand, unless the player opened it before.
+    this.guideFolded = readFolded(matchMedia(PHONE).matches);
     this.root = root;
     this.overview = new Overview(world, controller);
     // Bottom right: buttons to turn the map, above the overview when it is shown.
@@ -682,6 +685,12 @@ export class Hud {
     for (const node of [main, this.guide, this.panel]) watch.observe(node);
   }
 
+  /** Where the checklist is, for the tour and help to say: at the top of a phone held upright, else on the left; folded on a phone, so tap it. */
+  private guideSide(): string {
+    if (!this.root.classList.contains("phone")) return "on the left";
+    return `${innerHeight > innerWidth ? "at the top" : "on the left"} (tap it to open it)`;
+  }
+
   private foldGuide(folded: boolean): void {
     this.guideFolded = folded;
     this.guideKey = "";
@@ -706,14 +715,26 @@ export class Hud {
    * The checklist's heading, which is also its minimise button: tap anywhere on it to tuck the
    * checklist away to a small pill, which keeps showing `progress`, and tap again to open it.
    */
-  private guideHeader(title: string, progress: () => string): HTMLElement {
+  private guideHeader(title: string, progress: () => string, next: string | null = null): HTMLElement {
     const folded = this.guideFolded;
     const summary = el("span", { className: "guide-progress" });
     const button = el(
       "button",
       { className: "guide-head toggle", title: folded ? "Show the checklist" : "Minimise the checklist", ariaExpanded: String(!folded), onclick: () => this.foldGuide(!this.guideFolded) },
-      [el("strong", {}, [title]), ...(folded ? [summary] : []), el("span", { className: "chevron", ariaHidden: "true" }, [folded ? "⌄" : "⌃"])],
+      [
+        el("strong", {}, [title]),
+        ...(folded ? [summary] : []),
+        el("span", { className: "chevron", ariaHidden: "true" }, [folded ? "⌄" : "⌃"]),
+        // On a phone the pill also names the step at hand, highlighted, and pulses when it changes.
+        ...(folded && next ? [el("span", { className: "guide-next" }, [next])] : []),
+      ],
     );
+    this.guide.classList.toggle("nudge", folded && next !== null);
+    if (next !== this.guideNext) {
+      this.guideNext = next;
+      this.guide.classList.remove("fresh");
+      if (next) requestAnimationFrame(() => this.guide.classList.add("fresh"));
+    }
     // Folded, the pill keeps its progress up to date; open, the list below does that.
     this.guideLive = folded
       ? () => {
@@ -903,7 +924,8 @@ export class Hud {
   private buildGuide(obj: Objectives): void {
     const goal = this.world.goal!;
     const townsDone = () => `${goal.connected.length} of ${this.world.towns.length} towns`;
-    this.guide.replaceChildren(this.guideHeader(this.mapName() ?? (this.world.run ? "Run: connect the towns" : "Goal: connect the towns"), townsDone));
+    const next = goal.status === "playing" ? ([...obj.steps, ...(obj.profit ? [obj.profit] : []), obj.service].find((s) => !s.done)?.title ?? null) : null;
+    this.guide.replaceChildren(this.guideHeader(this.mapName() ?? (this.world.run ? "Run: connect the towns" : "Goal: connect the towns"), townsDone, next));
     this.stepButton = null;
     this.guide.classList.toggle("folded", this.guideFolded);
     if (this.guideFolded) return;
@@ -1029,9 +1051,9 @@ export class Hud {
       const now = goalCount(world);
       return `${amount(now.done)}/${amount(now.target)}${now.unit.startsWith("t ") ? " t" : ""}`;
     };
-    this.guide.replaceChildren(this.guideHeader(this.mapName() ?? "Goal", short));
-    this.guide.classList.toggle("folded", this.guideFolded);
     this.tip = goal.status === "playing" ? this.currentTip() : null;
+    this.guide.replaceChildren(this.guideHeader(this.mapName() ?? "Goal", short, this.tip?.title ?? null));
+    this.guide.classList.toggle("folded", this.guideFolded);
     const yards = [...world.stations.values()].filter((s) => s.kind === "freight" && s.factoryId !== null);
     const worksYards = yards.filter((s) => world.worksOf(s));
     this.looseMine =
@@ -1345,11 +1367,11 @@ export class Hud {
         goal ? goalSentence(this.world) : "A showcase: a railway already running, to watch or build on. There's no deadline.",
         ...(goal && goalPanel(this.world)
           ? [
-              "The panel on the left shows how far you've got, your money and the time left, with a tip when you need one; a pointer shows where to go. Tools the campaign hasn't taught yet are locked.",
+              `The panel ${this.guideSide()} shows how far you've got, your money and the time left, with a tip when you need one; a pointer shows where to go. Tools the campaign hasn't taught yet are locked.`,
             ]
           : goal
             ? [
-                "The checklist on the left takes you through your first line one step at a time; its buttons pick the tool you need, and a pointer shows where to go next. Tap a town's name there to find it on the map.",
+                `The checklist ${this.guideSide()} takes you through your first line one step at a time; its buttons pick the tool you need, and a pointer shows where to go next. Tap a town's name there to find it on the map.`,
               ]
             : []),
         TOUCH
@@ -1443,7 +1465,8 @@ export class Hud {
     const goal = this.world.goal;
     if (!goal) return;
     this.ui.paused = true;
-    this.foldGuide(false);
+    // On a phone it stays folded to its pill, which already names the step at hand.
+    if (!this.root.classList.contains("phone")) this.foldGuide(false);
     const names = this.world.towns.map((t) => t.name);
     const panel = goalPanel(this.world);
     const level = this.world.campaign ? CAMPAIGN[this.world.campaign.level] : undefined;
@@ -1458,7 +1481,7 @@ export class Hud {
           text:
             kind === "full"
               ? `${goalSentence(this.world)} Here's a quick look round first.`
-              : `${goalSentence(this.world)} ${about} The panel on the left shows how far you've got, with a tip when you need one. Time is stopped: build first, then press Resume.`,
+              : `${goalSentence(this.world)} ${about} The panel ${this.guideSide()} shows how far you've got, with a tip when you need one. Time is stopped: build first, then press Resume.`,
           target: () => null,
         }
       : {
@@ -1467,8 +1490,8 @@ export class Hud {
             kind === "full"
               ? `${goalSentence(this.world)} Here's a quick look round first.`
               : kind === "first"
-                ? `${goalSentence(this.world)} The checklist on the left leads you there, a step at a time.`
-                : `${goalSentence(this.world)} The checklist on the left shows what to do next; the tour is in the Game menu.${this.world.campaign ? "" : " For a run of maps that each teach something new, try Campaign in Game → New game…."}`,
+                ? `${goalSentence(this.world)} The checklist ${this.guideSide()} leads you there, a step at a time.`
+                : `${goalSentence(this.world)} The checklist ${this.guideSide()} shows what to do next; the tour is in the Game menu.${this.world.campaign ? "" : " For a run of maps that each teach something new, try Campaign in Game → New game…."}`,
           target: () => null,
         };
     const town = panel ? undefined : (this.nextTown([]) ?? this.world.towns[0]);
@@ -4657,8 +4680,14 @@ function capitalise(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-function readFolded(): boolean {
-  return readFlag(GUIDE_FOLDED_KEY);
+/** Whether the player folded the checklist away; if they never chose, `fallback`. */
+function readFolded(fallback: boolean): boolean {
+  try {
+    const stored = localStorage.getItem(GUIDE_FOLDED_KEY);
+    return stored === null ? fallback : stored === "1";
+  } catch {
+    return fallback;
+  }
 }
 
 function readFlag(key: string): boolean {
