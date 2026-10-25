@@ -1408,7 +1408,91 @@ button.locked {
 
 /* Upright: the checklist small at the top, the panel a sheet at the bottom that its grip pulls up to the top. */
 #hud.phone .guide {
-  max-height: 30%;
+  max-height: 40%;
+  padding: 8px 10px;
+}
+
+/* The checklist shows only what to do now (its `.brief` parts) until Show more; with a panel open, just its heading. */
+.guide .guide-more {
+  display: none;
+}
+
+#hud.phone .guide .guide-more {
+  display: inline-flex;
+  margin-top: 4px;
+}
+
+#hud.phone .guide:not(.full) > :not(.toggle):not(.brief):not(.guide-more),
+#hud.phone .guide:not(.full) .steps > li.done,
+#hud.phone .guide:not(.full) .steps > li.todo,
+#hud.phone .guide:not(.full) .steps .towns,
+#hud.phone.panel-open .guide > :not(.toggle) {
+  display: none;
+}
+
+#hud.phone .guide.full {
+  max-height: 100%;
+}
+
+/* Tighter on a phone: smaller type, and the steps closer together. */
+#hud.phone .guide {
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+#hud.phone .guide .steps {
+  margin-top: 4px;
+  gap: 2px;
+}
+
+#hud.phone .guide .steps > li {
+  padding: 4px 6px 4px 24px;
+}
+
+#hud.phone .guide .steps > li::before {
+  left: 4px;
+  top: 3px;
+}
+
+#hud.phone .guide .steps p,
+#hud.phone .guide .mission-tip p {
+  margin: 2px 0 0;
+}
+
+#hud.phone .guide .steps > li.current > button.primary {
+  min-height: 34px;
+  margin-top: 4px;
+}
+
+#hud.phone .guide .mission-row {
+  margin: 2px 0;
+}
+
+#hud.phone .guide .mission-goal {
+  margin: 6px 0 4px;
+}
+
+/* The overview map smaller (it scales what a tap on it means to its size), and its row of controls tighter. */
+#hud.phone .overview {
+  padding: 6px;
+  gap: 4px;
+}
+
+#hud.phone .overview canvas {
+  width: 150px !important;
+  height: 75px !important;
+}
+
+#hud.phone .overview-row select,
+#hud.phone .overview-row button {
+  min-height: 32px;
+  padding: 2px 6px;
+  font-size: 12px;
+}
+
+#hud.phone .guide .mission-tip {
+  margin-top: 6px;
+  padding: 6px 8px;
 }
 
 #hud.phone .panel {
@@ -1483,7 +1567,7 @@ button.locked {
   }
 
   #hud.phone .guide {
-    width: 240px;
+    width: 290px;
     max-height: 100%;
   }
 

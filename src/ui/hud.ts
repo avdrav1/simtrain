@@ -266,6 +266,8 @@ export class Hud {
   private readonly root: HTMLElement;
   /** On a phone, whether the panel's sheet is pulled up to the whole height of the map. */
   private sheetTall = false;
+  /** On a phone, whether the checklist shows everything rather than just what to do now (`.brief` parts). */
+  private guideFull = false;
   /** The goal checklist under the toolbar. */
   private readonly guide: HTMLDivElement;
   /** Picks a save file to open (Game → Import, and the start menu). */
@@ -744,8 +746,24 @@ export class Hud {
         this.obj = null;
         this.buildTargetsGuide();
       }
+      if (!this.guideFolded) this.guide.append(this.guideMore());
+      this.guide.classList.toggle("full", this.guideFull);
     }
     this.guideLive?.();
+  }
+
+  /**
+   * On a phone the checklist shows only what to do now (its `.brief` parts: the step at hand, the goal's
+   * count and tip); this link opens the rest (stars, notes, contracts, help) and closes it again.
+   */
+  private guideMore(): HTMLElement {
+    return el("button", {
+      className: "link guide-more",
+      onclick: () => {
+        this.guideFull = !this.guideFull;
+        this.guideKey = "";
+      },
+    }, [this.guideFull ? "Show less" : "Show more"]);
   }
 
   /** A showcase with money has no goal: the checklist shows just the year's targets. */
@@ -769,7 +787,7 @@ export class Hud {
 
   /** The year's targets as a checklist, kept up to date. */
   private targetsList(): { list: HTMLElement; live: () => void } {
-    const list = el("ol", { className: "steps" });
+    const list = el("ol", { className: "steps brief" });
     const items = this.world.targetProgress().map(() => {
       const title = el("span", { className: "title" });
       const progress = el("p", {});
@@ -892,7 +910,7 @@ export class Hud {
 
     const walkthrough = obj.steps.slice(0, -1);
     const all = obj.steps.at(-1)!;
-    const list = el("ol", { className: "steps" });
+    const list = el("ol", { className: "steps brief" });
     const current = obj.steps.find((s) => !s.done);
     const liveTrains: Array<() => void> = [];
     if (walkthrough.every((s) => s.done)) {
@@ -1027,21 +1045,21 @@ export class Hud {
     const red = offers(world, "loan") ? "" : " Borrowing isn't on this map, and";
     const level = world.campaign ? CAMPAIGN[world.campaign.level] : undefined;
     const body: HTMLElement[] = [
-      el("p", { className: "mission-goal" }, [goalSentence(world)]),
-      el("div", { className: "meter" }, [fill]),
-      el("p", { className: "mission-row" }, [el("strong", {}, [`${amount(count.done)} of ${amount(count.target)}`]), ` ${count.unit}`]),
+      el("p", { className: "mission-goal brief" }, [goalSentence(world)]),
+      el("div", { className: "meter brief" }, [fill]),
+      el("p", { className: "mission-row brief" }, [el("strong", {}, [`${amount(count.done)} of ${amount(count.target)}`]), ` ${count.unit}`]),
       money,
       ...(goal.status === "playing" ? [time] : []),
       el("p", { className: "guide-note" }, [`${goalNote(world)}${red}${red ? " two" : " Two"} midnights in a row in the red is bankruptcy.`]),
     ];
     const tip = this.tip;
-    if (tip) body.push(el("div", { className: "mission-tip" }, [el("strong", {}, [tip.title]), el("p", {}, [tip.text])]));
-    if (goal.status === "won") body.push(el("p", { className: "mission-end won" }, ["Done! The map is yours to keep building."]));
+    if (tip) body.push(el("div", { className: "mission-tip brief" }, [el("strong", {}, [tip.title]), el("p", {}, [tip.text])]));
+    if (goal.status === "won") body.push(el("p", { className: "mission-end won brief" }, ["Done! The map is yours to keep building."]));
     if (goal.status === "lost") {
       const why = goal.bankrupt ? "The company went bankrupt" : "Time ran out";
       body.push(
-        el("p", { className: "mission-end lost" }, [`${why} at ${amount(count.done)} of ${amount(count.target)} ${count.unit}. Try this map again, or keep playing it without a goal.`]),
-        el("p", {}, [el("button", { className: "primary", onclick: () => this.actions.restart(true) }, ["Try this map again"])]),
+        el("p", { className: "mission-end lost brief" }, [`${why} at ${amount(count.done)} of ${amount(count.target)} ${count.unit}. Try this map again, or keep playing it without a goal.`]),
+        el("p", { className: "brief" }, [el("button", { className: "primary", onclick: () => this.actions.restart(true) }, ["Try this map again"])]),
       );
     }
     const star = (met: boolean, text: string) => el("li", { className: met ? "met" : "" }, [`${met ? "★" : "☆"} ${text}`]);
