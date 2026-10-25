@@ -288,6 +288,8 @@ const saveSchema = z.object({
         blockedBy: z.number().int().positive().nullable(),
         lastTownId: z.number().int().positive().nullable(),
         builtAt: minutes,
+        // Its engine's miles, so a reloaded rival train is the same one; 0 in games saved before they were kept.
+        miles: z.number().min(0).default(0),
       }),
     )
     .optional(),
@@ -510,6 +512,7 @@ export function serializeWorld(world: World): SaveData {
       blockedBy: t.blockedBy,
       lastTownId: t.lastTownId,
       builtAt: t.builtAt,
+      miles: t.engine.miles,
     })),
     towns: world.towns.map((t) => ({
       id: t.id,
@@ -868,6 +871,7 @@ export function deserializeWorld(json: unknown): Result<World> {
         lastTownId: t.lastTownId,
         builtAt: t.builtAt,
       });
+      train.engine.miles = t.miles;
     }
   } else if (data.rivalTrains?.length) {
     return damaged("the rival's train is mixed up");
