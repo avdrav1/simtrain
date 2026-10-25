@@ -72,3 +72,9 @@ export function isVeteran(e: Engine): boolean {
 export function formatMiles(miles: number): string {
   return Math.floor(miles).toLocaleString("en-US");
 }
+
+/** Miles with their word: "1 mile", "31,240 miles". */
+export function milesText(miles: number): string {
+  const shown = formatMiles(miles);
+  return `${shown} ${shown === "1" ? "mile" : "miles"}`;
+}
