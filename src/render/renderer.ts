@@ -15,6 +15,8 @@ import { USES } from "../sim/growth";
 import { TILE_H, TILE_W, fromView, project, setView, toScreen, toView, viewBox, viewDir, viewTurns } from "./iso";
 import { Effects, LABEL_FONT } from "./effects";
 import { BRASS, ENGINE_LOOKS, ENGINE_SLOT, type BoxFill, type EngineDetail, engineBoxes, engineFrame, engineWheels } from "./engines";
+import { CARGO_COLORS, CUBE_COLORS } from "./colors";
+import { CROWD_CALM, CROWD_LEAVING, CROWD_RESTLESS, drawFigure } from "./figures";
 
 export interface Overlay {
   hover: number | null;
@@ -143,17 +145,6 @@ const TONNES_PER_CUBE = 10;
 /** Cube edge, in tiles, and height, in pixels. */
 const CUBE_SIZE = 0.3;
 const CUBE_HEIGHT = 10;
-const CUBE_COLORS: [number, number, number] = [0xe6e9ec, 0xc3c8cd, 0xfafbfc];
-/** Timber in yards and wagons: brown, beside Stone's pale grey; coal black, ore rust, iron grey, steel blue-grey. */
-const TIMBER_COLORS: [number, number, number] = [0xc08a52, 0x956539, 0xd9a86e];
-const CARGO_COLORS: Record<Cargo, [number, number, number]> = {
-  timber: TIMBER_COLORS,
-  stone: CUBE_COLORS,
-  coal: [0x3a3d42, 0x2a2c30, 0x55595f],
-  ore: [0x9c4a32, 0x7a3725, 0xb8644a],
-  iron: [0x6f7780, 0x575e66, 0x8a939c],
-  steel: [0xaab8c6, 0x8d9bab, 0xc8d4e0],
-};
 const CUBE_EDGE = 0x8f979f;
 /** Where cubes sit in a yard tile: a 2×2 grid, stacked in layers. */
 const CUBE_SLOTS: ReadonlyArray<readonly [number, number]> = [
@@ -171,9 +162,6 @@ const FACTORY_OUTLINE = 0xffb562;
 const DEPOT_OUTLINE = 0x9ecbff;
 /** Figures a full platform shows: the crowd fills the platform as it fills up. */
 const MAX_FIGURES = 30;
-const CROWD_CALM = 0x8fe08f;
-const CROWD_RESTLESS = 0xffc04d;
-const CROWD_LEAVING = 0xff6b5b;
 /** An upgraded station's canopy over its platform: grey for a waiting room, warm for a concourse; and its posts. */
 const CANOPY_WAITING_ROOM = 0x8fa3b3;
 const CANOPY_CONCOURSE = 0xc9a66b;
@@ -286,6 +274,7 @@ export class Renderer {
       this.effects.sites,
       this.materialLayer,
       this.crowdLayer,
+      this.effects.walkers,
       this.overlayLayer,
       this.trainLayer,
       this.labelLayer,
@@ -457,7 +446,7 @@ export class Renderer {
   /** Shades the map for `light`, from 0 at night to 1 by day (see drawSky). */
   private shadeFor(light: number): void {
     const tint = skyTint(light);
-    for (const layer of [this.terrainLayer, this.stationLayer, this.trackLayer, this.plotLayer, this.objectLayer, this.materialLayer, this.crowdLayer, this.trainLayer]) {
+    for (const layer of [this.terrainLayer, this.stationLayer, this.trackLayer, this.plotLayer, this.objectLayer, this.materialLayer, this.crowdLayer, this.effects.walkers, this.trainLayer]) {
       if (layer.tint !== tint) layer.tint = tint;
     }
     const dark = 1 - light;
@@ -477,7 +466,7 @@ export class Renderer {
   picture(pixi: PixiRenderer): HTMLCanvasElement {
     const { x, y } = this.camera.position;
     const scale = this.camera.scale.x;
-    const hidden = [this.overlayLayer, this.landLayer, this.previewText, this.effects.floats, this.effects.sites, this.markers.tip].filter((d) => d.visible);
+    const hidden = [this.overlayLayer, this.landLayer, this.previewText, this.effects.floats, this.effects.sites, this.effects.walkers, this.markers.tip].filter((d) => d.visible);
     this.camera.position.set(0, 0);
     this.camera.scale.set(1);
     for (const d of hidden) d.visible = false;
@@ -1133,8 +1122,7 @@ export class Renderer {
         const along = (Math.floor(i / 3) + 0.5) * (length / Math.ceil(figures / 3));
         const across = 0.72 + (i % 3) * 0.1;
         const p = alongViewX ? project(v.x0 + along, v.y0 + across) : project(v.x0 + across, v.y0 + along);
-        g.roundRect(p.x - 2.5, p.y - 10, 5, 9, 1.5).fill(color).stroke({ width: 1, color: 0x1b1f24 });
-        g.circle(p.x, p.y - 12.5, 2.6).fill(color).stroke({ width: 1, color: 0x1b1f24 });
+        drawFigure(g, p.x, p.y, color);
         crowd.x0 = Math.min(crowd.x0, p.x - 6);
         crowd.x1 = Math.max(crowd.x1, p.x + 6);
         crowd.y0 = Math.min(crowd.y0, p.y - 18);

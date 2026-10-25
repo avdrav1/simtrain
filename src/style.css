@@ -701,6 +701,13 @@ button.primary:hover {
   border-left-color: var(--good);
 }
 
+.toast.great {
+  border-left: 4px solid var(--gold);
+  background: linear-gradient(var(--gold-bg), var(--gold-bg)), var(--surface-strong);
+  color: var(--gold-soft);
+  font-weight: 600;
+}
+
 .toast.error {
   border-left-color: var(--bad);
   background: rgba(70, 24, 24, 0.92);
@@ -2863,4 +2870,44 @@ button.turn {
 
 #hud.phone .engine-miles {
   display: none;
+}
+
+/* ---- paying for itself: a line's train, and the whole railway ---- */
+
+.payoff {
+  margin: 8px 0;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.payoff-bar {
+  height: 6px;
+  margin-bottom: 4px;
+  background: var(--control-press);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.payoff-bar > div {
+  height: 100%;
+  background: var(--gold);
+  border-radius: 3px;
+  transition: width 0.3s;
+}
+
+.payoff.done {
+  color: var(--gold);
+  font-weight: 600;
+}
+
+.panel .line-name .icon-coin {
+  width: 12px;
+  height: 12px;
+  margin-left: 4px;
+  color: var(--gold);
+  vertical-align: -1px;
+}
+
+#hud.phone .payoff-bar {
+  width: 100%;
 }

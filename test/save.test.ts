@@ -100,6 +100,28 @@ describe("save and load", () => {
     expect(new Set(restored.trains.map((t) => t.id)).size).toBe(restored.trains.length);
   });
 
+  it("keeps what each line has made towards its train, and what each yard has built", () => {
+    const original = busyWorld();
+    run(original, 60);
+    const train = original.trains.find((t) => !t.railway)!;
+    train.life = { earned: 120_000, running: 40_000, invested: 70_000, paidAt: 55 };
+    const yard = [...original.stations.values()].find((s) => s.kind === "freight" && s.townId !== null)!;
+    yard.fed = { today: 2, total: 9 };
+    const restored = reload(original);
+    expect(restored.trains.find((t) => t.id === train.id)!.life).toEqual(train.life);
+    expect(restored.trains.find((t) => t.railway)!.life).toBeNull();
+    expect(restored.stations.get(yard.id)!.fed).toEqual({ today: 2, total: 9 });
+  });
+
+  it("loads games saved before lines paid for their trains: trains not tracked, yards with nothing built", () => {
+    const data = JSON.parse(JSON.stringify(serializeWorld(busyWorld())));
+    for (const t of data.trains) delete t.life;
+    for (const s of data.stations) delete s.fed;
+    const loaded = unwrap(deserializeWorld(data));
+    expect(loaded.trains.every((t) => t.life === null)).toBe(true);
+    expect([...loaded.stations.values()].every((s) => s.fed.today === 0 && s.fed.total === 0)).toBe(true);
+  });
+
   it("round-trips generated terrain", () => {
     const world = new World(40, 40, generateTerrain(40, 40, 7));
     expect(reload(world).terrain).toEqual(world.terrain);

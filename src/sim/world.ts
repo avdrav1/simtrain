@@ -146,6 +146,7 @@ import {
   type TrainWorld,
   cargoCapacity,
   createTrainAt,
+  lineNet,
   planRoute,
   reversed,
   trainBody,
@@ -362,6 +363,8 @@ export interface Station {
   exit: Dir | null;
   /** Upgrades built: 0 to STATION_UPGRADES.length. */
   level: number;
+  /** Buildings and storeys its town put up mostly with materials from this yard: today, and since it was built. */
+  fed: { today: number; total: number };
 }
 
 /** A timetable stop as given to setTimetable; freight defaults to "none". */
@@ -530,18 +533,32 @@ export interface News {
   id: number;
   at: number;
   text: string;
-  tone: "good" | "bad" | "info";
+  /** "great": a gold toast, for a line or the railway paying for itself. */
+  tone: "good" | "bad" | "info" | "great";
+  /** A sound of its own instead of the usual one for its tone. */
+  cue?: NewsCue;
 }
+
+/** The chime of something paying off, or the station bell. */
+export type NewsCue = "payoff" | "bell";
+
+/** Lines paying for their trains get a toast each up to this many; after that the milestone and the day's summary say it. */
+export const PAID_OFF_TOASTS = 5;
 
 /** How much news is kept; the HUD shows each as it comes. */
 const NEWS_KEPT = 20;
 
 /** Something the map shows for a moment: takings at a station, riders giving up, a town building. */
 export type MomentInput =
-  | { kind: "earned"; stationId: number; trainId: number; amount: number; freight: boolean; first: boolean }
+  | { kind: "earned"; stationId: number; trainId: number; amount: number; freight: boolean; first: boolean; tonnes?: number; cargo?: Cargo }
   | { kind: "lost"; stationId: number; riders: number }
-  | { kind: "built"; tile: number }
-  | { kind: "land"; tile: number; amount: number };
+  /** `from`: the freight station whose materials paid for most of it, and what they were; null for a town built without them. */
+  | { kind: "built"; tile: number; from: number | null; cargo: Cargo | null }
+  | { kind: "land"; tile: number; amount: number }
+  /** A gold word over a station: "Paid off!", "First steel!" and the like. */
+  | { kind: "cheer"; stationId: number; text: string }
+  /** Riders who stepped aboard a train at a station just now. */
+  | { kind: "boarded"; stationId: number; riders: number };
 /** Something the map shows for a moment. Not saved. */
 export type MapMoment = MomentInput & { id: number };
 
@@ -888,8 +905,8 @@ export class World implements TrainWorld {
   }
 
   /** Passes on news for the player. */
-  announce(text: string, tone: News["tone"]): void {
-    this.news.push({ id: this.nextNewsId++, at: this.time, text, tone });
+  announce(text: string, tone: News["tone"], cue?: NewsCue): void {
+    this.news.push({ id: this.nextNewsId++, at: this.time, text, tone, ...(cue ? { cue } : {}) });
     if (this.news.length > NEWS_KEPT) this.news.shift();
   }
 
@@ -2008,7 +2025,7 @@ export class World implements TrainWorld {
   ): Station {
     const along = axis === "x" ? E : S;
     for (let i = 0; i + 1 < tiles.length; i++) this.connect(tiles[i]!, tiles[i + 1]!, along);
-    const station: Station = { id: this.nextStationId++, axis, tiles, stock: emptyStock(), waiting: [], arrived: { riders: 0, riderTiles: 0 }, level: 0, ...props };
+    const station: Station = { id: this.nextStationId++, axis, tiles, stock: emptyStock(), waiting: [], arrived: { riders: 0, riderTiles: 0 }, level: 0, fed: { today: 0, total: 0 }, ...props };
     for (const tile of tiles) this.stationOf[tile] = station.id;
     for (const tile of station.yard) {
       this.yardOf[tile] = station.id;
@@ -2762,6 +2779,7 @@ export class World implements TrainWorld {
     const train = this.placeTrain(station, cars, kind, TRAIN_COLORS[(id - 1) % TRAIN_COLORS.length]!, model);
     const cost = this.trainPrice(cars, model);
     this.spend(cost);
+    if (train.life) train.life.invested = this.money === null ? 0 : cost;
     this.remember({
       label: train.name,
       cost,
@@ -2816,6 +2834,7 @@ export class World implements TrainWorld {
     train.builtAt = this.time;
     train.brokenUntil = null;
     this.spend(cost.value);
+    if (train.life) train.life.invested += cost.value;
     this.version++;
     return cost;
   }
@@ -2833,6 +2852,8 @@ export class World implements TrainWorld {
     issueEngine(this, train, train.lastTownId);
     this.retireEngine(old);
     this.spend(cost.value);
+    // A refund takes off what it has cost, never below nothing.
+    if (train.life) train.life.invested = Math.max(0, train.life.invested + cost.value);
     this.version++;
     return cost;
   }
@@ -2853,6 +2874,7 @@ export class World implements TrainWorld {
       return timetable;
     }
     train.railway = true;
+    train.life = null;
     return ok(train);
   }
 
@@ -3719,8 +3741,12 @@ export class World implements TrainWorld {
         if (!train.railway) this.countQuota("riders", group.count);
       }
       train.passengers = train.passengers.filter((g) => !alights(g));
-      if (earned > 0) this.moment({ kind: "earned", stationId: station.id, trainId: train.id, amount: earned, freight: false, first: this.takings() === earned });
+      if (earned > 0) {
+        this.moment({ kind: "earned", stationId: station.id, trainId: train.id, amount: earned, freight: false, first: this.takings() === earned });
+        this.checkPaidOff(train, station);
+      }
       const takes = this.boards(train, train.stopIndex, here);
+      const boardedBefore = train.stats.today.boarded;
       let free = this.seats(train) - this.ridersAboard(train);
       const town = this.towns.find((t) => t.id === here)!;
       for (const group of station.waiting) {
@@ -3741,6 +3767,8 @@ export class World implements TrainWorld {
         tally(train.stats.today, station.id).on += boarding;
       }
       station.waiting = station.waiting.filter((g) => g.count > 0);
+      const boarded = train.stats.today.boarded - boardedBefore;
+      if (boarded > 0) this.moment({ kind: "boarded", stationId: station.id, riders: boarded });
     }
   }
 
@@ -3912,12 +3940,17 @@ export class World implements TrainWorld {
       train.year.riders += day.riders;
       train.carried += day.riders;
       train.year.delivered += day.delivered;
+      if (train.life) {
+        train.life.earned += day.earned;
+        train.life.running += day.running;
+      }
       train.stats = { today: emptyTrainDay(), yesterday: day };
     }
     for (const business of this.businesses) {
       business.earnedYesterday = business.earnedToday;
       business.earnedToday = 0;
     }
+    for (const station of this.stations.values()) station.fed.today = 0;
     if (this.money !== null) {
       const day = Math.round(at / MINUTES_PER_DAY) + 1;
       const year = this.calendarYear(at);
@@ -4123,10 +4156,59 @@ export class World implements TrainWorld {
     return this.money + businesses + land + trains - this.loan;
   }
 
+  /** The books since the game began: every closed year, the year so far and today. */
+  lifetime(): Ledger {
+    const sum = emptyLedger();
+    for (const y of this.years) addLedger(sum, y.ledger);
+    addLedger(sum, this.yearLedger);
+    addLedger(sum, this.ledger.today);
+    return sum;
+  }
+
   /** Fares and freight pay taken since the game began. */
   takings(): number {
-    const of = (l: Ledger) => l.fares + l.freight;
-    return this.years.reduce((sum, y) => sum + of(y.ledger), 0) + of(this.yearLedger) + of(this.ledger.today);
+    const l = this.lifetime();
+    return l.fares + l.freight;
+  }
+
+  /**
+   * Once a line has earned back what its train cost, less its running: a gold "Paid off!" over the
+   * station, a milestone, and a toast for the first few lines to do it (past PAID_OFF_TOASTS, the
+   * milestone and the day's summary say it). Never where money is free or unlimited.
+   */
+  private checkPaidOff(train: Train, station: Station): void {
+    const life = train.life;
+    if (this.money === null || this.unlimitedMoney || train.railway || !life || life.invested <= 0 || life.paidAt !== null) return;
+    if (lineNet(train) < life.invested) return;
+    life.paidAt = this.time;
+    this.moment({ kind: "cheer", stationId: station.id, text: "Paid off!" });
+    const text = `${train.name} has paid for its train`;
+    const id = `line-paid:${train.id}`;
+    if (this.milestones !== null && !this.milestones.some((m) => m.id === id)) {
+      this.milestones.push({ id, day: Math.floor(this.time / MINUTES_PER_DAY) + 1, text });
+    }
+    const paid = this.milestones?.filter((m) => m.id.startsWith("line-paid:") && m.day !== null).length ?? 0;
+    if (this.milestones === null || paid <= PAID_OFF_TOASTS) this.announce(`★ ${text}`, "great", "payoff");
+  }
+
+  /**
+   * A first worth a moment, once a game: recorded as a milestone, announced, and cheered over a
+   * station if given. Nothing before records begin (they begin silently), or where money is free.
+   */
+  private recordFirst(id: string, text: string, cheer: { stationId: number; text: string } | null, cue: NewsCue): void {
+    if (this.milestones === null || this.money === null || this.milestones.some((m) => m.id === id)) return;
+    this.milestones.push({ id, day: Math.floor(this.time / MINUTES_PER_DAY) + 1, text });
+    if (cheer) this.moment({ kind: "cheer", ...cheer });
+    this.announce(`★ ${text}`, "good", cue);
+  }
+
+  /** The freight chain's firsts, as a paid unload comes in: coal or ore at the works, and metal sold. */
+  private freightFirsts(station: Station, kind: Cargo, paid: number, works: boolean, sold: boolean): void {
+    const factory = works ? this.worksOf(station) : undefined;
+    if (factory) this.recordFirst("first:works-input", `${CARGO_INFO[kind].name} for ${factory.name}`, { stationId: station.id, text: "For the works!" }, "bell");
+    if ((kind === "iron" || kind === "steel") && (sold || station.townId !== null)) {
+      this.recordFirst("first:metal-sold", `First ${kind} sold: ${formatDollars(paid)}`, { stationId: station.id, text: kind === "steel" ? "Steel sold!" : "Iron sold!" }, "payoff");
+    }
   }
 
   /** What the run's cards change; nothing outside a run. */
@@ -4248,6 +4330,11 @@ export class World implements TrainWorld {
       // With nowhere to put it, output isn't piling up unused: there is no line to keep up with.
       if (yards.length > 0) factory.lostToday += output;
       if (cargo === "steel") this.countSteel(made - output);
+      if (factory.kind === "steelWorks" && made - output > 0) {
+        const yard = yards.reduce((low, s) => (s.id < low.id ? s : low));
+        const metal = CARGO_INFO[cargo].name.toLowerCase();
+        this.recordFirst(`works-made:${factory.id}`, `${factory.name} makes its first ${metal}`, { stationId: yard.id, text: cargo === "steel" ? "First steel!" : "First iron!" }, "bell");
+      }
     }
   }
 
@@ -4346,7 +4433,11 @@ export class World implements TrainWorld {
         const pay = freightPay(sold ? distance + EAST_HAUL_TILES : distance, kind);
         const paid = this.earn("freight", moved * Math.round(pay * this.mods().freight));
         train.stats.today.earned += paid;
-        if (paid > 0) this.moment({ kind: "earned", stationId: station.id, trainId: train.id, amount: paid, freight: true, first: this.takings() === paid });
+        if (paid > 0) {
+          this.moment({ kind: "earned", stationId: station.id, trainId: train.id, amount: paid, freight: true, first: this.takings() === paid, tonnes: moved, cargo: kind });
+          this.checkPaidOff(train, station);
+          this.freightFirsts(station, kind, paid, works, sold);
+        }
         if (station.townId !== null) {
           recordDelivery(this, station.townId, kind, moved);
           if (QUOTA_MATERIALS.includes(kind)) this.countQuota("materials", moved);
@@ -4373,12 +4464,19 @@ export class World implements TrainWorld {
       const job = this.nextBuildingJob(town, budget);
       if (!job) continue;
       let owed = job.cost;
+      // The yard that gave most of it, the earlier on a tie: the town is growing with its materials.
+      let from: Station | null = null;
+      let most = 0;
       for (const s of suppliers) {
         const taken = Math.min(owed, s.stock[job.cargo]);
         s.stock[job.cargo] -= taken;
         owed -= taken;
+        if (taken > most) {
+          most = taken;
+          from = s;
+        }
       }
-      this.buildJob(town, job);
+      this.buildJob(town, job, from);
     }
   }
 
@@ -4390,7 +4488,7 @@ export class World implements TrainWorld {
     for (let done = 0; done < jobs; done++) {
       const job = this.nextBuildingJob(town, Object.fromEntries(CARGOES.map((c) => [c, Infinity])) as Stock);
       if (!job) return done;
-      this.buildJob(town, job);
+      this.buildJob(town, job, null);
     }
     return jobs;
   }
@@ -4458,7 +4556,7 @@ export class World implements TrainWorld {
     return pull;
   }
 
-  private buildJob(town: Town, job: { tile: number; raise: boolean; use: BuildingUse }): void {
+  private buildJob(town: Town, job: { tile: number; raise: boolean; use: BuildingUse; cargo: Cargo }, from: Station | null): void {
     if (job.raise) {
       this.buildingLevel[job.tile]!++;
     } else {
@@ -4472,7 +4570,11 @@ export class World implements TrainWorld {
     }
     const level = this.buildingLevel[job.tile]!;
     this.growthToday.push(job.tile, job.raise ? level - 1 : 0, level, this.buildingUse[job.tile]!);
-    this.moment({ kind: "built", tile: job.tile });
+    this.moment({ kind: "built", tile: job.tile, from: from?.id ?? null, cargo: from ? job.cargo : null });
+    if (from) {
+      from.fed.today++;
+      if (from.fed.total++ === 0) this.recordFirst(`fed:${from.id}`, `${town.name} is growing with ${CARGO_INFO[job.cargo].name.toLowerCase()} from ${from.name}`, null, "bell");
+    }
     this.buildingsVersion++;
   }
 

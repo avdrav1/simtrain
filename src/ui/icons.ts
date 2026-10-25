@@ -27,6 +27,7 @@ export type IconName =
   | "rising"
   | "cargo"
   | "lock"
+  | "coin"
   | Cargo;
 
 /** Each icon as SVG path data (stroked, round caps and joins); the map's markers draw them too. */
@@ -52,6 +53,7 @@ export const PATHS: Record<IconName, string[]> = {
   rising: ["M12 20V5", "M5 11l7-7 7 7"],
   cargo: ["M12 3l8 4.5v9L12 21l-8-4.5v-9z", "M4 7.5l8 4.5 8-4.5", "M12 12v9"],
   lock: ["M6 11h12v10H6z", "M8.5 11V7.5a3.5 3.5 0 0 1 7 0V11"],
+  coin: ["M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0", "M7 12a5 5 0 1 0 10 0a5 5 0 1 0-10 0"],
   // The six cargoes: a laden coal tub, a lump of ore, an ingot of iron, a steel girder end on, logs, cut stone.
   coal: ["M3 11h18l-2.5 7h-13z", "M5 11l2.5-4 3 2 2.5-4 3 3.5 2.5-1 1.5 3.5", "M8 21h.01", "M16 21h.01"],
   ore: ["M4 16l2-8 6-4 6 3 2 8-7 4z", "M10 10h.01", "M14.5 12.5h.01", "M9.5 15h.01"],

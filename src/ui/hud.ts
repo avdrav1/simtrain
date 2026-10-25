@@ -107,6 +107,7 @@ import { goalCount, goalNote, goalPanel, goalSentence } from "./goal";
 import { MAX_SEED, type ScenarioChoice, type ScenarioMode, defaultStartYear, parseSeed, scenarioQuery } from "./scenario";
 import { nextMap, restartQuery } from "./restart";
 import { FundsWatch, type FundsWarning, LOW_FUNDS_DAYS, canBorrow } from "../sim/funds";
+import { linesPaidOn, railwayPayoff, townGrowth, trainPayoff, yardGrowth } from "./payoff";
 
 const TOOLS: Array<{ tool: Tool; label: string; key: string; icon: IconName }> = [
   { tool: "select", label: "Select", key: "Q", icon: "select" },
@@ -2425,7 +2426,7 @@ export class Hud {
   }
 
   /** Shows a message in the corner: at most three at once, each fading after a few seconds. */
-  private toast(text: string, kind: "info" | "good" | "error"): void {
+  private toast(text: string, kind: "info" | "good" | "great" | "error"): void {
     const last = this.message.lastElementChild;
     if (last && last.textContent === text && !last.classList.contains("leaving")) last.remove();
     const item = el("div", { className: `toast ${kind}` }, [text]);
@@ -2709,7 +2710,8 @@ export class Hud {
       if (news.id <= this.seenNews) continue;
       this.seenNews = news.id;
       this.toast(news.text, news.tone === "bad" ? "error" : news.tone);
-      if (news.tone === "good") this.controller.sound.play("step");
+      if (news.cue) this.controller.sound.play(news.cue === "payoff" ? "payoff" : "connected");
+      else if (news.tone === "good" || news.tone === "great") this.controller.sound.play("step");
     }
     // A jam is said once, with the way out, when no dialog is open; the pointer then leads there (stuckPointer).
     const ring = this.stuckRing();
@@ -2779,6 +2781,8 @@ export class Hud {
       const growing = this.world.towns.filter((t) => (day.population[t.id] ?? 0) > (before.population[t.id] ?? Infinity)).length;
       if (growing > 0) parts.push(`${growing} ${growing === 1 ? "town" : "towns"} growing`);
     }
+    const paid = linesPaidOn(this.world, day.day);
+    if (paid > 0) parts.push(`${paid} ${paid === 1 ? "line" : "lines"} paid off`);
     if (parts.length === 0) return;
     this.daySummary.replaceChildren(`${this.world.dayName(day.day)}: `, ...parts.flatMap((p, i) => (i === 0 ? [p] : [" · ", p])));
     this.daySummary.classList.toggle("loss", day.profit < 0);
@@ -3113,6 +3117,7 @@ export class Hud {
     const hills = el("div", { className: "meta" });
     hills.hidden = true;
     let hillsKey = "";
+    const payoff = trainPayoff(this.world, train);
     const liveBefore = this.live;
     this.live = () => {
       liveBefore?.();
@@ -3123,6 +3128,7 @@ export class Hud {
         hills.textContent = trainHillsText(this.world, train);
         hills.hidden = hills.textContent === "";
       }
+      payoff.refresh();
       for (const refresh of stopNotes) refresh();
       const health = lineReport(this.world, train, "today").health;
       chip.textContent = health.label;
@@ -3142,6 +3148,7 @@ export class Hud {
       stuck,
       cargo,
       tiles.element,
+      payoff.element,
       performance.element,
       el("h3", {}, ["Model"]),
       this.modelChanger(train),
@@ -3368,7 +3375,9 @@ export class Hud {
     const riders = el("div", { className: "status" });
     const loadRole = el("span");
     const unloadRole = el("span");
+    const fed = yardGrowth(this.world, station);
     this.live = () => {
+      fed.refresh();
       stock.textContent = `In the yard: ${stockText(station.stock) || "nothing"} (each cargo up to ${STOCKPILE_CAPACITY} t)`;
       if (station.kind === "freight") {
         loadRole.textContent = stopRole(this.world, station, "load");
@@ -3426,6 +3435,7 @@ export class Hud {
           ])
         : "",
       station.kind === "freight" ? stock : "",
+      fed.element,
       // The player's trains can't call at the railway's depot.
       ...(station.kind === "freight" && !this.world.onMainLine(station)
         ? [el("h3", {}, ["What freight trains do here"]), el("ul", { className: "roles" }, [el("li", {}, [loadRole]), el("li", {}, [unloadRole])])]
@@ -3526,6 +3536,7 @@ export class Hud {
       return sum;
     };
     const loanLine = el("p", { className: "status" });
+    const paidBack = railwayPayoff(world);
     // Each business's takings, and all of them together; a row opens the business.
     const businessRows: Array<() => void> = [];
     const businessSection: HTMLElement[] = [el("h3", {}, ["Your businesses"])];
@@ -3601,6 +3612,7 @@ export class Hud {
       money(building[2], -yesterday.building);
       money(building[3], -year.building);
       for (const update of businessRows) update();
+      paidBack.refresh();
       loanLine.textContent = `Cash ${formatMoney(world.money ?? 0)} · loan ${formatMoney(world.loan)} of ${formatMoney(LOAN_LIMIT)}`;
     };
     const act = (run: () => { ok: boolean; reason?: string }) => () => {
@@ -3619,6 +3631,7 @@ export class Hud {
           el("tr", { className: "aside" }, [...building]),
         ]),
       ]),
+      paidBack.element,
       ...businessSection,
       ...landSection,
 
@@ -4045,6 +4058,8 @@ export class Hud {
     let chipsFor = "";
     type Cells = Record<"row" | "route" | "carried" | "load" | "wait" | "profit" | "health", HTMLElement>;
     const rows = new Map<number, Cells>();
+    // The coin beside a line that has paid for its train.
+    const paidMarks = new Map<number, HTMLElement>();
     const sections = (["passenger", "freight"] as const).map((kind) => {
       const total = el("span", { className: "section-total" });
       const toggle = el("button", { className: "section-toggle", onclick: () => (folded.has(kind) ? folded.delete(kind) : folded.add(kind), arrange()) });
@@ -4089,8 +4104,10 @@ export class Hud {
           const swatch = el("span", { className: "swatch" });
           swatch.style.background = `#${train.color.toString(16).padStart(6, "0")}`;
           const cells = { route: el("div", { className: "route" }), carried: el("td"), load: el("td"), wait: el("td"), profit: el("td"), health: el("span") };
+          const coin = el("span", { title: "Paid for its train", hidden: true }, [icon("coin")]);
+          paidMarks.set(train.id, coin);
           const row = el("tr", { className: "line-row", onclick: () => this.controller.select({ kind: "train", id: train.id }) }, [
-            el("td", {}, [el("div", { className: "line-name" }, [swatch, ` ${train.name}`]), cells.route]),
+            el("td", {}, [el("div", { className: "line-name" }, [swatch, ` ${train.name}`, coin]), cells.route]),
             cells.carried,
             cells.load,
             cells.wait,
@@ -4104,6 +4121,8 @@ export class Hud {
       const reports = trains.map((train) => ({ train, r: lineReport(world, train, which) }));
       for (const { train, r } of reports) {
         const c = rows.get(train.id)!;
+        const coin = paidMarks.get(train.id);
+        if (coin) coin.hidden = train.life?.paidAt == null;
         const names = this.routeNames(train);
         c.route.textContent = routeSummary(names);
         c.route.title = names.join(" ⇄ ");
@@ -4432,7 +4451,9 @@ export class Hud {
     const growth = el("p", { className: "hint" });
     const moving = el("p", { className: "hint" });
     const commuting = el("p", { className: "meta" });
+    const built = townGrowth(world, town, (selection) => this.controller.select(selection));
     this.live = () => {
+      built.refresh();
       const service = serviceOf(town.rating);
       status.textContent = `${SERVICE_LABEL[service]}${town.rating === null ? "" : ` (${Math.round(town.rating * 100)}%)`}`;
       status.className = `status service-${service}`;
@@ -4474,6 +4495,7 @@ export class Hud {
       status,
       facts,
       growth,
+      built.element,
       moving,
       commuting,
       ...world.requests
