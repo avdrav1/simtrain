@@ -1477,7 +1477,7 @@ export class World implements TrainWorld {
    * cost the same takes the one with the fewest turns. It joins other track only where the drag
    * starts and ends: on the way it only runs straight over straight pieces and crossings, so it
    * never makes a junction nobody dragged to. Whatever it gives passes checkTrack, money aside.
-   * With `level`, a new step onto a hill off the platforms weighs HILL_LEVEL_WEIGHT more, so it goes
+   * With `level`, a new step onto or across a hill off the platforms weighs HILL_LEVEL_WEIGHT more, so it goes
    * round hills where it can, at a price, and over them only where there is no way round nearby.
    */
   planTrack(ax: number, ay: number, bx: number, by: number, opts: { level?: boolean } = {}): Array<[number, number]> | null {
@@ -1571,6 +1571,12 @@ export class World implements TrainWorld {
         // A new connection onto land clears its woods or works its rough ground.
         if ((this.track[land]! & bit(opposite(d))) === 0) step += this.terrain[land] === "forest" ? COSTS.clearing : (ROUGH_GROUND[this.terrain[land]!] ?? 0);
         if (opts.level && this.terrain[land] === "hill" && this.stationOf[land] === -1 && this.track[land] === 0) step += HILL_LEVEL_WEIGHT;
+        // So does a new way across a tile passed over, such as a crossing laid on a hill.
+        for (const o of over) {
+          if ((this.track[o]! & bit(d)) !== 0 || this.terrain[o] !== "hill" || this.stationOf[o] !== -1) continue;
+          step += ROUGH_GROUND.hill ?? 0;
+          if (opts.level) step += HILL_LEVEL_WEIGHT;
+        }
         const next = land * 4 + d;
         const c = cost + step + (t !== from && d !== heading ? TURN_WEIGHT : 0);
         if (c >= best[next]!) continue;

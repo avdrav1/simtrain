@@ -173,6 +173,18 @@ describe("level track", () => {
     expect(level).not.toBeNull();
     expect(world.trackQuote(level!).hillTiles).toBe(1);
   });
+
+  it("weighs a crossing of the main line laid on a hill, not just the tiles either side", () => {
+    // The main line runs down column 10, over hill to row 8 and on grass below.
+    const world = band(8);
+    unwrap(world.layTrack(World.trackPath(10, 0, 10, 11)));
+    for (let y = 0; y < 12; y++) world.mainLine.add(world.index(10, y));
+    const cheap = world.planTrack(5, 7, 15, 7)!;
+    expect(world.trackQuote(cheap).hillTiles).toBe(1);
+    const level = world.planTrack(5, 7, 15, 7, { level: true })!;
+    expect(world.trackQuote(level).hillTiles).toBe(0);
+    expect(level.length).toBe(cheap.length + 4);
+  });
 });
 
 describe("a line's hills", () => {
