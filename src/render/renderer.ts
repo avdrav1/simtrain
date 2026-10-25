@@ -14,6 +14,7 @@ import { minuteOfDay } from "../sim/time";
 import { USES } from "../sim/growth";
 import { TILE_H, TILE_W, fromView, project, setView, toScreen, toView, viewBox, viewDir, viewTurns } from "./iso";
 import { Effects, LABEL_FONT } from "./effects";
+import { drawRivalStations, drawRivalTrack } from "./rival";
 
 export interface Overlay {
   hover: number | null;
@@ -945,6 +946,7 @@ export class Renderer {
       this.labelLayer.addChild(stock);
       this.stockLabels.push({ station, label: stock });
     }
+    this.stationLabels.push(...drawRivalStations(g, this.labelLayer, this.world));
     this.markerSpots = spots;
     this.markersPlaced++;
   }
@@ -1028,6 +1030,8 @@ export class Renderer {
       g.poly(corners.flatMap((c) => [c.x, c.y])).fill(BRIDGE_DECK);
     }
 
+    // The rival's line first: where yours crosses it, your piece lies on top.
+    drawRivalTrack(g, this.world);
     for (const { pts } of samples.filter((s) => s.railway)) polyline(pts.map((q) => q.p));
     g.stroke({ width: 14, color: MAIN_LINE_EDGE, cap: "round", join: "round" });
     for (const { pts } of samples.filter((s) => s.railway)) polyline(pts.map((q) => q.p));
@@ -1279,7 +1283,7 @@ export class Renderer {
     const g = this.trainLayer.clear();
     const { width } = this.world;
     const cars: Array<{ depth: number; train: Train; corners: Pt[]; load: number; front: Pt; back: Pt }> = [];
-    for (const train of this.world.trains) {
+    for (const train of [...this.world.trains, ...this.world.rivalTrains]) {
       if (train.status === "away") continue;
       for (let i = 0; i < train.cars; i++) {
         const front = pointBehindHead(width, train, i * CAR_LENGTH + CAR_GAP / 2);

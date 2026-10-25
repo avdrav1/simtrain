@@ -23,6 +23,8 @@ const BUILDING = "#efe3c6";
 const TRACK = "#2a2f35";
 /** The railway's main line, in the grey of its own trains, apart from the player's track. */
 const MAIN_LINE = "#8a96a3";
+/** The rival railroad's line, in its oxblood. */
+const RIVAL = "#7d2a3c";
 const TOWN = "#ffd479";
 
 export class Overview {
@@ -179,7 +181,9 @@ export class Overview {
             ? mainLine.has(t)
               ? MAIN_LINE
               : TRACK
-            : buildingOf[t]! >= 0
+            : this.world.rivalAt(t)
+              ? RIVAL
+              : buildingOf[t]! >= 0
               ? BUILDING
               : terrain[t] === "water"
                 ? WATER

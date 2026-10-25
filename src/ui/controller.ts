@@ -25,6 +25,7 @@ export type Selection =
   | { kind: "years"; id: 0 }
   | { kind: "history"; id: 0 }
   | { kind: "milestones"; id: 0 }
+  | { kind: "rival"; id: 0 }
   | null;
 
 /** UI state shared between the canvas controller and the HTML HUD. */
@@ -963,6 +964,23 @@ export class Controller {
         if (dist < reach && (!best || dist < best.dist)) best = { id: train.id, dist };
       }
     }
+    // The rival's trains by the same rule; one of yours as near wins.
+    let rival: number | null = null;
+    for (const train of this.world.rivalTrains) {
+      for (let i = 0; i < train.cars; i++) {
+        const c = pointBehindHead(this.world.width, train, (i + 0.5) * CAR_LENGTH);
+        const dist = Math.hypot(c.x - g.x, c.y - g.y);
+        if (dist < reach && (!best || dist < best.dist)) {
+          best = null;
+          rival = dist;
+          break;
+        }
+      }
+    }
+    if (rival !== null) {
+      this.select({ kind: "rival", id: 0 });
+      return;
+    }
     if (best) {
       this.select({ kind: "train", id: best.id });
       return;
@@ -991,7 +1009,9 @@ export class Controller {
           ? { kind: "factory", id: factoryId }
           : townId >= 0
             ? { kind: "town", id: townId }
-            : null,
+            : tile >= 0 && this.world.rivalAt(tile)
+              ? { kind: "rival", id: 0 }
+              : null,
     );
   }
 

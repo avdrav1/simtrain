@@ -103,6 +103,8 @@ import { goalCount, goalNote, goalPanel, goalSentence } from "./goal";
 import { MAX_SEED, type ScenarioChoice, type ScenarioMode, defaultStartYear, parseSeed, scenarioQuery } from "./scenario";
 import { nextMap, restartQuery } from "./restart";
 import { FundsWatch, type FundsWarning, LOW_FUNDS_DAYS, canBorrow } from "../sim/funds";
+import { RIVAL_PAIR_MIN, RIVAL_SHARE, RIVAL_LINE_EVERY_DAYS } from "../sim/rival";
+import { rivalPanel, rivalSurveyRow, rivalTownLine } from "./rival";
 
 const TOOLS: Array<{ tool: Tool; label: string; key: string; icon: IconName }> = [
   { tool: "select", label: "Select", key: "Q", icon: "select" },
@@ -176,7 +178,7 @@ export function describeTrain(world: World, train: Train): string {
     case "running":
       return `Running to ${name}`;
     case "blocked": {
-      const other = world.trains.find((t) => t.id === train.blockedBy);
+      const other = world.trains.find((t) => t.id === train.blockedBy) ?? world.rivalTrainById(train.blockedBy);
       const jam = world.jam(train);
       if (jam?.queued) return `Stuck behind ${listNames(jam.ring)}, who are each waiting for the other. Back one of them up`;
       if (jam?.ring.length === 2) return `Stuck: it and ${jam.ring[1]!.name} are each waiting for the other. Back it up, or add a passing loop`;
@@ -892,18 +894,22 @@ export class Hud {
       }
       nodes.push(list);
     }
-    if (world.events.length > 0) {
+    const survey = rivalSurveyRow(world);
+    if (world.events.length > 0 || survey) {
       nodes.push(el("div", { className: "guide-head sub" }, [el("strong", {}, ["Happening now"])]));
       nodes.push(
         el(
           "ol",
           { className: "steps" },
-          world.events.map((e) =>
-            el("li", { className: "happening" }, [
-              el("span", { className: "title" }, [eventTitle(world, e)]),
-              el("p", {}, [capitalise(eventUntil(this.world, e))]),
-            ]),
-          ),
+          [
+            ...world.events.map((e) =>
+              el("li", { className: "happening" }, [
+                el("span", { className: "title" }, [eventTitle(world, e)]),
+                el("p", {}, [capitalise(eventUntil(this.world, e))]),
+              ]),
+            ),
+            ...(survey ? [survey] : []),
+          ],
         ),
       );
     }
@@ -1439,6 +1445,11 @@ export class Hud {
           `Once the towns are linked (or from the start in a showcase with money), towns offer contracts now and then: Timber or Stone delivered, a passenger line to another town, or more of their people taking the train. Each shows in the checklist with its bonus, how long you'd have, and what you'd forfeit if you missed it; press Accept before the month is out, or let it lapse at no cost. Do an accepted contract in time for the bonus and a better rating in that town; miss it and you pay ${CONTRACT_FORFEIT * 100}% of the bonus, and the town thinks less of your railway.`,
           `Things happen on the map too. A town's fair sends out twice the riders for a day. Where a town's service isn't Good, a rival coach company may move in and take ${Math.round((1 - COACH_RIDERS) * 100)}% of its riders until its service is Good. A factory may work double shifts or stop work for a while, a new factory may open, and once the game is well on an old one may run out and close for good. The checklist shows what is going on.`,
         ]),
+        more("Rival railroad", [
+          `In a Sandbox game, once the towns are linked (or the time runs out), a rival railroad is chartered. It surveys a line between two towns, those your trains link first, and opens it a month later with its own track, a platform in each town and a train shuttling between them. About ${RIVAL_LINE_EVERY_DAYS} months after each opening it surveys another, up to one for every two towns (three at most), at least ${RIVAL_PAIR_MIN} tiles apart. On a crowded map it may find no room and build fewer.`,
+          `Of the riders between its two towns it takes ${Math.round(RIVAL_SHARE.good * 100)}% while your service where they set out is Good, ${Math.round(RIVAL_SHARE.fair * 100)}% at Fair and ${Math.round(RIVAL_SHARE.poor * 100)}% at Poor; it takes none of your riders on routes you don't run. Run that route well to keep them. Tap its line or train to see what it takes.`,
+          "Its track is its own: you can't build on it, bulldoze it or join it, but your track can cross it straight across, and one train at a time goes over the crossing. Turn it off with Rival in New game….",
+        ]),
         more("Map sizes and getting around", [
           "A Sandbox game in New game… comes in Small, Normal, Large and Huge: from 3 towns to 12, with longer to link them up on a bigger map. On a big map the overview in the corner shows all of it: tap or drag on it to look somewhere else, pick a town to go straight there, or press Whole map to zoom right out. It steps aside while a panel is open. Turn it on or off under Settings in the Game menu.",
         ]),
@@ -1897,6 +1908,19 @@ export class Hud {
         : "";
     });
     const cheatRow = el("div", { className: "field-row" }, [el("label", {}, ["Cheats"]), cheat, cheatHint]);
+    const rival = segmented<boolean>(
+      [
+        ["On", true],
+        ["Off", false],
+      ],
+      () => choice.rival !== false,
+      (v) => (choice.rival = v),
+    );
+    const rivalHint = el("span", { className: "hint" });
+    refresh.push(() => {
+      rivalHint.textContent = choice.rival !== false ? "After your first goal, a rival railroad builds lines on your busiest routes and takes a share of their riders." : "";
+    });
+    const rivalRow = el("div", { className: "field-row" }, [el("label", {}, ["Rival"]), rival, rivalHint]);
     // A mission's budget is its challenge: no cheat.
     refresh.push(() => (cheatRow.hidden = choice.mode === "mission"));
     const levels = el("ol", { className: "levels" });
@@ -1947,7 +1971,7 @@ export class Hud {
     const landRow = el("div", { className: "field-row" }, [el("label", {}, ["Land"]), islands]);
     refresh.push(() => {
       levels.hidden = sandbox();
-      for (const row of [sizeRow, yearRow, mapRow, landRow]) row.hidden = !sandbox();
+      for (const row of [sizeRow, yearRow, mapRow, landRow, rivalRow]) row.hidden = !sandbox();
     });
     const query = () => scenarioQuery(choice, random);
     const copy = el("button", {
@@ -1992,6 +2016,7 @@ export class Hud {
         yearRow,
         mapRow,
         landRow,
+        rivalRow,
         cheatRow,
         el("p", { className: "hint" }, ["Link: ", preview]),
       ],
@@ -2654,6 +2679,7 @@ export class Hud {
         population: report.population,
         targets: report.targets.length,
         targetsMet: report.targets.filter((t) => t.met).length,
+        rivalRiders: this.world.rival?.takenLastYear ?? null,
       });
       this.showYear(report);
     }
@@ -2810,6 +2836,7 @@ export class Hud {
     if (sel?.kind === "business" && !this.world.businesses.some((b) => b.id === sel.id)) this.controller.select(null);
     if (sel?.kind === "plot" && !this.world.plots.some((p) => p.id === sel.id)) this.controller.select(null);
     if (sel?.kind === "finances" && this.world.money === null) this.controller.select(null);
+    if (sel?.kind === "rival" && !this.world.rival) this.controller.select(null);
     const current = this.ui.selection;
     const key = current ? `${current.kind}:${current.id}:${this.world.version}` : "";
     // Half-typed text in the panel (a name) survives a midnight or a breakdown: the panel is rebuilt
@@ -2843,6 +2870,7 @@ export class Hud {
       if (current?.kind === "years") this.buildYearsPanel();
       if (current?.kind === "history") this.buildHistoryPanel();
       if (current?.kind === "milestones") this.buildMilestonesPanel();
+      if (current?.kind === "rival") this.buildRivalPanel();
       if (current) {
         this.panel.prepend(el("button", { className: "close", title: "Close (Esc)", onclick: () => this.controller.select(null) }, ["✕"]));
         // On a phone held upright the panel is a sheet over the bottom of the map: its grip pulls it up to the top and back.
@@ -4434,6 +4462,7 @@ export class Hud {
         .filter((r) => r.townId === id)
         .map((r) => el("p", { className: "status" }, [`✉ ${requestTitle(world, r)}: ${requestTerms(world, r)}`])),
       ...world.events.filter((e) => e.townId === id).map((e) => el("p", { className: "status" }, [`★ ${eventTitle(world, e)}, ${eventUntil(world, e)}.`])),
+      ...[rivalTownLine(world, town, (s) => this.controller.select(s))].filter((n) => n !== null),
       ...(owned.length === 0
         ? []
         : [
@@ -4455,6 +4484,16 @@ export class Hud {
       ]),
       el("button", { className: "link", onclick: () => this.controller.select({ kind: "population", id: 0 }) }, ["Every town's people, hour by hour →"]),
     );
+  }
+
+  /** The rival railroad: its lines, what it takes and what it plans (see src/ui/rival.ts). */
+  private buildRivalPanel(): void {
+    const { nodes, live } = rivalPanel(this.world, (town) => {
+      this.controller.centerOn(town.x + 0.5, town.y + 0.5);
+      this.controller.select({ kind: "town", id: town.id });
+    });
+    this.panel.append(...nodes);
+    this.live = live;
   }
 
   /** For the depot, where its materials go; for an interchange, where its come from. */
