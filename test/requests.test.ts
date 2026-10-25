@@ -392,6 +392,29 @@ describe("the world's offers on a sandbox map", () => {
     expect(world.ledger.today.requests).toBe(230_000);
   });
 
+  it("a petition isn't met by a train that can't reach the other town", () => {
+    const world = new World(40, 16);
+    const west = world.addTown("Westby", 4, 6, [world.index(4, 6)]);
+    const east = world.addTown("Eastby", 34, 6, [world.index(34, 6)]);
+    world.money = 5_000_000;
+    world.goal = { deadlineDay: 9, startingFunds: 5_000_000, status: "won", connected: [], endedAt: null, bankrupt: false };
+    // Two pieces of track with a gap between them.
+    unwrap(world.layTrack(World.trackPath(2, 10, 14, 10)));
+    unwrap(world.layTrack(World.trackPath(26, 10, 36, 10)));
+    const a = unwrap(world.placeStation(4, 10, "x"));
+    const start = unwrap(world.placeStation(10, 10, "x"));
+    const b = unwrap(world.placeStation(34, 10, "x"));
+    expect(start.townId).toBe(null);
+    const train = unwrap(world.addTrain(start.id, 2));
+    unwrap(world.setTimetable(train.id, [{ stationId: a.id, dwell: 0, departures: [] }, { stationId: b.id, dwell: 0, departures: [] }]));
+    const petition = request(world, { kind: "petition", townId: west.id, toTownId: east.id, reward: 230_000, dueAt: world.time + 6 * MINUTES_PER_DAY });
+    run(world, 6 * 60);
+    expect(train.status).toBe("noRoute");
+    expect(petition.progress).toBe(0);
+    expect(world.requests).toEqual([petition]);
+    expect(world.ledger.today.requests).toBe(0);
+  });
+
   it("a petition is never met by freight trains", () => {
     const { world, west, east, goods } = railway("won", false);
     const home = unwrap(world.placeStation(4, 2, "x", S));

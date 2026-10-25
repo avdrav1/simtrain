@@ -140,6 +140,8 @@ const SPEED_TIP_IDLE_MS = 20_000;
 /** How long the day's summary shows after midnight. */
 const DAY_SUMMARY_MS = 6_000;
 /** True on a device driven by fingers rather than a mouse. */
+/** What the folded checklist's pill says while an offer waits, once the goal is decided. */
+const OFFER_NEXT = "✉ New offer";
 const TOUCH = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 /** The narrowest stretch of map, between the checklist and the panel, a tool hint gets: the panel narrows to leave it. */
 const MAP_GAP_MIN = 300;
@@ -277,6 +279,8 @@ export class Hud {
   private sheetTall = false;
   /** The step the folded pill last named, so it pulses only when that changes. */
   private guideNext: string | null = null;
+  /** The checklist was just opened from a pill naming a new offer, so it opens scrolled to the contracts. */
+  private guideToOffers = false;
   /** On a phone, whether the checklist shows everything rather than just what to do now (`.brief` parts). */
   private guideFull = false;
   /** The goal checklist under the toolbar. */
@@ -709,6 +713,7 @@ export class Hud {
   }
 
   private foldGuide(folded: boolean): void {
+    this.guideToOffers = !folded && this.guideFolded && this.guideNext === OFFER_NEXT;
     this.guideFolded = folded;
     this.guideKey = "";
     try {
@@ -852,9 +857,9 @@ export class Hud {
    * `offersFirst` (a sandbox map, where they go above the year's targets) the heading counts new
    * offers and a phone shows the offers without Show more.
    */
-  private businessLists(offersFirst = false): { nodes: HTMLElement[]; live: () => void } {
+  private businessLists(offersFirst = false): { nodes: HTMLElement[]; contracts: HTMLElement[]; happenings: HTMLElement[]; live: () => void } {
     const world = this.world;
-    if (!inBusiness(world)) return { nodes: [], live: () => {} };
+    if (!inBusiness(world)) return { nodes: [], contracts: [], happenings: [], live: () => {} };
     const fresh = world.requests.filter((r) => !r.accepted).length;
     const brief = offersFirst && fresh > 0 ? " brief" : "";
     const nodes: HTMLElement[] = [
@@ -879,9 +884,10 @@ export class Hud {
       }
       nodes.push(list);
     }
+    const happenings: HTMLElement[] = [];
     if (world.events.length > 0) {
-      nodes.push(el("div", { className: "guide-head sub" }, [el("strong", {}, ["Happening now"])]));
-      nodes.push(
+      happenings.push(el("div", { className: "guide-head sub" }, [el("strong", {}, ["Happening now"])]));
+      happenings.push(
         el(
           "ol",
           { className: "steps" },
@@ -898,7 +904,7 @@ export class Hud {
       for (const row of rows) row();
     };
     live();
-    return { nodes, live };
+    return { nodes: [...nodes, ...happenings], contracts: nodes, happenings, live };
   }
 
   /** Says so when a step is ticked off in play (not when the game is first loaded). */
@@ -930,7 +936,7 @@ export class Hud {
       goal.status === "playing"
         ? ([...obj.steps, ...(obj.profit ? [obj.profit] : []), obj.service].find((s) => !s.done)?.title ?? null)
         : offer
-          ? "✉ New offer"
+          ? OFFER_NEXT
           : null;
     this.guide.replaceChildren(this.guideHeader(this.mapName() ?? (this.world.run ? "Run: connect the towns" : "Goal: connect the towns"), townsDone, next));
     this.stepButton = null;
@@ -991,7 +997,8 @@ export class Hud {
     // On a sandbox map the world's offers come before the year's targets.
     const offersFirst = sandboxOffers(this.world);
     const business = this.businessLists(offersFirst);
-    const first = offersFirst ? business.nodes : [];
+    // Only the contracts: what is happening on the map stays below the targets.
+    const first = offersFirst ? business.contracts : [];
     if (year && goal.status !== "playing") {
       const { list: targets, live } = this.targetsList();
       targetsLive = live;
@@ -1025,7 +1032,15 @@ export class Hud {
         );
       }
     }
-    this.guide.append(...(offersFirst ? [] : business.nodes), el("div", { className: "guide-foot" }, [help, ...restart]));
+    this.guide.append(...(offersFirst ? business.happenings : business.nodes), el("div", { className: "guide-foot" }, [help, ...restart]));
+    // Opened from a pill that named a new offer: the contracts are what it should show first.
+    if (this.guideToOffers && offersFirst && first[0]) {
+      const head = first[0];
+      requestAnimationFrame(() => {
+        this.guide.scrollTop += head.getBoundingClientRect().top - this.guide.getBoundingClientRect().top;
+      });
+    }
+    this.guideToOffers = false;
     this.guideLive = () => {
       for (const f of liveTrains) f();
       targetsLive?.();

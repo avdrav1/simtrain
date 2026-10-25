@@ -13,7 +13,8 @@ import { RIDERS_PER_PERSON_HOUR, serviceOf, travellers } from "./economy";
 import { CARGO_INFO, type Cargo, FACTORY_KINDS, FACTORY_OUTPUT, type Factory } from "./industry";
 import { MINUTES_PER_DAY } from "./time";
 import { roll } from "./wear";
-import type { Train } from "./train";
+import { findRoute } from "./route";
+import { type Train, trainBody } from "./train";
 import type { Station, Town, World } from "./world";
 
 /** deliver, link and riders are a town's contracts; petition and haul are sandbox offers from a town or a factory. */
@@ -288,8 +289,8 @@ function sourceKey(r: Pick<TownRequest, "kind" | "townId" | "factoryId">): strin
 /**
  * A train of the player's has arrived at `station`: a passenger train calling at a town that has
  * petitioned for a line, or been petitioned for, meets the petition if its timetable also calls at a
- * passenger station of the other town. Lines through a third town count; a timetable alone doesn't,
- * a train has to run it.
+ * passenger station of the other town that it can reach from here by track. Lines through a third town
+ * count; a timetable alone doesn't, a train has to run it, and a stop it can never reach doesn't.
  */
 export function recordRun(world: World, train: Train, station: Station | undefined): void {
   if (train.railway || train.kind !== "passenger" || station?.kind !== "passenger" || station.townId === null) return;
@@ -300,7 +301,7 @@ export function recordRun(world: World, train: Train, station: Station | undefin
     if (other === null) continue;
     const calls = train.stops.some((s) => {
       const stop = world.stations.get(s.stationId);
-      return stop?.kind === "passenger" && stop.townId === other;
+      return stop?.kind === "passenger" && stop.townId === other && findRoute(world, trainBody(train), stop.id, true) !== null;
     });
     if (calls) r.progress = 1;
   }
