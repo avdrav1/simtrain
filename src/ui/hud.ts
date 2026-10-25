@@ -146,6 +146,13 @@ const MAP_GAP_MIN = 300;
 const PANEL_MIN_WIDTH = 380;
 /** How high the tool hint sits off the bottom of the screen, clear of the turn buttons, unless a panel below it pushes it up. */
 const HINT_BOTTOM = 56;
+/**
+ * A phone, upright or on its side (or a browser window as small): the tools go in a dock along the
+ * bottom and the panel opens as a sheet (`.phone` on the HUD). Tablets and laptops keep the top bar.
+ */
+const PHONE = "(max-width: 600px), (max-height: 500px)";
+/** On a phone, how far the tool hint sits above the bottom of the map, to clear the turn buttons. */
+const TURN_ROW = 48;
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -257,6 +264,12 @@ export class Hud {
   private readonly panel: HTMLDivElement;
   private readonly modal: HTMLDivElement;
   private readonly root: HTMLElement;
+  /** On a phone, whether the panel's sheet is pulled up to the whole height of the map. */
+  private sheetTall = false;
+  /** The step the folded pill last named, so it pulses only when that changes. */
+  private guideNext: string | null = null;
+  /** On a phone, whether the checklist shows everything rather than just what to do now (`.brief` parts). */
+  private guideFull = false;
   /** The goal checklist under the toolbar. */
   private readonly guide: HTMLDivElement;
   /** Picks a save file to open (Game → Import, and the start menu). */
@@ -571,7 +584,8 @@ export class Hud {
     this.panel = el("div", { className: "panel", hidden: true });
     this.modal = el("div", { className: "modal-backdrop", hidden: true });
     this.guide = el("div", { className: "guide" });
-    this.guideFolded = readFolded();
+    // A phone starts with it folded to its pill, which names the step at hand, unless the player opened it before.
+    this.guideFolded = readFolded(matchMedia(PHONE).matches);
     this.root = root;
     this.overview = new Overview(world, controller);
     // Bottom right: buttons to turn the map, above the overview when it is shown.
@@ -583,7 +597,21 @@ export class Hud {
     ]);
     const corner = el("div", { className: "map-corner" }, [turns, this.overview.element]);
     const main = el("div", { className: "main" }, [this.guide, this.panel]);
-    root.append(toolbar, this.toolOptions, main, this.hint, this.daySummary, this.message, corner, this.modal);
+    // On a phone the tools and their choices move to a dock along the bottom, in reach of a thumb.
+    const dock = el("div", { className: "toolbar bar dock", hidden: true });
+    root.append(toolbar, this.toolOptions, main, dock, this.hint, this.daySummary, this.message, corner, this.modal);
+    const phone = matchMedia(PHONE);
+    const placeTools = () => {
+      root.classList.toggle("phone", phone.matches);
+      dock.hidden = !phone.matches;
+      if (phone.matches) dock.append(this.toolOptions, build);
+      else {
+        toolbar.prepend(build);
+        toolbar.after(this.toolOptions);
+      }
+    };
+    placeTools();
+    phone.addEventListener("change", placeTools);
     this.fitMapGap(main);
     // Its pointer moves aside rather than cover the tool's choices under the toolbar, the checklist or the panel.
     this.coach = new Coach(root, [this.toolOptions, this.guide, this.panel]);
@@ -610,7 +638,8 @@ export class Hud {
   private fitBar(bar: HTMLElement, groups: HTMLElement[], build: HTMLElement, company: HTMLElement): void {
     const fit = () => {
       const gap = parseFloat(getComputedStyle(bar).columnGap) || 0;
-      const width = (g: HTMLElement) => (g.hidden ? 0 : g.getBoundingClientRect().width);
+      // The tools count only while they are in the bar, not in a phone's dock.
+      const width = (g: HTMLElement) => (g.hidden || g.parentElement !== bar ? 0 : g.getBoundingClientRect().width);
       const room = bar.clientWidth + 0.5;
       const needed = groups.reduce((sum, g) => sum + width(g), 0) + gap * (groups.length - 1);
       bar.classList.toggle("stacked", needed > room);
@@ -643,11 +672,23 @@ export class Hud {
       this.root.style.setProperty("--map-right", `${innerWidth - right + gap}px`);
       // Stacked, the panel runs the screen's width at the bottom: the hint goes above it.
       const above = !row && panel.height > 0 ? innerHeight - panel.top + gap : 0;
-      this.root.style.setProperty("--map-bottom", `${Math.max(HINT_BOTTOM, above)}px`);
+      if (this.root.classList.contains("phone")) {
+        // Above a phone's dock (or the sheet over it): the turn buttons at the bottom of the map, the hint over them.
+        const floor = Math.max(innerHeight - box.bottom + gap, above);
+        this.root.style.setProperty("--map-top", `${box.top}px`);
+        this.root.style.setProperty("--map-floor", `${floor}px`);
+        this.root.style.setProperty("--map-bottom", `${floor + TURN_ROW}px`);
+      } else this.root.style.setProperty("--map-bottom", `${Math.max(HINT_BOTTOM, above)}px`);
     };
     // A frame later: setting the panel's room resizes it, and that is measured on the next pass.
     const watch = new ResizeObserver(() => (queued ||= requestAnimationFrame(fit)));
     for (const node of [main, this.guide, this.panel]) watch.observe(node);
+  }
+
+  /** Where the checklist is, for the tour and help to say: at the top of a phone held upright, else on the left; folded on a phone, so tap it. */
+  private guideSide(): string {
+    if (!this.root.classList.contains("phone")) return "on the left";
+    return `${innerHeight > innerWidth ? "at the top" : "on the left"} (tap it to open it)`;
   }
 
   private foldGuide(folded: boolean): void {
@@ -674,14 +715,26 @@ export class Hud {
    * The checklist's heading, which is also its minimise button: tap anywhere on it to tuck the
    * checklist away to a small pill, which keeps showing `progress`, and tap again to open it.
    */
-  private guideHeader(title: string, progress: () => string): HTMLElement {
+  private guideHeader(title: string, progress: () => string, next: string | null = null): HTMLElement {
     const folded = this.guideFolded;
     const summary = el("span", { className: "guide-progress" });
     const button = el(
       "button",
       { className: "guide-head toggle", title: folded ? "Show the checklist" : "Minimise the checklist", ariaExpanded: String(!folded), onclick: () => this.foldGuide(!this.guideFolded) },
-      [el("strong", {}, [title]), ...(folded ? [summary] : []), el("span", { className: "chevron", ariaHidden: "true" }, [folded ? "⌄" : "⌃"])],
+      [
+        el("strong", {}, [title]),
+        ...(folded ? [summary] : []),
+        el("span", { className: "chevron", ariaHidden: "true" }, [folded ? "⌄" : "⌃"]),
+        // On a phone the pill also names the step at hand, highlighted, and pulses when it changes.
+        ...(folded && next ? [el("span", { className: "guide-next" }, [next])] : []),
+      ],
     );
+    this.guide.classList.toggle("nudge", folded && next !== null);
+    if (next !== this.guideNext) {
+      this.guideNext = next;
+      this.guide.classList.remove("fresh");
+      if (next) requestAnimationFrame(() => this.guide.classList.add("fresh"));
+    }
     // Folded, the pill keeps its progress up to date; open, the list below does that.
     this.guideLive = folded
       ? () => {
@@ -714,8 +767,24 @@ export class Hud {
         this.obj = null;
         this.buildTargetsGuide();
       }
+      if (!this.guideFolded) this.guide.append(this.guideMore());
+      this.guide.classList.toggle("full", this.guideFull);
     }
     this.guideLive?.();
+  }
+
+  /**
+   * On a phone the checklist shows only what to do now (its `.brief` parts: the step at hand, the goal's
+   * count and tip); this link opens the rest (stars, notes, contracts, help) and closes it again.
+   */
+  private guideMore(): HTMLElement {
+    return el("button", {
+      className: "link guide-more",
+      onclick: () => {
+        this.guideFull = !this.guideFull;
+        this.guideKey = "";
+      },
+    }, [this.guideFull ? "Show less" : "Show more"]);
   }
 
   /** A showcase with money has no goal: the checklist shows just the year's targets. */
@@ -739,7 +808,7 @@ export class Hud {
 
   /** The year's targets as a checklist, kept up to date. */
   private targetsList(): { list: HTMLElement; live: () => void } {
-    const list = el("ol", { className: "steps" });
+    const list = el("ol", { className: "steps brief" });
     const items = this.world.targetProgress().map(() => {
       const title = el("span", { className: "title" });
       const progress = el("p", {});
@@ -855,14 +924,15 @@ export class Hud {
   private buildGuide(obj: Objectives): void {
     const goal = this.world.goal!;
     const townsDone = () => `${goal.connected.length} of ${this.world.towns.length} towns`;
-    this.guide.replaceChildren(this.guideHeader(this.mapName() ?? (this.world.run ? "Run: connect the towns" : "Goal: connect the towns"), townsDone));
+    const next = goal.status === "playing" ? ([...obj.steps, ...(obj.profit ? [obj.profit] : []), obj.service].find((s) => !s.done)?.title ?? null) : null;
+    this.guide.replaceChildren(this.guideHeader(this.mapName() ?? (this.world.run ? "Run: connect the towns" : "Goal: connect the towns"), townsDone, next));
     this.stepButton = null;
     this.guide.classList.toggle("folded", this.guideFolded);
     if (this.guideFolded) return;
 
     const walkthrough = obj.steps.slice(0, -1);
     const all = obj.steps.at(-1)!;
-    const list = el("ol", { className: "steps" });
+    const list = el("ol", { className: "steps brief" });
     const current = obj.steps.find((s) => !s.done);
     const liveTrains: Array<() => void> = [];
     if (walkthrough.every((s) => s.done)) {
@@ -981,9 +1051,9 @@ export class Hud {
       const now = goalCount(world);
       return `${amount(now.done)}/${amount(now.target)}${now.unit.startsWith("t ") ? " t" : ""}`;
     };
-    this.guide.replaceChildren(this.guideHeader(this.mapName() ?? "Goal", short));
-    this.guide.classList.toggle("folded", this.guideFolded);
     this.tip = goal.status === "playing" ? this.currentTip() : null;
+    this.guide.replaceChildren(this.guideHeader(this.mapName() ?? "Goal", short, this.tip?.title ?? null));
+    this.guide.classList.toggle("folded", this.guideFolded);
     const yards = [...world.stations.values()].filter((s) => s.kind === "freight" && s.factoryId !== null);
     const worksYards = yards.filter((s) => world.worksOf(s));
     this.looseMine =
@@ -997,21 +1067,21 @@ export class Hud {
     const red = offers(world, "loan") ? "" : " Borrowing isn't on this map, and";
     const level = world.campaign ? CAMPAIGN[world.campaign.level] : undefined;
     const body: HTMLElement[] = [
-      el("p", { className: "mission-goal" }, [goalSentence(world)]),
-      el("div", { className: "meter" }, [fill]),
-      el("p", { className: "mission-row" }, [el("strong", {}, [`${amount(count.done)} of ${amount(count.target)}`]), ` ${count.unit}`]),
+      el("p", { className: "mission-goal brief" }, [goalSentence(world)]),
+      el("div", { className: "meter brief" }, [fill]),
+      el("p", { className: "mission-row brief" }, [el("strong", {}, [`${amount(count.done)} of ${amount(count.target)}`]), ` ${count.unit}`]),
       money,
       ...(goal.status === "playing" ? [time] : []),
       el("p", { className: "guide-note" }, [`${goalNote(world)}${red}${red ? " two" : " Two"} midnights in a row in the red is bankruptcy.`]),
     ];
     const tip = this.tip;
-    if (tip) body.push(el("div", { className: "mission-tip" }, [el("strong", {}, [tip.title]), el("p", {}, [tip.text])]));
-    if (goal.status === "won") body.push(el("p", { className: "mission-end won" }, ["Done! The map is yours to keep building."]));
+    if (tip) body.push(el("div", { className: "mission-tip brief" }, [el("strong", {}, [tip.title]), el("p", {}, [tip.text])]));
+    if (goal.status === "won") body.push(el("p", { className: "mission-end won brief" }, ["Done! The map is yours to keep building."]));
     if (goal.status === "lost") {
       const why = goal.bankrupt ? "The company went bankrupt" : "Time ran out";
       body.push(
-        el("p", { className: "mission-end lost" }, [`${why} at ${amount(count.done)} of ${amount(count.target)} ${count.unit}. Try this map again, or keep playing it without a goal.`]),
-        el("p", {}, [el("button", { className: "primary", onclick: () => this.actions.restart(true) }, ["Try this map again"])]),
+        el("p", { className: "mission-end lost brief" }, [`${why} at ${amount(count.done)} of ${amount(count.target)} ${count.unit}. Try this map again, or keep playing it without a goal.`]),
+        el("p", { className: "brief" }, [el("button", { className: "primary", onclick: () => this.actions.restart(true) }, ["Try this map again"])]),
       );
     }
     const star = (met: boolean, text: string) => el("li", { className: met ? "met" : "" }, [`${met ? "★" : "☆"} ${text}`]);
@@ -1297,11 +1367,11 @@ export class Hud {
         goal ? goalSentence(this.world) : "A showcase: a railway already running, to watch or build on. There's no deadline.",
         ...(goal && goalPanel(this.world)
           ? [
-              "The panel on the left shows how far you've got, your money and the time left, with a tip when you need one; a pointer shows where to go. Tools the campaign hasn't taught yet are locked.",
+              `The panel ${this.guideSide()} shows how far you've got, your money and the time left, with a tip when you need one; a pointer shows where to go. Tools the campaign hasn't taught yet are locked.`,
             ]
           : goal
             ? [
-                "The checklist on the left takes you through your first line one step at a time; its buttons pick the tool you need, and a pointer shows where to go next. Tap a town's name there to find it on the map.",
+                `The checklist ${this.guideSide()} takes you through your first line one step at a time; its buttons pick the tool you need, and a pointer shows where to go next. Tap a town's name there to find it on the map.`,
               ]
             : []),
         TOUCH
@@ -1395,7 +1465,8 @@ export class Hud {
     const goal = this.world.goal;
     if (!goal) return;
     this.ui.paused = true;
-    this.foldGuide(false);
+    // On a phone it stays folded to its pill, which already names the step at hand.
+    if (!this.root.classList.contains("phone")) this.foldGuide(false);
     const names = this.world.towns.map((t) => t.name);
     const panel = goalPanel(this.world);
     const level = this.world.campaign ? CAMPAIGN[this.world.campaign.level] : undefined;
@@ -1410,7 +1481,7 @@ export class Hud {
           text:
             kind === "full"
               ? `${goalSentence(this.world)} Here's a quick look round first.`
-              : `${goalSentence(this.world)} ${about} The panel on the left shows how far you've got, with a tip when you need one. Time is stopped: build first, then press Resume.`,
+              : `${goalSentence(this.world)} ${about} The panel ${this.guideSide()} shows how far you've got, with a tip when you need one. Time is stopped: build first, then press Resume.`,
           target: () => null,
         }
       : {
@@ -1419,8 +1490,8 @@ export class Hud {
             kind === "full"
               ? `${goalSentence(this.world)} Here's a quick look round first.`
               : kind === "first"
-                ? `${goalSentence(this.world)} The checklist on the left leads you there, a step at a time.`
-                : `${goalSentence(this.world)} The checklist on the left shows what to do next; the tour is in the Game menu.${this.world.campaign ? "" : " For a run of maps that each teach something new, try Campaign in Game → New game…."}`,
+                ? `${goalSentence(this.world)} The checklist ${this.guideSide()} leads you there, a step at a time.`
+                : `${goalSentence(this.world)} The checklist ${this.guideSide()} shows what to do next; the tour is in the Game menu.${this.world.campaign ? "" : " For a run of maps that each teach something new, try Campaign in Game → New game…."}`,
           target: () => null,
         };
     const town = panel ? undefined : (this.nextTown([]) ?? this.world.towns[0]);
@@ -2624,12 +2695,17 @@ export class Hud {
   }
 
   /**
-   * Pans the map once when the pointer's spot on it sits under the checklist or a panel, so the player can see where to tap.
+   * Pans the map once when the pointer's spot on it sits under the checklist or a panel, so the player can see where to tap, or brings a pointed-at tool into view in a phone's dock.
    * Whether it panned: the pointer then needs working out afresh.
    */
   private revealPointer(hint: { target: Target; text: string } | null): boolean {
-    if (!hint || Array.isArray(hint.target) || hint.text === this.revealedFor) return false;
+    if (!hint || hint.text === this.revealedFor) return false;
     this.revealedFor = hint.text;
+    if (Array.isArray(hint.target)) {
+      // A tool scrolled out of sight in a phone's dock scrolls into view.
+      for (const e of hint.target) if (e.closest(".dock")) e.scrollIntoView({ block: "nearest", inline: "nearest" });
+      return false;
+    }
     const p = hint.target;
     const r = SPOT_RADIUS + 16;
     const covers = [this.guide, this.panel].filter((e) => !e.hidden && e.getBoundingClientRect().width > 0).map((e) => e.getBoundingClientRect());
@@ -2713,6 +2789,8 @@ export class Hud {
       document.activeElement instanceof HTMLInputElement &&
       this.panel.contains(document.activeElement);
     if (key !== this.panelKey && !typing) {
+      // Another thing picked opens at the top, not scrolled as far as the last one was.
+      if (!this.panelKey.startsWith(`${current?.kind}:${current?.id}:`)) this.panel.scrollTop = 0;
       this.panelKey = key;
       this.panel.replaceChildren();
       this.live = null;
@@ -2736,6 +2814,18 @@ export class Hud {
       if (current?.kind === "milestones") this.buildMilestonesPanel();
       if (current) {
         this.panel.prepend(el("button", { className: "close", title: "Close (Esc)", onclick: () => this.controller.select(null) }, ["✕"]));
+        // On a phone held upright the panel is a sheet over the bottom of the map: its grip pulls it up to the top and back.
+        this.panel.prepend(
+          el("button", {
+            className: "grip",
+            title: "Pull the panel up, or back down",
+            ariaLabel: "Pull the panel up, or back down",
+            onclick: () => {
+              this.sheetTall = !this.sheetTall;
+              this.root.classList.toggle("sheet-tall", this.sheetTall);
+            },
+          }),
+        );
       }
     }
     this.live?.();
@@ -4590,8 +4680,14 @@ function capitalise(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-function readFolded(): boolean {
-  return readFlag(GUIDE_FOLDED_KEY);
+/** Whether the player folded the checklist away; if they never chose, `fallback`. */
+function readFolded(fallback: boolean): boolean {
+  try {
+    const stored = localStorage.getItem(GUIDE_FOLDED_KEY);
+    return stored === null ? fallback : stored === "1";
+  } catch {
+    return fallback;
+  }
 }
 
 function readFlag(key: string): boolean {
