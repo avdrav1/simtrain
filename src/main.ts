@@ -139,7 +139,9 @@ function startingWorld(): { world: World; fresh: boolean; notice: string | null;
     // &size=small|large|huge: a smaller or bigger map, with fewer or more towns.
     const size = parseSize(params.get("size"));
     const startYear = parseStartYear(params.get("year"), DEFAULT_START_YEAR);
-    const { world, islandNotice } = islandAware((config) => ({ world: createScenario(seed, config) }), islands, { ...MAP_SIZES[size], startYear });
+    // &rival=off: no rival railroad once the goal is over.
+    const rival = params.get("rival") !== "off";
+    const { world, islandNotice } = islandAware((config) => ({ world: createScenario(seed, config) }), islands, { ...MAP_SIZES[size], startYear, rival });
     const sized = size === "normal" ? "" : ` A ${size} map: ${world.towns.length} towns.`;
     return { world, fresh: true, notice: (sized + islandNotice).trim() || null, kind: "new", seed, menu: null };
   }
@@ -184,6 +186,7 @@ telemetry.track("session_start", {
   campaign: world.campaign ? world.campaign.level + 1 : null,
   mission: world.mission,
   run: world.run !== null,
+  rival: world.rival !== null,
   cheat: world.unlimitedMoney,
   goal: world.goal?.status ?? null,
   day: Math.floor(world.time / MINUTES_PER_DAY) + 1,

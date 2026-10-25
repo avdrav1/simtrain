@@ -6,6 +6,7 @@
  * fewer or more towns, and `&year=N` on either the calendar year it starts in. `?campaign=N` starts
  * the campaign's Nth map, and `?mission=steel` the steel mission. `?run&seed=N` starts a five-year run
  * on that map, with no cheats, and `&heat=N` sets its heat. `?daily` starts today's daily run.
+ * `&rival=off` on a game leaves out the rival railroad.
  * `&cheat=money` on any of the others but a mission turns on the Unlimited money cheat.
  */
 
@@ -32,6 +33,8 @@ export interface ScenarioChoice {
   heat?: number;
   /** Games and showcases: the calendar year it starts in; that mode's default when unset. */
   year?: number;
+  /** Games only: whether a rival railroad comes once the goal is over; on when unset. */
+  rival?: boolean;
 }
 
 /** Highest map number the dialog offers; any whole number works. */
@@ -49,7 +52,8 @@ export function scenarioQuery(choice: ScenarioChoice, randomSeed: () => number):
   const size = choice.size && choice.size !== "normal" ? `&size=${choice.size}` : "";
   const startYear = choice.year ?? defaultStartYear(choice.mode);
   const year = startYear !== defaultStartYear(choice.mode) ? `&year=${startYear}` : "";
-  if (choice.mode === "game") return `?seed=${seed}${size}${year}${islands}${cheat}`;
+  const rival = choice.rival === false ? "&rival=off" : "";
+  if (choice.mode === "game") return `?seed=${seed}${size}${year}${islands}${rival}${cheat}`;
   const kind = choice.mode === "developed" ? "showcase=developed" : "showcase";
   return `?${kind}&seed=${seed}&money=${choice.money}${size}${year}${islands}${cheat}`;
 }

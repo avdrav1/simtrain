@@ -14,6 +14,7 @@ import {
 } from "./industry";
 import { WORKS_ERAS } from "./history";
 import { createRng } from "./rng";
+import { newRival } from "./rival";
 import { deserializeWorld, serializeWorld } from "./save";
 import { type Terrain, generateTerrain } from "./terrain";
 import type { Cargo } from "./industry";
@@ -49,6 +50,8 @@ export interface ScenarioConfig {
   startYear: number;
   /** Steel works, coal mines and iron mines to place, as room allows. */
   steel: { works: number; coal: number; ore: number };
+  /** A rival railroad comes once the goal is behind the company (see rival.ts): Sandbox games only. */
+  rival?: boolean;
 }
 
 /** At 1× a game day is 12 real minutes, so Day 5 is an hour of unpaused play. */
@@ -502,7 +505,8 @@ function passable(world: World, tile: number): boolean {
     world.buildingOf[tile] === -1 &&
     world.factoryOf[tile] === -1 &&
     world.stationOf[tile] === -1 &&
-    world.yardOf[tile] === -1
+    world.yardOf[tile] === -1 &&
+    !world.rivalAt(tile)
   );
 }
 
@@ -968,6 +972,8 @@ export function createScenario(seed: number, config: ScenarioConfig = DEFAULT_SC
       // The generator's own building is not the player's to undo.
       world.clearUndo();
       world.beginRecords();
+      // After the budget search, which the rival never sees: it comes only once the goal is over.
+      if (config.rival) world.rival = newRival();
       return world;
     }
   }

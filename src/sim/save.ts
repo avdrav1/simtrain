@@ -6,6 +6,7 @@ import { MAX_LEVEL, USES } from "./growth";
 import { MISSION_IDS } from "./mission";
 import { MODELS, type ModelId, isModelId } from "./models";
 import { CARGOES, type Cargo, FACTORY_KIND_IDS, FACTORY_MAX_LEVEL, STOCKPILE_CAPACITY, stockTotal } from "./industry";
+import { RIVAL_TRAIN_ID_BASE, type Rival, buildRivalLayer, placeRivalTrain, rivalProblem } from "./rival";
 import type { RouteStep, Seg } from "./route";
 import type { Terrain } from "./terrain";
 import { FIRST_START_YEAR, LAST_START_YEAR } from "./time";
@@ -213,6 +214,26 @@ const saveSchema = z.object({
   bankruptAt: minutes.nullable(),
   // Missing from games saved before the cheat: off.
   unlimitedMoney: z.boolean().default(false),
+  // Missing from games saved before the rival railroad: none comes. Its track and trains are worked out again on load.
+  rival: z
+    .object({
+      name: z.string().max(80).nullable(),
+      short: z.string().max(80).nullable(),
+      nextSurveyDay: z.number().int().nullable(),
+      survey: z
+        .object({ fromTownId: z.number().int().positive(), toTownId: z.number().int().positive(), buildDay: z.number().int(), path: z.array(tile) })
+        .nullable(),
+      lines: z.array(
+        z.object({ id: z.number().int().positive(), fromTownId: z.number().int().positive(), toTownId: z.number().int().positive(), openedDay: z.number().int(), path: z.array(tile) }),
+      ),
+      nextLineId: z.number().int().positive(),
+      takenToday: z.record(z.string(), count).default({}),
+      takenYesterday: z.record(z.string(), count).default({}),
+      takenYear: count.default(0),
+      takenLastYear: count.default(0),
+    })
+    .nullable()
+    .default(null),
   towns: z.array(
     z.object({
       id: z.number().int().positive(),
@@ -401,6 +422,7 @@ export function serializeWorld(world: World): SaveData {
     redMidnights: world.redMidnights,
     bankruptAt: world.bankruptAt,
     unlimitedMoney: world.unlimitedMoney,
+    rival: world.rival ? structuredClone(world.rival) : null,
     towns: world.towns.map((t) => ({
       id: t.id,
       name: t.name,
@@ -477,7 +499,8 @@ export function serializeWorld(world: World): SaveData {
       route: t.route.map((step) => (step === "reverse" ? step : segToTuple(step))),
       departAt: t.departAt,
       retryAt: t.retryAt,
-      blockedBy: t.blockedBy,
+      // The rival's trains aren't saved: one held by one of them waits for nothing on load.
+      blockedBy: t.blockedBy !== null && t.blockedBy >= RIVAL_TRAIN_ID_BASE ? null : t.blockedBy,
       lastTownId: t.lastTownId,
       railway: t.railway,
       builtAt: t.builtAt,
@@ -719,6 +742,20 @@ export function deserializeWorld(json: unknown): Result<World> {
     world.plots.push({ ...p });
   }
   world.nextPlotId = data.nextPlotId;
+  if (data.rival) {
+    const rival: Rival = {
+      ...data.rival,
+      survey: data.rival.survey ? { ...data.rival.survey, path: [...data.rival.survey.path] } : null,
+      lines: data.rival.lines.map((l) => ({ ...l, path: [...l.path] })),
+      takenToday: Object.fromEntries(Object.entries(data.rival.takenToday).map(([k, v]) => [Number(k), v])),
+      takenYesterday: Object.fromEntries(Object.entries(data.rival.takenYesterday).map(([k, v]) => [Number(k), v])),
+    };
+    const why = rivalProblem(world, rival);
+    if (why) return damaged(why);
+    world.rival = rival;
+    buildRivalLayer(world);
+    for (const line of rival.lines) placeRivalTrain(world, line);
+  }
   world.money = data.money;
   world.loan = data.loan;
   world.ledger = { today: { ...data.ledger.today }, yesterday: { ...data.ledger.yesterday } };
