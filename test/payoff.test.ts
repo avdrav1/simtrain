@@ -124,6 +124,38 @@ describe("a line paying for its train", () => {
     expect(of(world, "cheer").filter((m) => m.text === "Paid off!")).toHaveLength(1);
   });
 
+  it("hasn't paid off any more once a model change or overhaul costs more than it has made, and pays off again quietly", () => {
+    const { world, a } = twoTowns(false);
+    const train = createTrainAt(100, 0, 1, "passenger", a.tiles, E, "american");
+    world.trains.push(train);
+    train.life = { earned: 50_000, running: 0, invested: 50_000, paidAt: null };
+    const check = world as unknown as { checkPaidOff(train: Train, station: Station): void };
+    check.checkPaidOff(train, a);
+    expect(train.life.paidAt).not.toBeNull();
+    expect(world.news.filter((n) => n.text.includes("paid for its train"))).toHaveLength(1);
+
+    unwrap(world.overhaulTrain(train.id));
+    expect(train.life.invested).toBeGreaterThan(lineNet(train));
+    expect(train.life.paidAt).toBeNull();
+    train.life.earned = train.life.invested;
+    check.checkPaidOff(train, a);
+    expect(train.life.paidAt).not.toBeNull();
+
+    train.status = "idle";
+    unwrap(world.changeModel(train.id, "ten_wheeler"));
+    expect(train.life.paidAt).toBeNull();
+    train.life.earned = train.life.invested;
+    check.checkPaidOff(train, a);
+    expect(train.life.paidAt).not.toBeNull();
+    expect(world.milestones!.filter((m) => m.id === `line-paid:${train.id}`)).toHaveLength(1);
+    expect(world.news.filter((n) => n.text.includes("paid for its train"))).toHaveLength(1);
+
+    // Still covered after spending: stays paid off.
+    train.life.earned += 10_000_000;
+    unwrap(world.overhaulTrain(train.id));
+    expect(train.life.paidAt).not.toBeNull();
+  });
+
   it("toasts only the first few lines to pay off; the rest still get their milestone", () => {
     const { world, a } = twoTowns(false);
     // Six lines each just short of paying off, their next takings tipping them over.

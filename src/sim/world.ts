@@ -2878,6 +2878,7 @@ export class World implements TrainWorld {
     train.brokenUntil = null;
     this.spend(cost.value);
     if (train.life) train.life.invested += cost.value;
+    this.reopenPayoff(train);
     this.version++;
     return cost;
   }
@@ -2897,6 +2898,7 @@ export class World implements TrainWorld {
     this.spend(cost.value);
     // A refund takes off what it has cost, never below nothing.
     if (train.life) train.life.invested = Math.max(0, train.life.invested + cost.value);
+    this.reopenPayoff(train);
     this.version++;
     return cost;
   }
@@ -4289,6 +4291,15 @@ export class World implements TrainWorld {
   }
 
   /**
+   * A paid-off line that has cost more since (a model change, an overhaul) and no longer covers it
+   * hasn't paid for itself any more: it can pay off again, without a second toast.
+   */
+  private reopenPayoff(train: Train): void {
+    const life = train.life;
+    if (life && life.paidAt !== null && lineNet(train) < life.invested) life.paidAt = null;
+  }
+
+  /**
    * Once a line has earned back what its train cost, less its running: a gold "Paid off!" over the
    * station, a milestone, and a toast for the first few lines to do it (past PAID_OFF_TOASTS, the
    * milestone and the day's summary say it). Never where money is free or unlimited.
@@ -4301,9 +4312,9 @@ export class World implements TrainWorld {
     this.moment({ kind: "cheer", stationId: station.id, text: "Paid off!" });
     const text = `${train.name} has paid for its train`;
     const id = `line-paid:${train.id}`;
-    if (this.milestones !== null && !this.milestones.some((m) => m.id === id)) {
-      this.milestones.push({ id, day: Math.floor(this.time / MINUTES_PER_DAY) + 1, text });
-    }
+    // Paying off again after a model change or overhaul: the milestone and toast were the first time's.
+    if (this.milestones?.some((m) => m.id === id)) return;
+    if (this.milestones !== null) this.milestones.push({ id, day: Math.floor(this.time / MINUTES_PER_DAY) + 1, text });
     const paid = this.milestones?.filter((m) => m.id.startsWith("line-paid:") && m.day !== null).length ?? 0;
     if (this.milestones === null || paid <= PAID_OFF_TOASTS) this.announce(`★ ${text}`, "great", "payoff");
   }
