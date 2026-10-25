@@ -1,5 +1,5 @@
 import { BRASS, ENGINE_LOOKS, type ProfilePart, engineProfile } from "../render/engines";
-import { VETERAN_MILES, engineLabel, formatMiles, isVeteran } from "../sim/engines";
+import { VETERAN_MILES, engineLabel, formatMiles, isVeteran, milesText } from "../sim/engines";
 import { MODELS, type ModelId } from "../sim/models";
 import { MINUTES_PER_DAY } from "../sim/time";
 import type { Train } from "../sim/train";
@@ -108,7 +108,7 @@ export function engineHead(world: World, train: Train): { element: HTMLElement; 
   const miles = el("div", { className: "meta engine-miles" });
   const refresh = () => {
     star.hidden = !isVeteran(e);
-    const text = `${formatMiles(e.miles)} miles`;
+    const text = milesText(e.miles);
     if (miles.textContent === text) return;
     miles.textContent = text;
     shortMiles.textContent = ` · ${formatMiles(e.miles)} mi`;

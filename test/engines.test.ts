@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BLACK, ENGINE_LOOKS, ENGINE_SLOT, engineBoxes, engineProfile, engineWheels, wheelGroups } from "../src/render/engines";
 import { ENGINE_OUTLINE, PANEL_BG, contrast, enginePaint } from "../src/ui/engine";
-import { ENGINE_NAMES, VETERAN_MILES, engineLabel, issueEngine, nameEngine } from "../src/sim/engines";
+import { ENGINE_NAMES, VETERAN_MILES, engineLabel, formatMiles, issueEngine, milesText, nameEngine } from "../src/sim/engines";
 import { MODELS, type ModelId } from "../src/sim/models";
 import { serializeWorld } from "../src/sim/save";
 import { MINUTES_PER_DAY, YEAR_DAYS } from "../src/sim/time";
@@ -267,5 +267,20 @@ describe("engines", () => {
     expect(world.nextEngineNo).toBe(2);
     expect(world.news).toEqual([]);
     expect(unwrap(world.addTrain(a.id, 1)).engine.no).toBe(2);
+  });
+});
+
+describe("Engine miles as shown", () => {
+  it("count whole miles with thousands separators", () => {
+    expect(formatMiles(0.6)).toBe("0");
+    expect(formatMiles(31_240.9)).toBe("31,240");
+  });
+
+  it("say one mile, not one miles", () => {
+    expect(milesText(0)).toBe("0 miles");
+    expect(milesText(1)).toBe("1 mile");
+    expect(milesText(1.8)).toBe("1 mile");
+    expect(milesText(2)).toBe("2 miles");
+    expect(milesText(31_240)).toBe("31,240 miles");
   });
 });
