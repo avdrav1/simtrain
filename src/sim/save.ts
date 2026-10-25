@@ -285,6 +285,8 @@ const saveSchema = z.object({
       exit: dir.nullable(),
       // Missing from games saved before station upgrades: none built.
       level: z.number().int().min(0).max(STATION_UPGRADES.length).default(0),
+      // Missing from games saved before yards were credited with what towns build: nothing yet.
+      fed: z.object({ today: count, total: count }).default(() => ({ today: 0, total: 0 })),
     }),
   ),
   trains: z.array(
@@ -333,6 +335,8 @@ const saveSchema = z.object({
       // Missing from games saved before trains wore out: they count as new when loaded.
       builtAt: minutes.optional(),
       brokenUntil: minutes.nullable().default(null),
+      // Missing from games saved before lines paid for their trains: not tracked, rather than guessed.
+      life: z.object({ earned: money, running: money, invested: money, paidAt: minutes.nullable() }).nullable().default(null),
     }),
   ),
 });
@@ -454,6 +458,7 @@ export function serializeWorld(world: World): SaveData {
       arrived: { ...s.arrived },
       exit: s.exit,
       level: s.level,
+      fed: { ...s.fed },
     })),
     trains: world.trains.map((t) => ({
       id: t.id,
@@ -482,6 +487,7 @@ export function serializeWorld(world: World): SaveData {
       railway: t.railway,
       builtAt: t.builtAt,
       brokenUntil: t.brokenUntil,
+      life: t.life && { ...t.life },
     })),
   };
 }
@@ -611,6 +617,7 @@ export function deserializeWorld(json: unknown): Result<World> {
       yard: [...s.yard],
       waiting: s.waiting.map((g) => ({ ...g })),
       arrived: { ...s.arrived },
+      fed: { ...s.fed },
     };
     for (const t of station.tiles) {
       if (world.stationOf[t] !== -1 || world.yardOf[t] !== -1) return damaged(`${s.name} overlaps another station`);
@@ -674,6 +681,7 @@ export function deserializeWorld(json: unknown): Result<World> {
       railway: t.railway,
       builtAt: t.builtAt ?? data.time,
       brokenUntil: t.brokenUntil,
+      life: t.railway || !t.life ? null : { ...t.life },
     };
     world.trains.push(train);
   }

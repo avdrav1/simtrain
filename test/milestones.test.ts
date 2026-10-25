@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { S } from "../src/sim/dir";
 import { checkMilestones } from "../src/sim/milestones";
 import { deserializeWorld, serializeWorld } from "../src/sim/save";
 import { MINUTES_PER_DAY } from "../src/sim/time";
@@ -45,6 +46,37 @@ describe("milestones", () => {
     town.residents = 5_000;
     checkMilestones(world, 2 * MINUTES_PER_DAY);
     expect(world.news.map((n) => n.text)).toEqual(["★ Westby becomes a city: 5,000 people"]);
+  });
+
+  it("name the yard a town grew with, else its busiest station, else nothing", () => {
+    const fed = oneTown();
+    const yard = unwrap(fed.world.placeStation(4, 9, "x", S));
+    const platform = unwrap(fed.world.placeStation(4, 3, "x"));
+    checkMilestones(fed.world, MINUTES_PER_DAY);
+    yard.fed.total = 12;
+    const train = unwrap(fed.world.addTrain(platform.id, 1));
+    train.stats.yesterday.stops[platform.id] = { on: 30, off: 0 };
+    fed.town.residents = 1_200;
+    checkMilestones(fed.world, 2 * MINUTES_PER_DAY);
+    expect(fed.world.news.map((n) => n.text)).toEqual([`★ Westby passes 1,000 people, fed by ${yard.name}`]);
+
+    const served = oneTown();
+    const station = unwrap(served.world.placeStation(4, 3, "x"));
+    checkMilestones(served.world, MINUTES_PER_DAY);
+    unwrap(served.world.addTrain(station.id, 1)).stats.yesterday.stops[station.id] = { on: 30, off: 0 };
+    served.town.residents = 1_200;
+    checkMilestones(served.world, 2 * MINUTES_PER_DAY);
+    expect(served.world.news.map((n) => n.text)).toEqual([`★ Westby passes 1,000 people, served by ${station.name}`]);
+  });
+
+  it("announce the railway paying for itself in gold, with its chime", () => {
+    const { world } = oneTown();
+    world.money = 1_000_000;
+    unwrap(world.placeStation(4, 3, "x"));
+    checkMilestones(world, MINUTES_PER_DAY);
+    world.ledger.today.fares = world.lifetime().building;
+    checkMilestones(world, 2 * MINUTES_PER_DAY);
+    expect(world.news).toMatchObject([{ text: "★ Your railway has paid for itself", tone: "great", cue: "payoff" }]);
   });
 
   it("count each line's riders at midnight, and mark its thousandth", () => {

@@ -16,7 +16,8 @@ export type Effect =
   | "connected"
   | "won"
   | "lost"
-  | "coin";
+  | "coin"
+  | "payoff";
 
 const MUTED_KEY = "simtrain.sound.muted";
 const MUSIC_OFF_KEY = "simtrain.music.off";
@@ -30,6 +31,8 @@ const MUSIC_FADE_S = 2;
 const MIN_GAP_S = 0.09;
 /** Fares come in all the time at speed; the till rings at most this often. */
 const COIN_GAP_S = 0.8;
+/** Several lines paying off in one burst at speed chime once. */
+const PAYOFF_GAP_S = 2;
 const VOLUME = 0.8;
 
 export class Sound {
@@ -132,7 +135,7 @@ export class Sound {
     const ctx = this.ctx;
     if (this.muted || !ctx || !this.out || ctx.state !== "running") return;
     const now = ctx.currentTime;
-    if (now - (this.last.get(effect) ?? -1) < (effect === "coin" ? COIN_GAP_S : MIN_GAP_S)) return;
+    if (now - (this.last.get(effect) ?? -1) < (effect === "coin" ? COIN_GAP_S : effect === "payoff" ? PAYOFF_GAP_S : MIN_GAP_S)) return;
     this.last.set(effect, now);
     switch (effect) {
       case "track": {
@@ -178,6 +181,12 @@ export class Sound {
         // A cash register's bright two-note ding.
         this.tone(now, 0.08, 1976, "square", 0.06);
         this.tone(now + 0.07, 0.3, 2637, "square", 0.06);
+        break;
+      case "payoff":
+        // The till's ding, then three bells rising, the last left to ring.
+        this.tone(now, 0.08, 1976, "square", 0.06);
+        this.tone(now + 0.07, 0.3, 2637, "square", 0.06);
+        [1047, 1319, 1568].forEach((f, i) => this.tone(now + 0.12 + i * 0.08, i === 2 ? 0.9 : 0.3, f, "sine", 0.22));
         break;
     }
   }

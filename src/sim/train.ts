@@ -80,6 +80,28 @@ export interface Train {
   builtAt: number;
   /** While broken down, when it can move again. */
   brokenUntil: number | null;
+  /**
+   * What it has made and cost since it was bought, for paying for its train (see World.checkPaidOff);
+   * null for the railway's trains and trains from games saved before this was kept: not tracked.
+   */
+  life: LineLife | null;
+}
+
+/** A line's money since its train was bought: earned and running are added up at each midnight, as `year` is. */
+export interface LineLife {
+  earned: number;
+  running: number;
+  /** What its train has cost: its price, model changes and overhauls. */
+  invested: number;
+  /** When it had earned back what its train cost; null until then. */
+  paidAt: number | null;
+}
+
+/** What a line has made, less its running, since its train was bought: the closed days plus today so far. */
+export function lineNet(train: Pick<Train, "life" | "stats">): number {
+  const life = train.life;
+  if (!life) return 0;
+  return life.earned + train.stats.today.earned - life.running - train.stats.today.running;
 }
 
 /** Riders who boarded together at station `from`, bound for town `to` (null: any other town, from older saves). */
@@ -365,6 +387,7 @@ export function createTrainAt(
     railway: false,
     builtAt: 0,
     brokenUntil: null,
+    life: { earned: 0, running: 0, invested: 0, paidAt: null },
   };
   trimPath(train);
   return train;

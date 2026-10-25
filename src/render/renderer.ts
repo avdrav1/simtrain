@@ -263,6 +263,7 @@ export class Renderer {
       this.effects.sites,
       this.materialLayer,
       this.crowdLayer,
+      this.effects.walkers,
       this.overlayLayer,
       this.trainLayer,
       this.labelLayer,
@@ -430,7 +431,7 @@ export class Renderer {
   /** Shades the map for `light`, from 0 at night to 1 by day (see drawSky). */
   private shadeFor(light: number): void {
     const tint = skyTint(light);
-    for (const layer of [this.terrainLayer, this.stationLayer, this.trackLayer, this.plotLayer, this.objectLayer, this.materialLayer, this.crowdLayer, this.trainLayer]) {
+    for (const layer of [this.terrainLayer, this.stationLayer, this.trackLayer, this.plotLayer, this.objectLayer, this.materialLayer, this.crowdLayer, this.effects.walkers, this.trainLayer]) {
       if (layer.tint !== tint) layer.tint = tint;
     }
     const dark = 1 - light;
@@ -450,7 +451,7 @@ export class Renderer {
   picture(pixi: PixiRenderer): HTMLCanvasElement {
     const { x, y } = this.camera.position;
     const scale = this.camera.scale.x;
-    const hidden = [this.overlayLayer, this.landLayer, this.previewText, this.effects.floats, this.effects.sites, this.markers.tip].filter((d) => d.visible);
+    const hidden = [this.overlayLayer, this.landLayer, this.previewText, this.effects.floats, this.effects.sites, this.effects.walkers, this.markers.tip].filter((d) => d.visible);
     this.camera.position.set(0, 0);
     this.camera.scale.set(1);
     for (const d of hidden) d.visible = false;
