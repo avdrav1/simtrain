@@ -125,7 +125,7 @@
     <main>
       <header>
         <h1><a href="/">CARNEGIE</a></h1>
-        <a class="play" href="/">Play now</a>
+        <a class="play" href="/?via=trailer" data-play="top">Play now</a>
       </header>
       <video controls playsinline preload="metadata" poster="/trailer/poster.jpg">
         <source src="/media/trailer-2026-10-24.mp4" type="video/mp4" />
@@ -133,9 +133,10 @@
       </video>
       <section class="cta">
         <p>Lay track, run trains, and grow towns and industry from 1830 to 1910. Free, in your browser, nothing to install.</p>
-        <a class="play big" href="/">Play Carnegie</a>
+        <a class="play big" href="/?via=trailer" data-play="bottom">Play Carnegie</a>
       </section>
       <footer><a href="/notes/">What's new</a></footer>
     </main>
+    <script type="module" src="/src/trailer.ts"></script>
   </body>
 </html>

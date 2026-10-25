@@ -1,5 +1,6 @@
 import { type EventName, MAX_BODY_BYTES, MAX_EVENTS, MAX_STRING, type Props, type TelemetryEvent } from "./batch";
 import { MAX_REPORT_BYTES, type Report, testerTag } from "./playtest";
+import { rememberSource } from "./source";
 
 /** The commit the game was built from: `pnpm deploy:pages` sets VITE_BUILD. */
 const BUILD: string = import.meta.env.VITE_BUILD || "local";
@@ -77,6 +78,8 @@ class Telemetry {
   private readonly session = crypto.randomUUID();
   /** The tester tag this browser carries, or null. */
   readonly tester = rememberTester();
+  /** Where the visit came from: a `?ref=` link, the trailer, another site (see source.ts). */
+  readonly source = rememberSource();
   private queue: TelemetryEvent[] = [];
   private on = initiallyEnabled(this.tester);
   private readonly errors = new Set<string>();

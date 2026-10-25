@@ -55,9 +55,13 @@ const STAGES = [
   ["Closed a year's books", "name = 'year_closed'"],
 ] as const;
 
-// Every query but hosts and testers takes ?1 = earliest received_at, ?2 = host ('' for every host),
-// ?3 = tester tag ('' for everyone) and ?4 = one visit's id ('' for every visit).
-const WHERE = "received_at >= ?1 AND (?2 = '' OR host = ?2) AND (?3 = '' OR tester = ?3) AND (?4 = '' OR session = ?4)";
+// Every query but hosts, testers and refs takes ?1 = earliest received_at, ?2 = host ('' for every host),
+// ?3 = tester tag ('' for everyone), ?4 = one visit's id ('' for every visit) and ?5 = a `?ref=` tag ('' for every
+// source): the visits whose game, or trailer page, was opened from a link carrying it.
+const WHERE = `received_at >= ?1 AND (?2 = '' OR host = ?2) AND (?3 = '' OR tester = ?3) AND (?4 = '' OR session = ?4)
+  AND (?5 = '' OR session IN (SELECT session FROM events WHERE name IN ('session_start', 'trailer_view') AND json_extract(props, '$.ref') = ?5))`;
+/** The game's own events: the trailer page (/trailer) sends events of its own, and a look at it isn't a visit to the game. */
+const GAME = "substr(name, 1, 8) <> 'trailer_'";
 /**
  * One row per visit: its longest time on the page, from session_end or the latest heartbeat, so a
  * visit whose tab was killed still counts. A bare column beside max() comes from the row holding the
@@ -70,13 +74,16 @@ const STAGE_ROWS = `SELECT session, t, CASE ${STAGES.map(([, when], i) => `WHEN 
 /** Visits that started a new or campaign map: the ones with the checklist and a goal. */
 const GAME_STARTS = `SELECT session FROM events WHERE ${WHERE} AND name = 'session_start' AND json_extract(props, '$.kind') IN ('new', 'campaign')`;
 const QUERIES = {
-  hosts: `SELECT host, count(DISTINCT session) AS visits FROM events WHERE received_at >= ?1 GROUP BY host ORDER BY visits DESC`,
+  hosts: `SELECT host, count(DISTINCT session) AS visits FROM events WHERE received_at >= ?1 AND ${GAME} GROUP BY host ORDER BY visits DESC`,
   testers: `SELECT tester, count(DISTINCT session) AS visits, max(received_at) AS last FROM events
     WHERE received_at >= ?1 AND tester IS NOT NULL GROUP BY tester ORDER BY last DESC`,
+  refs: `SELECT json_extract(props, '$.ref') AS ref, count(DISTINCT session) AS visits FROM events
+    WHERE received_at >= ?1 AND name IN ('session_start', 'trailer_view') AND json_extract(props, '$.ref') IS NOT NULL
+    GROUP BY ref ORDER BY visits DESC LIMIT 30`,
   overview: `SELECT count(DISTINCT session) AS visits, sum(name = 'error') AS errors,
       count(DISTINCT CASE WHEN name = 'error' THEN session END) AS errorVisits, sum(name = 'bankrupt') AS bankrupt,
       min(received_at) AS first, max(received_at) AS last
-    FROM events WHERE ${WHERE}`,
+    FROM events WHERE ${WHERE} AND ${GAME}`,
   daily: `SELECT date(received_at / 1000, 'unixepoch') AS day, json_extract(props, '$.kind') AS kind, count(*) AS n
     FROM events WHERE ${WHERE} AND name = 'session_start' GROUP BY day, kind ORDER BY day DESC LIMIT 1000`,
   medianSeconds: `SELECT seconds FROM (${VISITS}) ORDER BY seconds LIMIT 1 OFFSET (SELECT count(*) / 2 FROM (${VISITS}))`,
@@ -92,11 +99,12 @@ const QUERIES = {
   // The first time each game-starting visit reached each stage.
   progress: `SELECT p.session, p.stage, min(p.t) AS t FROM (${STAGE_ROWS}) p JOIN (${GAME_STARTS}) s ON s.session = p.session
     WHERE p.stage IS NOT NULL GROUP BY p.session, p.stage`,
-  recent: `SELECT s.received_at, s.country, s.kind, s.campaign, s.mission, s.touch, s.towns, v.seconds,
+  recent: `SELECT s.received_at, s.country, s.kind, s.campaign, s.mission, s.touch, s.towns, s.ref, s.via, s.referrer, v.seconds,
       json_extract(v.props, '$.day') AS day, json_extract(v.props, '$.connected') AS connected, json_extract(v.props, '$.stations') AS stations,
       json_extract(v.props, '$.trains') AS trains, json_extract(v.props, '$.goal') AS goal, f.furthest
     FROM (SELECT session, received_at, country, json_extract(props, '$.kind') AS kind, json_extract(props, '$.campaign') AS campaign,
-        json_extract(props, '$.mission') AS mission, json_extract(props, '$.touch') AS touch, json_extract(props, '$.towns') AS towns
+        json_extract(props, '$.mission') AS mission, json_extract(props, '$.touch') AS touch, json_extract(props, '$.towns') AS towns,
+        json_extract(props, '$.ref') AS ref, json_extract(props, '$.via') AS via, json_extract(props, '$.referrer') AS referrer
       FROM events WHERE ${WHERE} AND name = 'session_start') s
     LEFT JOIN (${VISITS}) v ON v.session = s.session
     LEFT JOIN (SELECT session, max(stage) AS furthest FROM (${STAGE_ROWS}) GROUP BY session) f ON f.session = s.session
@@ -120,10 +128,22 @@ const QUERIES = {
       avg(json_extract(props, '$.netWorth')) AS netWorth, avg(json_extract(props, '$.riders')) AS riders
     FROM events WHERE ${WHERE} AND name = 'year_closed' GROUP BY year ORDER BY year`,
   devices: `SELECT json_extract(props, '$.touch') AS touch, count(*) AS n FROM events WHERE ${WHERE} AND name = 'session_start' GROUP BY touch`,
-  countries: `SELECT country, count(DISTINCT session) AS visits FROM events WHERE ${WHERE} GROUP BY country ORDER BY visits DESC LIMIT 15`,
+  // Where visits came from: each game visit with its source and how far it got, and each look at the trailer page.
+  sourceVisits: `SELECT s.session, s.ref, s.via, s.referrer, s.kind, v.seconds, json_extract(v.props, '$.stations') AS stations,
+      EXISTS (SELECT 1 FROM events f WHERE f.session = s.session AND f.name = 'first_fare') AS fare
+    FROM (SELECT session, json_extract(props, '$.ref') AS ref, json_extract(props, '$.via') AS via, json_extract(props, '$.referrer') AS referrer,
+        json_extract(props, '$.kind') AS kind
+      FROM events WHERE ${WHERE} AND name = 'session_start') s
+    LEFT JOIN (${VISITS}) v ON v.session = s.session
+    LIMIT 20000`,
+  trailerViews: `SELECT session, max(CASE WHEN name = 'trailer_view' THEN json_extract(props, '$.ref') END) AS ref,
+      max(CASE WHEN name = 'trailer_view' THEN json_extract(props, '$.referrer') END) AS referrer, max(name = 'trailer_view') AS viewed,
+      max(name = 'trailer_play') AS played, max(name = 'trailer_click') AS clicked, max(json_extract(props, '$.watched')) AS watched
+    FROM events WHERE ${WHERE} AND name IN ('trailer_view', 'trailer_play', 'trailer_click', 'trailer_end') GROUP BY session LIMIT 20000`,
+  countries: `SELECT country, count(DISTINCT session) AS visits FROM events WHERE ${WHERE} AND ${GAME} GROUP BY country ORDER BY visits DESC LIMIT 15`,
   builds: `SELECT build, count(DISTINCT session) AS visits, count(DISTINCT CASE WHEN name = 'error' THEN session END) AS errorVisits,
       min(received_at) AS first, max(received_at) AS last
-    FROM events WHERE ${WHERE} GROUP BY build ORDER BY last DESC LIMIT 15`,
+    FROM events WHERE ${WHERE} AND ${GAME} GROUP BY build ORDER BY last DESC LIMIT 15`,
   // A bare column beside max() takes its value from the row holding the maximum: the latest stack.
   errors: `SELECT json_extract(props, '$.message') AS message, count(*) AS n, count(DISTINCT session) AS visits,
       group_concat(DISTINCT build) AS builds, max(received_at) AS last, json_extract(props, '$.stack') AS stack
@@ -201,6 +221,21 @@ function link(params: URLSearchParams, key: string, value: string, label: string
   next.set(key, value);
   const current = params.get(key) === value;
   return `<a href="?${esc(next)}"${current ? ' class="current" aria-current="true"' : ""}>${esc(label)}</a>`;
+}
+
+/** A visit's source, to group by: its `?ref=` tag, else the site the browser says sent it, else nothing known. */
+function sourceKey(row: Row): string {
+  return row.ref ? `ref:${row.ref}` : row.referrer ? `site:${row.referrer}` : "";
+}
+
+/** A source as the dashboard shows it, the ref tags linking to every figure for that tag. */
+function sourceLabel(key: string, params: URLSearchParams): string {
+  if (key.startsWith("ref:")) {
+    const only = new URLSearchParams(params);
+    only.set("ref", key.slice(4));
+    return `<a href="?${esc(only)}"><code>${esc(key.slice(4))}</code></a>`;
+  }
+  return key.startsWith("site:") ? `from ${esc(key.slice(5))}` : `<span class="muted">Direct or unknown</span>`;
 }
 
 function render(r: Results, params: URLSearchParams): string {
@@ -319,6 +354,7 @@ function render(r: Results, params: URLSearchParams): string {
       esc(kindLabels[String(row.kind)] ?? row.kind) + (row.campaign === null ? "" : ` ${esc(row.campaign)}`) + (row.mission ? `: ${esc(row.mission)}` : ""),
       num(row.touch) ? "Touch" : "Mouse",
       esc(row.country || "–"),
+      sourceLabel(sourceKey(row), params) + (row.via === "trailer" ? ` <span class="muted">via trailer</span>` : ""),
       row.seconds === null ? "–" : duration(num(row.seconds)),
       checklist && row.furthest !== null ? esc(STAGES[num(row.furthest)]?.[0]) : "–",
       played ? `${int(row.stations)} / ${int(row.trains)}` : "–",
@@ -327,6 +363,53 @@ function render(r: Results, params: URLSearchParams): string {
       played ? esc(GOALS[String(row.goal)] ?? "–") : "–",
     ];
   });
+
+  // Where visits came from, one row per source: the trailer page's funnel, then the game visits it and the rest brought.
+  type Tally = { views: number; played: number; watched: number[]; clicked: number; visits: number; viaTrailer: number; started: number; stations: number; fares: number; seconds: number[] };
+  const sources = new Map<string, Tally>();
+  const tally = (key: string): Tally => {
+    let t = sources.get(key);
+    if (!t) sources.set(key, (t = { views: 0, played: 0, watched: [], clicked: 0, visits: 0, viaTrailer: 0, started: 0, stations: 0, fares: 0, seconds: [] }));
+    return t;
+  };
+  for (const row of r.trailerViews) {
+    if (!num(row.viewed)) continue;
+    const t = tally(sourceKey(row));
+    t.views++;
+    if (num(row.played)) {
+      t.played++;
+      t.watched.push(num(row.watched));
+    }
+    if (num(row.clicked)) t.clicked++;
+  }
+  for (const row of r.sourceVisits) {
+    const t = tally(sourceKey(row));
+    t.visits++;
+    if (row.via === "trailer") t.viaTrailer++;
+    if (["new", "campaign", "mission"].includes(String(row.kind))) t.started++;
+    if (num(row.stations) > 0) t.stations++;
+    if (num(row.fare)) t.fares++;
+    if (row.seconds !== null) t.seconds.push(num(row.seconds));
+  }
+  const sourceRows = [...sources]
+    .sort(([a, x], [b, y]) => y.visits + y.views - (x.visits + x.views) || a.localeCompare(b))
+    .map(([key, t]) => {
+      const watched = medianOf(t.watched);
+      const time = medianOf(t.seconds);
+      return [
+        sourceLabel(key, params),
+        int(t.views),
+        `${int(t.played)} <span class="muted">${pct(t.played, t.views)}</span>`,
+        watched === null ? "–" : duration(watched),
+        `${int(t.clicked)} <span class="muted">${pct(t.clicked, t.views)}</span>`,
+        int(t.visits),
+        int(t.viaTrailer),
+        `${int(t.started)} <span class="muted">${pct(t.started, t.visits)}</span>`,
+        `${int(t.stations)} <span class="muted">${pct(t.stations, t.visits)}</span>`,
+        `${int(t.fares)} <span class="muted">${pct(t.fares, t.visits)}</span>`,
+        time === null ? "–" : duration(time),
+      ];
+    });
 
   const yearRows = r.years.map((row) => [esc(row.year), int(row.visits), dollars(row.profit), dollars(row.netWorth), int(row.riders)]);
 
@@ -393,6 +476,9 @@ function render(r: Results, params: URLSearchParams): string {
   const testerLinks = r.testers.length
     ? [link(params, "tester", "", "Everyone"), ...r.testers.map((row) => link(params, "tester", String(row.tester), `${row.tester} (${int(row.visits)})`))].join("")
     : "";
+  const refLinks = r.refs.length
+    ? [link(params, "ref", "", "Every source"), ...r.refs.map((row) => link(params, "ref", String(row.ref), `${row.ref} (${int(row.visits)})`))].join("")
+    : "";
   const everyVisit = new URLSearchParams(params);
   everyVisit.delete("visit");
   const visitNote = params.get("visit") ? `<p>Showing one visit, <code>${esc(params.get("visit"))}</code>: <a href="?${esc(everyVisit)}">show every visit</a></p>` : "";
@@ -447,7 +533,7 @@ details > table { margin: 4px 0 16px; }
 <main>
 <h1>Carnegie play statistics</h1>
 <p class="muted">${range} Visits are page loads; players who turned off Share play statistics, or whose browser asks not to be tracked, send nothing.</p>
-<nav class="filters"><div>${periodLinks}</div><div>${hostLinks}</div>${testerLinks ? `<div><span class="muted">Playtesters:</span> ${testerLinks}</div>` : ""}</nav>
+<nav class="filters"><div>${periodLinks}</div><div>${hostLinks}</div>${testerLinks ? `<div><span class="muted">Playtesters:</span> ${testerLinks}</div>` : ""}${refLinks ? `<div><span class="muted">Sources:</span> ${refLinks}</div>` : ""}</nav>
 ${visitNote}
 <div class="cards">${cards}</div>
 
@@ -462,13 +548,17 @@ ${logBlocks || '<p class="empty">Nothing yet.</p>'}`
     : ""
 }
 
+<h2>Where visits came from</h2>
+<p class="muted">By the <code>?ref=</code> tag on the link (<code>carnegiegame.com/trailer?ref=reddit-webgames</code>, or the game's own address), else the site the browser says sent the visitor; many apps send none. Trailer: page opened, trailer started, median time watched of those who started it, and Play pressed. Game: visits, those that came from the trailer's Play buttons, games started (a new map, campaign or mission), visits that built a station and that earned money, and the median time on the page. Tap a tag to see every figure for it.</p>
+${table(["Source", "Trailer views", "Watched", "Median watched", "Pressed Play", "Game visits", "Via trailer", "Started a game", "Built a station", "Earned money", "Median visit"], sourceRows)}
+
 <h2>How far players get</h2>
 <p class="muted">Every visit that started a new or campaign map (${int(games.length)}), by the steps of the checklist and beyond. “Of those before” is the share of visits that reached the step above and went on to this one; “Typical time” is the median time on the page when it happened; “Stopped here” counts the visits for which this was the furthest they got.</p>
 ${table(["Step", "Visits", "Of starts", "Of those before", "Typical time", "Stopped here", ""], games.length ? progressRows : [])}
 
 <h2>Recent visits</h2>
 <p class="muted">The latest 50 page loads, newest first, as their last heartbeat or leaving the page left them. Stations and trains are the player’s own.</p>
-${table(["Started (UTC)", "How", "Device", "Country", "Time on page", "Furthest step", "Stations / trains", "Towns linked", "Game day", "Goal"], recentRows)}
+${table(["Started (UTC)", "How", "Device", "Country", "Source", "Time on page", "Furthest step", "Stations / trains", "Towns linked", "Game day", "Goal"], recentRows)}
 
 <h2>Visits by day (UTC)</h2>
 <p>${legend}</p>
@@ -540,8 +630,8 @@ ${table(["Message", "Times", "Visits", "Builds", "Last seen"], errorRows, "No er
 /**
  * GET /admin: the play statistics in D1 (see functions/api/events.ts) and the problem reports
  * (functions/api/reports.ts), drawn as one page. `days` picks the period, `host` the site
- * (production by default, `all` for every host), `tester` one playtester and `visit` one visit,
- * either of which adds the visit log. The password check is in _middleware.ts.
+ * (production by default, `all` for every host), `ref` the visits one `?ref=` tag brought, `tester` one playtester
+ * and `visit` one visit, either of which adds the visit log. The password check is in _middleware.ts.
  */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const params = new URL(request.url).searchParams;
@@ -556,11 +646,14 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   params.set("tester", tester);
   if (visit) params.set("visit", visit);
   else params.delete("visit");
+  // `ref` narrows every figure to the visits a `?ref=` tag brought.
+  const ref = (params.get("ref") ?? "").trim().toLowerCase();
+  params.set("ref", ref);
   const since = days === "all" ? 0 : Date.now() - Number(days) * DAY_MS;
 
   const names = Object.keys(QUERIES) as (keyof typeof QUERIES)[];
   const results = await env.DB.batch<Row>(
-    names.map((name) => env.DB.prepare(QUERIES[name]).bind(...(name === "hosts" || name === "testers" ? [since] : [since, host, tester, visit]))),
+    names.map((name) => env.DB.prepare(QUERIES[name]).bind(...(name === "hosts" || name === "testers" || name === "refs" ? [since] : [since, host, tester, visit, ref]))),
   );
   const r = Object.fromEntries(names.map((name, i) => [name, results[i]!.results])) as Results;
 
