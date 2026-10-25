@@ -119,6 +119,7 @@ import { BREAKDOWN_MINUTES, OVERHAUL_SHARE, REPAIR_SHARE, ageYears, breakdownCha
 import { type MapEvent, endEvents, factoryOutput, rollEvent, townRiderFactor } from "./events";
 import { type TownRequest, acceptRequest, offerRequest, recordDelivery, settleRequests } from "./requests";
 import { type Milestone, checkMilestones, seedMilestones } from "./milestones";
+import { type Engine, engineLabel, formatMiles, isVeteran, issueEngine } from "./engines";
 import type { GrowthDay } from "./growthlog";
 import { type Arrivals, BUSINESSES, BUSINESS_REACH, type BusinessKind, LAND_PRICE, hourlyIncome, landValue, saleValue } from "./business";
 import { type RouteStep, type Seg, findClearing, findRoute, flip } from "./route";
@@ -681,6 +682,8 @@ export class World implements TrainWorld {
   nextPlotId = 1;
   nextRequestId = 1;
   nextEventId = 1;
+  /** Engine numbers, apart from train ids: a new model is a new engine (see engines.ts). */
+  nextEngineNo = 1;
 
   constructor(width: number, height: number, terrain?: Terrain[]) {
     this.width = width;
@@ -2718,8 +2721,11 @@ export class World implements TrainWorld {
     if (why) return fail(why);
     const train = this.trains.find((t) => t.id === trainId)!;
     train.model = model;
-    // A new train: no wear.
+    // A new train: no wear, and a new engine at its head.
     train.builtAt = this.time;
+    const old = train.engine;
+    issueEngine(this, train, train.lastTownId);
+    this.retireEngine(old);
     this.spend(cost.value);
     this.version++;
     return cost;
@@ -2747,11 +2753,17 @@ export class World implements TrainWorld {
   private placeTrain(station: Station, cars: number, kind: TrainKind, color: number, model: ModelId = this.defaultModel(kind)): Train {
     const train = createTrainAt(this.nextTrainId++, color, cars, kind, station.tiles, station.axis === "x" ? E : S, model);
     train.builtAt = this.time;
+    issueEngine(this, train, station.townId);
     // A train starts out as having last called where it was placed.
     train.lastTownId = station.townId;
     this.trains.push(train);
     this.version++;
     return train;
+  }
+
+  /** A Veteran engine leaving the line is seen off in the news. */
+  private retireEngine(engine: Engine): void {
+    if (isVeteran(engine)) this.announce(`${engineLabel(engine)} retires after ${formatMiles(engine.miles)} miles`, "info");
   }
 
   /** Removes a train, refunding part of what one like it costs this year. */
@@ -2760,6 +2772,7 @@ export class World implements TrainWorld {
     if (i < 0) return fail("No such train");
     if (this.trains[i]!.railway) return fail(`${this.trains[i]!.name} belongs to the railway`);
     const [train] = this.trains.splice(i, 1);
+    this.retireEngine(train!.engine);
     const refund = this.money === null ? 0 : this.trainResale(train!.cars, train!.model);
     this.spend(-refund);
     this.version++;

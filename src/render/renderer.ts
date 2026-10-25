@@ -14,6 +14,7 @@ import { minuteOfDay } from "../sim/time";
 import { USES } from "../sim/growth";
 import { TILE_H, TILE_W, fromView, project, setView, toScreen, toView, viewBox, viewDir, viewTurns } from "./iso";
 import { Effects, LABEL_FONT } from "./effects";
+import { BRASS, ENGINE_LOOKS, ENGINE_SLOT, type BoxFill, type EngineDetail, engineBoxes, engineFrame, engineWheels } from "./engines";
 
 export interface Overlay {
   hover: number | null;
@@ -45,6 +46,11 @@ const LABEL_LIFT = 64;
 /** Zoomed out beyond this, town names stop shrinking; beyond the second, station names are hidden. */
 const LABEL_ZOOM = 0.6;
 const STATION_LABEL_ZOOM = 0.3;
+/** Zoomed in this far, engines show their wheels, domes and cowcatchers and coaches their windows; out past the second, an engine is two plain boxes. */
+const ENGINE_DETAIL_ZOOM = 1.4;
+const ENGINE_SIMPLE_ZOOM = 0.7;
+/** Screen pixels round the view a train may be and still be drawn: its height, and a curve bowing out past its ends. */
+const TRAIN_CULL_MARGIN = 64;
 /** Tiles along each side of a block of the map, drawn and shown on its own. */
 const CHUNK = 16;
 /** Pixels the tallest thing on a tile (a city block, a chimney) may stand above it. */
@@ -350,13 +356,17 @@ export class Renderer {
     }
   }
 
+  /** The part of the map on screen, in world pixels, widened by `margin` screen pixels all round. */
+  private viewRect(margin = 0): { left: number; top: number; right: number; bottom: number } {
+    const scale = this.camera.scale.x || 1;
+    const left = -this.camera.x / scale - margin / scale;
+    const top = -this.camera.y / scale - margin / scale;
+    return { left, top, right: left + (window.innerWidth + 2 * margin) / scale, bottom: top + (window.innerHeight + 2 * margin) / scale };
+  }
+
   /** Shows only the blocks on screen, and draws a block's night picture the first time it is needed. */
   private cull(night: boolean): void {
-    const scale = this.camera.scale.x || 1;
-    const left = -this.camera.x / scale;
-    const top = -this.camera.y / scale;
-    const right = left + window.innerWidth / scale;
-    const bottom = top + window.innerHeight / scale;
+    const { left, top, right, bottom } = this.viewRect();
     for (const c of this.chunks) {
       const visible = c.maxX >= left && c.minX <= right && c.maxY >= top && c.minY <= bottom;
       c.ground.visible = visible;
@@ -405,7 +415,7 @@ export class Renderer {
     this.drawSignals();
     this.drawOverlay(overlay);
     const zoom = this.camera.scale.x || 1;
-    this.drawTrains(overlay.selectedTrainId);
+    this.drawTrains(overlay.selectedTrainId, zoom);
     this.effects.update(performance.now(), zoom);
     const grow = zoom < LABEL_ZOOM ? LABEL_ZOOM / zoom : 1;
     for (const label of this.townLabels) if (label.scale.x !== grow) label.scale.set(grow);
@@ -1275,53 +1285,150 @@ export class Renderer {
     label.position.set(at!.x + 10 / zoom, at!.y - (8 + lift) / zoom);
   }
 
-  private drawTrains(selectedId: number | null): void {
+  private drawTrains(selectedId: number | null, zoom: number): void {
     const g = this.trainLayer.clear();
     const { width } = this.world;
-    const cars: Array<{ depth: number; train: Train; corners: Pt[]; load: number; front: Pt; back: Pt }> = [];
+    const detail: EngineDetail = zoom >= ENGINE_DETAIL_ZOOM ? "full" : zoom >= ENGINE_SIMPLE_ZOOM ? "mid" : "simple";
+    const view = this.viewRect(TRAIN_CULL_MARGIN);
+    const depthOf = (p: Pt) => {
+      const v = toView(p.x, p.y);
+      return v.x + v.y;
+    };
+    // Each car, and each train's engine and tender, drawn back to front.
+    const items: Array<{ depth: number; train: Train; car: number }> = [];
     for (const train of this.world.trains) {
       if (train.status === "away") continue;
+      const length = train.cars * CAR_LENGTH;
+      const head = pointBehindHead(width, train, 0);
+      const tail = pointBehindHead(width, train, length);
+      const [a, b] = [toScreen(head.x, head.y), toScreen(tail.x, tail.y)];
+      if (Math.max(a.x, b.x) < view.left || Math.min(a.x, b.x) > view.right || Math.max(a.y, b.y) < view.top || Math.min(a.y, b.y) > view.bottom) continue;
+      items.push({ depth: 2 * (depthOf(head) + depthOf(pointBehindHead(width, train, ENGINE_SLOT))), train, car: -1 });
       for (let i = 0; i < train.cars; i++) {
-        const front = pointBehindHead(width, train, i * CAR_LENGTH + CAR_GAP / 2);
-        const back = pointBehindHead(width, train, (i + 1) * CAR_LENGTH - CAR_GAP / 2);
-        // A car in a tunnel is out of sight.
-        const mid = this.world.index(Math.floor((front.x + back.x) / 2), Math.floor((front.y + back.y) / 2));
-        if (mid >= 0 && this.world.terrain[mid] === "mountain") continue;
-        const len = Math.hypot(front.x - back.x, front.y - back.y) || 1;
-        const nx = (-(front.y - back.y) / len) * CAR_HALF_WIDTH;
-        const ny = ((front.x - back.x) / len) * CAR_HALF_WIDTH;
-        const corners = [
-          toScreen(front.x + nx, front.y + ny),
-          toScreen(front.x - nx, front.y - ny),
-          toScreen(back.x - nx, back.y - ny),
-          toScreen(back.x + nx, back.y + ny),
-        ];
-        const perWagon = Math.floor(MODELS[train.model].perCar * this.world.freightCarFactor());
-        const load = Math.min(perWagon, Math.max(0, train.cargo - i * perWagon));
-        const [vf, vb] = [toView(front.x, front.y), toView(back.x, back.y)];
-        cars.push({ depth: vf.x + vf.y + vb.x + vb.y, train, corners, load, front, back });
+        const [s0, s1] = this.carSpan(train, i);
+        items.push({ depth: 2 * (depthOf(pointBehindHead(width, train, s0)) + depthOf(pointBehindHead(width, train, s1))), train, car: i });
       }
     }
-    cars.sort((a, b) => a.depth - b.depth);
-    for (const { train, corners, load, front, back } of cars) {
-      const freight = train.kind === "freight";
-      const height = freight ? WAGON_HEIGHT : CAR_HEIGHT;
-      g.poly(corners).fill(shade(train.color, 0.55));
-      // Side walls: join each base edge to the raised top edge.
-      for (let k = 0; k < 4; k++) {
-        const a = corners[k]!;
-        const b = corners[(k + 1) % 4]!;
-        g.poly([a.x, a.y, b.x, b.y, b.x, b.y - height, a.x, a.y - height]).fill(shade(train.color, 0.7));
-      }
-      // Passenger cars have a roof; open wagons a floor, with their load on it as white cubes in a row.
-      const top = corners.map((c) => ({ x: c.x, y: c.y - height }));
-      g.poly(top).fill(freight ? shade(train.color, 0.35) : train.color);
-      if (train.id === selectedId) g.poly(top).stroke({ width: 2, color: 0xffffff });
-      const cubes = train.cargoKind === null ? 0 : Math.ceil(load / TONNES_PER_CUBE);
-      for (let j = 0; j < cubes; j++) {
-        const f = (j + 0.5) / cubes;
-        this.drawCube(g, front.x + (back.x - front.x) * f, front.y + (back.y - front.y) * f, height - 2, CARGO_COLORS[train.cargoKind!]);
-      }
+    items.sort((p, q) => p.depth - q.depth);
+    for (const { train, car } of items) {
+      if (car < 0) this.drawEngine(g, train, detail, train.id === selectedId);
+      else this.drawCar(g, train, car, detail === "full", train.id === selectedId);
+    }
+  }
+
+  /** Where car `i` runs, in tiles behind the head: the cars share what the engine leaves of the train's length. */
+  private carSpan(train: Train, i: number): [number, number] {
+    const each = (train.cars * CAR_LENGTH - ENGINE_SLOT) / train.cars;
+    return [ENGINE_SLOT + i * each + CAR_GAP / 2, ENGINE_SLOT + (i + 1) * each - CAR_GAP / 2];
+  }
+
+  /** Whether the stretch from s0 to s1 tiles behind the head is in a tunnel, out of sight. */
+  private inTunnel(train: Train, s0: number, s1: number): boolean {
+    const p = pointBehindHead(this.world.width, train, (s0 + s1) / 2);
+    const mid = this.world.index(Math.floor(p.x), Math.floor(p.y));
+    return mid >= 0 && this.world.terrain[mid] === "mountain";
+  }
+
+  /**
+   * A box along the track, from s0 to s1 tiles behind the head and `half` a tile either side of it,
+   * from z0 to z1 pixels up: only the walls facing the viewer, then the top. Returns its base corners,
+   * its top, and the near long side's base edge (for windows and wheels).
+   */
+  private boxAlong(g: Graphics, train: Train, s0: number, s1: number, half: number, z0: number, z1: number, top: number, side: number): { top: Pt[]; near: [Pt, Pt] } {
+    const { width } = this.world;
+    const front = pointBehindHead(width, train, s0);
+    const back = pointBehindHead(width, train, s1);
+    const len = Math.hypot(front.x - back.x, front.y - back.y) || 1;
+    const nx = (-(front.y - back.y) / len) * half;
+    const ny = ((front.x - back.x) / len) * half;
+    const base = [toScreen(front.x + nx, front.y + ny), toScreen(front.x - nx, front.y - ny), toScreen(back.x - nx, back.y - ny), toScreen(back.x + nx, back.y + ny)];
+    const cx = (base[0]!.x + base[1]!.x + base[2]!.x + base[3]!.x) / 4;
+    const cy = (base[0]!.y + base[1]!.y + base[2]!.y + base[3]!.y) / 4;
+    for (let k = 0; k < 4; k++) {
+      const a = base[k]!;
+      const b = base[(k + 1) % 4]!;
+      // The edge's outward normal on screen: a wall faces the viewer when it points down the screen.
+      let px = b.y - a.y;
+      let py = a.x - b.x;
+      if (px * ((a.x + b.x) / 2 - cx) + py * ((a.y + b.y) / 2 - cy) < 0) [px, py] = [-px, -py];
+      if (py <= 0) continue;
+      g.poly([a.x, a.y - z0, b.x, b.y - z0, b.x, b.y - z1, a.x, a.y - z1]).fill(side);
+    }
+    const topPts = base.map((c) => ({ x: c.x, y: c.y - z1 }));
+    g.poly(topPts).fill(top);
+    // The long sides are base[1]–base[2] and base[3]–base[0]; the nearer has the larger screen y.
+    const near: [Pt, Pt] = base[1]!.y + base[2]!.y > base[3]!.y + base[0]!.y ? [base[1]!, base[2]!] : [base[0]!, base[3]!];
+    return { top: topPts, near };
+  }
+
+  /** One car: a coach with its roof (and a row of windows, close up), or an open wagon with its load as cubes. */
+  private drawCar(g: Graphics, train: Train, i: number, close: boolean, selected: boolean): void {
+    const [s0, s1] = this.carSpan(train, i);
+    if (this.inTunnel(train, s0, s1)) return;
+    const { width } = this.world;
+    const freight = train.kind === "freight";
+    const height = freight ? WAGON_HEIGHT : CAR_HEIGHT;
+    const box = this.boxAlong(g, train, s0, s1, CAR_HALF_WIDTH, 0, height, freight ? shade(train.color, 0.35) : train.color, shade(train.color, 0.7));
+    if (selected) g.poly(box.top).stroke({ width: 2, color: 0xffffff });
+    if (!freight && close) {
+      const [a, b] = box.near;
+      const at = (f: number, z: number) => ({ x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f - z });
+      const w = [at(0.08, 4), at(0.92, 4), at(0.92, 5.5), at(0.08, 5.5)];
+      g.poly(w).fill({ color: 0xf2e6c4, alpha: 0.8 });
+    }
+    if (!freight || train.cargoKind === null) return;
+    const perWagon = Math.floor(MODELS[train.model].perCar * this.world.freightCarFactor());
+    const load = Math.min(perWagon, Math.max(0, train.cargo - i * perWagon));
+    // Spread over the wagon, as many in a row as fit without overlapping.
+    const cubes = Math.min(Math.ceil(load / TONNES_PER_CUBE), Math.max(1, Math.floor((s1 - s0) / 0.25)));
+    const front = pointBehindHead(width, train, s0);
+    const back = pointBehindHead(width, train, s1);
+    for (let j = 0; j < cubes; j++) {
+      const f = (j + 0.5) / cubes;
+      this.drawCube(g, front.x + (back.x - front.x) * f, front.y + (back.y - front.y) * f, height - 2, CARGO_COLORS[train.cargoKind]);
+    }
+  }
+
+  /**
+   * A train's engine and tender at its head, in its model's look (see engines.ts), cab and tender in
+   * the line's colour. The frame goes first; then the boxes from the far end of the engine to the
+   * near, each from the bottom up; the near side's wheels last.
+   */
+  private drawEngine(g: Graphics, train: Train, detail: EngineDetail, selected: boolean): void {
+    const { width } = this.world;
+    const look = ENGINE_LOOKS[train.model];
+    const colours: Record<BoxFill, number> = { boiler: look.boilerColor, line: train.color, frame: 0x2a2a2a, brass: BRASS, dark: 0x2a2a2a, red: 0x8a2b20 };
+    const depth = (s: number) => {
+      const p = pointBehindHead(width, train, s);
+      const v = toView(p.x, p.y);
+      return v.x + v.y;
+    };
+    const headNearer = depth(0) > depth(ENGINE_SLOT);
+    const order = headNearer ? ["tender", "cab", "boiler", "pilot"] : ["pilot", "boiler", "cab", "tender"];
+    const boxes = engineBoxes(train.model, detail).sort(
+      (a, b) => order.indexOf(a.part) - order.indexOf(b.part) || a.z0 - b.z0 || (headNearer ? b.s0 - a.s0 : a.s0 - b.s0),
+    );
+    if (detail !== "simple") {
+      const f = engineFrame();
+      if (!this.inTunnel(train, f.s0, f.s1)) this.boxAlong(g, train, f.s0, f.s1, f.half, f.z0, f.z1, 0x2a2a2a, 0x1f1f1f);
+    }
+    for (const b of boxes) {
+      if (this.inTunnel(train, b.s0, b.s1)) continue;
+      const fill = colours[b.fill];
+      const box = this.boxAlong(g, train, b.s0, b.s1, b.half, b.z0, b.z1, b.topFill ?? shade(fill, b.top ?? 1), shade(fill, 0.75));
+      if (selected && b.outline) g.poly(box.top).stroke({ width: 2, color: 0xffffff });
+    }
+    if (detail !== "full") return;
+    for (const w of engineWheels(train.model)) {
+      if (this.inTunnel(train, w.s, w.s)) continue;
+      const p = pointBehindHead(width, train, w.s);
+      const q = pointBehindHead(width, train, Math.min(w.s + 0.02, train.cars * CAR_LENGTH));
+      const len = Math.hypot(p.x - q.x, p.y - q.y) || 1;
+      const nx = (-(p.y - q.y) / len) * w.half;
+      const ny = ((p.x - q.x) / len) * w.half;
+      const [a, b] = [toScreen(p.x + nx, p.y + ny), toScreen(p.x - nx, p.y - ny)];
+      const c = a.y > b.y ? a : b;
+      g.circle(c.x, c.y - w.r, w.r).fill(0x1c1c1c);
     }
   }
 

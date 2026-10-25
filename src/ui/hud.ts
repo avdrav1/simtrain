@@ -68,6 +68,8 @@ import { trainLoad, trainState } from "./trainlist";
 import { MODELS, type ModelId, type TrainModel, isModelId, modelSummary, modelsOf } from "../sim/models";
 import { BUSINESSES, BUSINESS_KINDS, type BusinessKind, LAND_PRICE } from "../sim/business";
 import { type IconName, icon } from "./icons";
+import { engineHead, engineSvg } from "./engine";
+import { engineLabel } from "../sim/engines";
 import { buyersSection } from "./buyers";
 import { dwellNote, stopRole } from "./chain";
 import { factoryIssue, worksInputs } from "../sim/status";
@@ -254,6 +256,9 @@ export class Hud {
   private readonly modelSelect: HTMLSelectElement;
   /** What the model list was built for: kind and which models were on sale. */
   private modelsFor = "";
+  /** A picture of the model about to be bought, beside the model list, and what it shows. */
+  private readonly modelLook = el("span", { className: "model-look" });
+  private modelLookFor = "";
   private readonly clock: HTMLSpanElement;
   private readonly funds: HTMLButtonElement;
   /** The region's people, with how they changed in the last hour; its figure, so it is only rewritten on a change. */
@@ -455,6 +460,7 @@ export class Hud {
       this.turnButton,
       this.kindSelect,
       this.modelSelect,
+      this.modelLook,
       this.carsSelect,
     ]);
     this.undoButton = el("button", { className: "undo", onclick: () => controller.undo() }, [icon("undo"), el("span", { className: "label" }, ["Undo"])]);
@@ -2477,6 +2483,7 @@ export class Hud {
     this.carsSelect.hidden = this.ui.tool !== "train";
     this.kindSelect.hidden = this.ui.tool !== "train" || !freight;
     this.modelSelect.hidden = this.ui.tool !== "train";
+    this.modelLook.hidden = this.modelSelect.hidden;
     if (this.ui.tool === "train") this.syncModels();
     // A choice of rails only while iron and steel are both made.
     const railChoice = this.ui.tool === "track" && this.world.railsOnSale().length > 1;
@@ -3213,8 +3220,15 @@ export class Hud {
       { id: "tools", label: "Tools", content: tools },
     ], this.world.jam(train) ? "overview" : fresh ? "timetable" : undefined);
     this.overviewTab = tabbed[0]!.firstElementChild as HTMLButtonElement;
+    const head = engineHead(this.world, train);
+    const liveBeforeHead = this.live;
+    this.live = () => {
+      liveBeforeHead?.();
+      head.refresh();
+    };
     this.panel.append(
       el("button", { className: "link", onclick: () => this.controller.select({ kind: "trains", id: 0 }) }, ["← All trains"]),
+      head.element,
       el("h2", {}, [swatch, train.name, chip]),
       el("label", { className: "field" }, ["Name ", name]),
       colours,
@@ -4161,7 +4175,8 @@ export class Hud {
       if (now - last < 500) return;
       last = now;
       const trains = world.trains.filter((t) => !t.railway);
-      const ids = trains.map((t) => t.id).join(",");
+      // Rebuilt for a new model or colour too, as each row shows the engine's picture.
+      const ids = trains.map((t) => `${t.id}:${t.model}:${t.color}`).join(",");
       if (ids !== rowsFor) {
         rowsFor = ids;
         rows.clear();
@@ -4172,8 +4187,7 @@ export class Hud {
           sec.body.replaceChildren(
             sec.head,
             ...mine.map((train) => {
-              const swatch = el("span", { className: "swatch" });
-              swatch.style.background = `#${train.color.toString(16).padStart(6, "0")}`;
+              const look = engineSvg(train.model, train.color, 30);
               const cells = {
                 route: el("div", { className: "route" }),
                 state: el("span"),
@@ -4185,7 +4199,7 @@ export class Hud {
               rows.set(train.id, cells);
               return el("tr", {
                 className: "line-row",
-                title: "Open it and find it on the map",
+                title: `${engineLabel(train.engine)} · ${MODELS[train.model].name} · Open it and find it on the map`,
                 onclick: () => {
                   // Look at the middle of the train, then open its panel.
                   const at = pointBehindHead(world.width, train, (train.cars * CAR_LENGTH) / 2);
@@ -4193,7 +4207,7 @@ export class Hud {
                   this.controller.select({ kind: "train", id: train.id });
                 },
               }, [
-                el("td", {}, [el("div", { className: "line-name" }, [swatch, ` ${train.name}`]), cells.route]),
+                el("td", {}, [el("div", { className: "line-name" }, [look, train.name]), cells.route]),
                 el("td", {}, [cells.state, cells.where]),
                 el("td", {}, [cells.load, cells.cargo]),
                 ...(money ? [cells.profit] : []),
@@ -4251,6 +4265,13 @@ export class Hud {
     }
     if (!this.world.modelOnSale(this.ui.models[kind])) this.ui.models[kind] = this.world.defaultModel(kind);
     if (this.modelSelect.value !== this.ui.models[kind]) this.modelSelect.value = this.ui.models[kind];
+    // Painted in the colour the next train will get.
+    const color = TRAIN_COLORS[(this.world.nextTrainId - 1) % TRAIN_COLORS.length]!;
+    const look = `${this.ui.models[kind]}:${color}`;
+    if (look !== this.modelLookFor) {
+      this.modelLookFor = look;
+      this.modelLook.replaceChildren(engineSvg(this.ui.models[kind], color, 60));
+    }
   }
 
   /** Change a train to another model of its kind, while it stands at a platform, for the difference in price. */
@@ -4265,6 +4286,10 @@ export class Hud {
       ),
     );
     pick.value = others.find((m) => this.world.modelOnSale(m.id))?.id ?? "";
+    // The engine it would get.
+    const look = el("span", { className: "model-look" });
+    const showLook = () => look.replaceChildren(...(isModelId(pick.value) ? [engineSvg(pick.value, train.color, 60)] : []));
+    showLook();
     const go = el("button", {
       onclick: () => {
         const result = this.world.changeModel(train.id, pick.value as ModelId);
@@ -4291,11 +4316,14 @@ export class Hud {
       price.textContent = !cost.ok ? cost.reason : this.world.money === null ? "" : cost.value >= 0 ? `costs ${formatMoney(cost.value)}` : `${formatMoney(-cost.value)} back`;
       go.disabled = !cost.ok;
     };
-    pick.onchange = refresh;
+    pick.onchange = () => {
+      showLook();
+      refresh();
+    };
     // Whether it may change depends on where it is, so keep the price line current.
     const timer = setInterval(() => (pick.isConnected ? refresh() : clearInterval(timer)), 500);
     refresh();
-    return others.length === 0 ? el("span") : el("div", { className: "model-change" }, [pick, go, price]);
+    return others.length === 0 ? el("span") : el("div", { className: "model-change" }, [look, pick, go, price]);
   }
 
   /** A train's stops in order, with repeats squeezed out: "Ashford ⇄ Brookvale ⇄ Cedar Hill". */

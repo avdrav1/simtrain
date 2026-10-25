@@ -106,6 +106,77 @@ describe("save and load", () => {
   });
 });
 
+describe("engines in saves", () => {
+  it("keep their numbers, names and miles", () => {
+    const original = busyWorld();
+    run(original, 90);
+    const restored = reload(original);
+    expect(restored.trains.map((t) => t.engine)).toEqual(original.trains.map((t) => t.engine));
+    expect(restored.trains.every((t) => t.engine.miles >= 0 && t.engine.no > 0 && t.engine.name !== "")).toBe(true);
+    expect(original.trains.some((t) => t.engine.miles > 0)).toBe(true);
+    expect(restored.nextEngineNo).toBe(original.nextEngineNo);
+  });
+
+  it("are given to trains in games saved before them, from 0 miles", () => {
+    const original = busyWorld();
+    run(original, 90);
+    const data = JSON.parse(JSON.stringify(serializeWorld(original)));
+    delete data.nextEngineNo;
+    for (const t of data.trains) delete t.engine;
+    const restored = unwrap(deserializeWorld(data));
+    for (const t of restored.trains) {
+      expect(t.engine.no).toBe(t.id);
+      expect(t.engine.miles).toBe(0);
+      expect(t.engine.since).toBe(t.builtAt);
+      expect(t.engine.home).toBe(t.lastTownId);
+      expect(t.engine.name).not.toBe("");
+    }
+    expect(restored.nextEngineNo).toBe(restored.nextTrainId);
+    // Named the same way every time the save is opened.
+    expect(unwrap(deserializeWorld(data)).trains.map((t) => t.engine.name)).toEqual(restored.trains.map((t) => t.engine.name));
+  });
+
+  // Engine bookkeeping must never change how a game plays out: runs, daily scores and the campaign's reference plays depend on it.
+  it("change nothing else in a game, whatever their miles", () => {
+    const plain = busyWorld();
+    const veteran = busyWorld();
+    for (const t of veteran.trains) t.engine.miles = 1_000_000;
+    run(plain, 600);
+    run(veteran, 600);
+    const strip = (w: World) => {
+      const data = serializeWorld(w);
+      return { ...data, milestones: null, news: undefined, trains: data.trains.map(({ engine: _, ...t }) => t) };
+    };
+    expect(strip(veteran)).toEqual(strip(plain));
+  });
+
+  it("are put right, not refused, when two share a number", () => {
+    const data = JSON.parse(JSON.stringify(serializeWorld(busyWorld())));
+    for (const t of data.trains) t.engine.no = 3;
+    const restored = unwrap(deserializeWorld(data));
+    const numbers = restored.trains.map((t) => t.engine.no);
+    expect(new Set(numbers).size).toBe(numbers.length);
+    expect(restored.nextEngineNo).toBeGreaterThan(Math.max(...numbers));
+  });
+
+  it("never give a repeated number to one already retired", () => {
+    const data = JSON.parse(JSON.stringify(serializeWorld(busyWorld())));
+    expect(data.trains.length).toBeGreaterThanOrEqual(2);
+    const live: number[] = data.trains.map((t: { engine: { no: number } }) => t.engine.no);
+    // Engines numbered above every live one have been sold or replaced since.
+    const issued = Math.max(...live) + 5;
+    data.nextEngineNo = issued;
+    data.trains[1].engine.no = data.trains[0].engine.no;
+    const restored = unwrap(deserializeWorld(data));
+    const numbers = restored.trains.map((t) => t.engine.no);
+    expect(new Set(numbers).size).toBe(numbers.length);
+    const pair = restored.trains.filter((t) => t.id === data.trains[0].id || t.id === data.trains[1].id);
+    const renumbered = pair.find((t) => t.engine.no !== data.trains[0].engine.no)!;
+    expect(renumbered.engine.no).toBeGreaterThanOrEqual(issued);
+    expect(restored.nextEngineNo).toBe(renumbered.engine.no + 1);
+  });
+});
+
 describe("refusing bad saves", () => {
   const good = () => serializeWorld(busyWorld());
 

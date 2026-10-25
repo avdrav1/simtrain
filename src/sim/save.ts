@@ -10,7 +10,8 @@ import type { RouteStep, Seg } from "./route";
 import type { Terrain } from "./terrain";
 import { FIRST_START_YEAR, LAST_START_YEAR } from "./time";
 import { MAX_CARS, type Train, cargoCapacity } from "./train";
-import { QUOTA_KINDS, type Result, STATION_LENGTH, type Station, World, axisOf, yardSides } from "./world";
+import { nameEngine } from "./engines";
+import { NAME_MAX, QUOTA_KINDS, type Result, STATION_LENGTH, type Station, World, axisOf, yardSides } from "./world";
 
 /**
  * Save files are plain JSON. `version` changes whenever the shape does; older versions are refused
@@ -190,6 +191,8 @@ const saveSchema = z.object({
     )
     .default([]),
   nextEventId: z.number().int().positive().default(1),
+  // Missing from games saved before engines had numbers: numbered from the trains' ids.
+  nextEngineNo: z.number().int().positive().optional(),
   events: z
     .array(
       z.object({
@@ -333,6 +336,16 @@ const saveSchema = z.object({
       // Missing from games saved before trains wore out: they count as new when loaded.
       builtAt: minutes.optional(),
       brokenUntil: minutes.nullable().default(null),
+      // Missing from games saved before engines had numbers and names: each gets one, with no miles yet.
+      engine: z
+        .object({
+          no: z.number().int().positive(),
+          name: z.string().min(1).max(NAME_MAX),
+          since: minutes,
+          home: z.number().int().positive().nullable(),
+          miles: z.number().min(0),
+        })
+        .optional(),
     }),
   ),
 });
@@ -394,6 +407,7 @@ export function serializeWorld(world: World): SaveData {
     nextRequestId: world.nextRequestId,
     requests: world.requests.map((r) => ({ ...r })),
     nextEventId: world.nextEventId,
+    nextEngineNo: world.nextEngineNo,
     events: world.events.map((e) => ({ ...e })),
     milestones: world.milestones ? world.milestones.map((m) => ({ ...m })) : null,
     growth: world.growth.map((g) => ({ day: g.day, changes: [...g.changes] })),
@@ -482,6 +496,7 @@ export function serializeWorld(world: World): SaveData {
       railway: t.railway,
       builtAt: t.builtAt,
       brokenUntil: t.brokenUntil,
+      engine: { ...t.engine },
     })),
   };
 }
@@ -674,6 +689,8 @@ export function deserializeWorld(json: unknown): Result<World> {
       railway: t.railway,
       builtAt: t.builtAt ?? data.time,
       brokenUntil: t.brokenUntil,
+      // Given one below if the save has none.
+      engine: t.engine ? { ...t.engine } : { no: 0, name: "", since: 0, home: null, miles: 0 },
     };
     world.trains.push(train);
   }
@@ -763,6 +780,29 @@ export function deserializeWorld(json: unknown): Result<World> {
   }
   world.nextStationId = data.nextStationId;
   world.nextTrainId = data.nextTrainId;
+  restoreEngines(world, data);
   world.version++;
   return { ok: true, value: world };
+}
+
+/**
+ * Engines are flavour, so an odd one is put right rather than refused: a train saved without one gets
+ * one numbered by its id, built when the train was, and an engine whose number repeats an earlier
+ * one's gets a number above all the others.
+ */
+function restoreEngines(world: World, data: SaveData): void {
+  const byId = [...world.trains].sort((a, b) => a.id - b.id);
+  for (const t of byId) {
+    if (t.engine.no > 0) continue;
+    t.engine = { no: t.id, name: nameEngine(world, t.id, t.lastTownId), since: t.builtAt, home: t.lastTownId, miles: 0 };
+  }
+  // Fresh numbers come from above every number ever issued, not just the live ones, so a repeat never
+  // takes a retired engine's number (and with it that engine's Veteran milestone).
+  let next = Math.max(data.nextEngineNo ?? data.nextTrainId, 1, ...world.trains.map((t) => t.engine.no + 1));
+  const seen = new Set<number>();
+  for (const t of byId) {
+    if (seen.has(t.engine.no)) t.engine.no = next++;
+    seen.add(t.engine.no);
+  }
+  world.nextEngineNo = next;
 }
