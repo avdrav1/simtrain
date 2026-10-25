@@ -158,6 +158,23 @@ describe("engines in saves", () => {
     expect(new Set(numbers).size).toBe(numbers.length);
     expect(restored.nextEngineNo).toBeGreaterThan(Math.max(...numbers));
   });
+
+  it("never give a repeated number to one already retired", () => {
+    const data = JSON.parse(JSON.stringify(serializeWorld(busyWorld())));
+    expect(data.trains.length).toBeGreaterThanOrEqual(2);
+    const live: number[] = data.trains.map((t: { engine: { no: number } }) => t.engine.no);
+    // Engines numbered above every live one have been sold or replaced since.
+    const issued = Math.max(...live) + 5;
+    data.nextEngineNo = issued;
+    data.trains[1].engine.no = data.trains[0].engine.no;
+    const restored = unwrap(deserializeWorld(data));
+    const numbers = restored.trains.map((t) => t.engine.no);
+    expect(new Set(numbers).size).toBe(numbers.length);
+    const pair = restored.trains.filter((t) => t.id === data.trains[0].id || t.id === data.trains[1].id);
+    const renumbered = pair.find((t) => t.engine.no !== data.trains[0].engine.no)!;
+    expect(renumbered.engine.no).toBeGreaterThanOrEqual(issued);
+    expect(restored.nextEngineNo).toBe(renumbered.engine.no + 1);
+  });
 });
 
 describe("refusing bad saves", () => {

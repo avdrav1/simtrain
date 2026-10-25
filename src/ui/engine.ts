@@ -15,18 +15,50 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
   return node;
 }
 
+/** The panels' glass behind a picture (`--surface`, near black), and the outline drawn round dark parts so they read on it. */
+export const PANEL_BG = 0x12191f;
+export const ENGINE_OUTLINE = 0x8a8f96;
+/** Parts with less contrast than this against the panel get the outline. */
+const OUTLINE_BELOW = 2.5;
+
+function luminance(color: number): number {
+  const lin = (c: number) => {
+    const v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * lin((color >> 16) & 255) + 0.7152 * lin((color >> 8) & 255) + 0.0722 * lin(color & 255);
+}
+
+/** WCAG contrast ratio between two colours. */
+export function contrast(a: number, b: number): number {
+  const la = luminance(a);
+  const lb = luminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+/**
+ * How `model`'s picture is painted, in order: first an outline layer (the dark parts again, stroked
+ * light), so the black engines' boilers and frames keep an edge on the dark panel, then every part.
+ */
+export function enginePaint(model: ModelId, color: number): Array<{ part: ProfilePart; fill: number; outline: boolean }> {
+  const look = ENGINE_LOOKS[model];
+  const fills: Record<ProfilePart["fill"], number> = {
+    boiler: look.boilerColor,
+    line: color,
+    dark: 0x2a2a2a,
+    brass: BRASS,
+    coal: 0x222222,
+    red: 0x8a2b20,
+    wheel: 0x1c1c1c,
+  };
+  const parts = engineProfile(model).map((part) => ({ part, fill: fills[part.fill], outline: false }));
+  // Wheels carry their own rim.
+  const halo = parts.filter((p) => p.part.kind !== "circle" && contrast(p.fill, PANEL_BG) < OUTLINE_BELOW).map((p) => ({ ...p, outline: true }));
+  return [...halo, ...parts];
+}
+
 /** A picture of `model`'s engine and tender side on, painted in line colour `color`, `width` pixels wide. */
 export function engineSvg(model: ModelId, color: number, width: number): SVGSVGElement {
-  const look = ENGINE_LOOKS[model];
-  const fills: Record<ProfilePart["fill"], string> = {
-    boiler: hex(look.boilerColor),
-    line: hex(color),
-    dark: "#2a2a2a",
-    brass: hex(BRASS),
-    coal: "#222222",
-    red: "#8a2b20",
-    wheel: "#1c1c1c",
-  };
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("viewBox", "0 0 100 40");
   svg.setAttribute("width", String(width));
@@ -34,7 +66,7 @@ export function engineSvg(model: ModelId, color: number, width: number): SVGSVGE
   svg.setAttribute("class", "engine-look");
   svg.setAttribute("role", "img");
   svg.setAttribute("aria-label", MODELS[model].name);
-  for (const part of engineProfile(model)) {
+  for (const { part, fill, outline } of enginePaint(model, color)) {
     let shape: SVGElement;
     if (part.kind === "rect") {
       shape = document.createElementNS(SVG_NS, "rect");
@@ -43,13 +75,20 @@ export function engineSvg(model: ModelId, color: number, width: number): SVGSVGE
       shape = document.createElementNS(SVG_NS, "circle");
       for (const [k, v] of [["cx", part.cx], ["cy", part.cy], ["r", part.r]] as const) shape.setAttribute(k, String(v));
       // A rim, so the wheels read on a dark panel.
-      shape.setAttribute("stroke", "#8a8f96");
+      shape.setAttribute("stroke", hex(ENGINE_OUTLINE));
       shape.setAttribute("stroke-width", "0.8");
     } else {
       shape = document.createElementNS(SVG_NS, "polygon");
       shape.setAttribute("points", part.points.join(" "));
     }
-    shape.setAttribute("fill", fills[part.fill]);
+    if (outline) {
+      // Two screen pixels wide at any size, half of it hidden under the part drawn over it: a one-pixel edge.
+      shape.setAttribute("stroke", hex(ENGINE_OUTLINE));
+      shape.setAttribute("stroke-width", "2");
+      shape.setAttribute("stroke-linejoin", "round");
+      shape.setAttribute("vector-effect", "non-scaling-stroke");
+    }
+    shape.setAttribute("fill", hex(fill));
     svg.append(shape);
   }
   return svg;

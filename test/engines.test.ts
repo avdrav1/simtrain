@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ENGINE_LOOKS, ENGINE_SLOT, engineBoxes, engineProfile, engineWheels, wheelGroups } from "../src/render/engines";
+import { BLACK, ENGINE_LOOKS, ENGINE_SLOT, engineBoxes, engineProfile, engineWheels, wheelGroups } from "../src/render/engines";
+import { ENGINE_OUTLINE, PANEL_BG, contrast, enginePaint } from "../src/ui/engine";
 import { ENGINE_NAMES, VETERAN_MILES, engineLabel, issueEngine, nameEngine } from "../src/sim/engines";
 import { MODELS, type ModelId } from "../src/sim/models";
 import { serializeWorld } from "../src/sim/save";
@@ -79,6 +80,20 @@ describe("engine looks", () => {
         expect(x1, `${id} part`).toBeLessThanOrEqual(100);
         expect(y1, `${id} part`).toBeLessThanOrEqual(40);
       }
+    }
+  });
+
+  it("keep an edge in their pictures on the dark panel, the black engines included", () => {
+    expect(contrast(ENGINE_OUTLINE, PANEL_BG)).toBeGreaterThanOrEqual(3);
+    for (const id of IDS) {
+      const paint = enginePaint(id, 0xe07b39);
+      const outlined = paint.filter((p) => p.outline);
+      // Every dark part (bar wheels, which have a rim) is drawn first with a light outline.
+      for (const p of paint.filter((q) => !q.outline && q.part.kind !== "circle" && contrast(q.fill, PANEL_BG) < 2.5)) {
+        expect(outlined.some((o) => o.part === p.part), `${id} ${p.part.fill}`).toBe(true);
+      }
+      expect(paint.findIndex((p) => !p.outline)).toBe(outlined.length);
+      if (ENGINE_LOOKS[id].boilerColor === BLACK) expect(outlined.some((o) => o.part.fill === "boiler"), id).toBe(true);
     }
   });
 

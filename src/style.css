@@ -2864,8 +2864,3 @@ button.turn {
 #hud.phone .engine-miles {
   display: none;
 }
-
-#hud.phone .model-look svg {
-  width: 44px;
-  height: 18px;
-}

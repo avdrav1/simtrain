@@ -796,11 +796,13 @@ function restoreEngines(world: World, data: SaveData): void {
     if (t.engine.no > 0) continue;
     t.engine = { no: t.id, name: nameEngine(world, t.id, t.lastTownId), since: t.builtAt, home: t.lastTownId, miles: 0 };
   }
-  const top = () => Math.max(0, ...world.trains.map((t) => t.engine.no));
+  // Fresh numbers come from above every number ever issued, not just the live ones, so a repeat never
+  // takes a retired engine's number (and with it that engine's Veteran milestone).
+  let next = Math.max(data.nextEngineNo ?? data.nextTrainId, 1, ...world.trains.map((t) => t.engine.no + 1));
   const seen = new Set<number>();
   for (const t of byId) {
-    if (seen.has(t.engine.no)) t.engine.no = top() + 1;
+    if (seen.has(t.engine.no)) t.engine.no = next++;
     seen.add(t.engine.no);
   }
-  world.nextEngineNo = Math.max(data.nextEngineNo ?? data.nextTrainId, top() + 1);
+  world.nextEngineNo = next;
 }
