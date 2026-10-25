@@ -27,6 +27,7 @@ import {
   wornIron,
 } from "../src/sim/era";
 import { emptyStock } from "../src/sim/industry";
+import { inBusiness } from "../src/sim/requests";
 import { PANICS, steelRailPrice } from "../src/sim/history";
 import type { ModelId } from "../src/sim/models";
 import { createRun } from "../src/sim/run";
@@ -108,6 +109,16 @@ describe("era beats come", () => {
     // The same company in business gets the 1873 panic.
     const open = company();
     expect(midnights(open, 2, 9).map((b) => b.name)).toEqual(["The Panic of 1873"]);
+  });
+
+  it("never in a showcase, which is for watching, though one with money is in business", () => {
+    // A showcase is the game with no goal, its year's targets set from the start.
+    const showcase = company();
+    showcase.goal = null;
+    showcase.yearTargets = { year: 1873, netWorth: 6_000_000, riders: 1_000 };
+    expect(inBusiness(showcase)).toBe(true);
+    expect(midnights(showcase, 2, 40)).toEqual([]);
+    expect(showcase.era.since).toBeNull();
   });
 
   it("not in the first days in business, one a midnight, none while a card waits, and none soon after another", () => {
@@ -255,6 +266,15 @@ describe("a panic", () => {
     expect(ride.riders).toBe(1);
     expect(cut.riders).toBe(RETRENCH_RIDERS);
     expect(Math.abs(cut.charged - ride.charged * RETRENCH_UPKEEP)).toBeLessThanOrEqual(1);
+  });
+
+  it("the card says cut back spares commuters, so the fares it costs are at most its estimate", () => {
+    const world = company();
+    const beat = midnights(world, 2, 9)[0]!;
+    world.ledger.yesterday.fares = 10_000;
+    const cut = choiceOptions(world, beat).find((o) => o.choice === "cut")!;
+    expect(cut.effect).toContain("not counting commuters");
+    expect(cut.effect).toContain(`up to $${(10_000 * PANIC_FARES * (1 - RETRENCH_RIDERS)).toLocaleString("en-US")} fewer fares`);
   });
 
   it("cut back saves on all six months' upkeep, the last included, and not after", () => {
