@@ -14,6 +14,7 @@ import { minuteOfDay } from "../sim/time";
 import { USES } from "../sim/growth";
 import { TILE_H, TILE_W, fromView, project, setView, toScreen, toView, viewBox, viewDir, viewTurns } from "./iso";
 import { Effects, LABEL_FONT } from "./effects";
+import { wornIron } from "../sim/era";
 
 export interface Overlay {
   hover: number | null;
@@ -106,6 +107,8 @@ const BRIDGE_EDGE = 0x55402b;
 const BRIDGE_PIER = 0x8d8a84;
 const SLEEPER = 0x5a4636;
 const RAIL = 0xd4d7dc;
+/** Worn iron rails. */
+const RUST_RAIL = 0xb5653a;
 /** The railway's main line: dark cinder ballast edged in the grey of the railway's own trains, and darker sleepers, so it reads apart from the player's track. */
 const MAIN_LINE_BALLAST = 0x4c4743;
 const MAIN_LINE_EDGE = 0x8a96a3;
@@ -244,6 +247,8 @@ export class Renderer {
   });
   private drawnVersion = -1;
   private drawnBuildings = -1;
+  /** World.wornCount the track was drawn for: rust shows as iron wears. */
+  private drawnWorn = 0;
   /** The selection changed: only the stations, which show the selected one, need drawing again. */
   private selectionDirty = false;
   /** Town names (and their people) keep a readable size however far out the map is zoomed; station names hide when far out. */
@@ -382,7 +387,8 @@ export class Renderer {
       this.season = season;
       this.invalidate();
     }
-    if (this.drawnVersion !== this.world.version) {
+    if (this.drawnVersion !== this.world.version || this.drawnWorn !== this.world.wornCount) {
+      this.drawnWorn = this.world.wornCount;
       this.drawGround();
       this.drawObjects();
       this.drawStations(overlay.selectedStationId);
@@ -1058,12 +1064,17 @@ export class Renderer {
       g.stroke({ width: 2.5, color: main ? MAIN_LINE_SLEEPER : SLEEPER });
     }
 
-    for (const side of [1, -1]) {
-      for (const { pts } of samples) {
-        polyline(pts.map(({ p, n }) => ({ x: p.x + n.x * RAIL_OFFSET * side, y: p.y + n.y * RAIL_OFFSET * side })));
+    // Worn iron, once the steel rails card has come, rusts until it is relaid (see sim/era.ts).
+    const worn = new Set(wornIron(this.world));
+    for (const rust of [false, true]) {
+      for (const side of [1, -1]) {
+        for (const { piece, pts } of samples) {
+          if (worn.has(piece.tile) !== rust) continue;
+          polyline(pts.map(({ p, n }) => ({ x: p.x + n.x * RAIL_OFFSET * side, y: p.y + n.y * RAIL_OFFSET * side })));
+        }
       }
+      g.stroke({ width: 1.5, color: rust ? RUST_RAIL : RAIL });
     }
-    g.stroke({ width: 1.5, color: RAIL });
 
     for (const { piece, pts } of samples) {
       if (piece.to >= 1) continue;

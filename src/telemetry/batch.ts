@@ -41,6 +41,8 @@ export const EVENT_NAMES = [
   "trailer_click",
   /** The trailer page was left, and how much had been watched. */
   "trailer_end",
+  /** An era card (a panic, a new engine, steel rails) was answered, by the player or by default. */
+  "era_beat",
 ] as const;
 
 export type EventName = (typeof EVENT_NAMES)[number];

@@ -59,7 +59,9 @@ import {
   operatingProfit,
   serviceOf,
 } from "../sim/economy";
-import { TECH, priceLevel, worksEra } from "../sim/history";
+import { PANICS, TECH, priceLevel, worksEra } from "../sim/history";
+import { CHOICE_NAME, type EraBeat, PANIC_DAYS, PANIC_FARES, PANIC_FREIGHT, TRADE_IN_DAYS, TRADE_IN_REFUND, WORN_IRON_EXTRA, pendingBeat } from "../sim/era";
+import { EraChip, beatCard, eraRecap, eraSection, onTradeIn, tradeInButton } from "./era";
 import { MAP_SIZES, type MapSize, buildFirstLine, cheapestLink, suggestedStationTile } from "../sim/scenario";
 import { Coach, SPOT_RADIUS, type Target, type TourStop } from "./coach";
 import { Replay, hasGrowth } from "./replay";
@@ -333,6 +335,11 @@ export class Hud {
   /** Warns as the money heads for bankruptcy; an in-the-red warning waits here while another card is open. */
   private readonly fundsWatch: FundsWatch;
   private fundsPending: FundsWarning | null = null;
+  /** By the clock: what history has in force (a panic, a trade-in offer, worn iron), tapped for the details. */
+  private readonly eraChip: EraChip;
+  /** The era card waiting when last looked, and the cards answered here, so one taken by default is counted as such. */
+  private seenPending: number | null = null;
+  private readonly eraChosen = new Set<number>();
   /** The tab last picked in each kind of panel. */
   private readonly panelTabs = new Map<string, string>();
   /** The tool picked last frame, to notice a tool being picked for the first time. */
@@ -487,7 +494,8 @@ export class Hud {
         : "Towns connected, and time left before the deadline: tap to show or hide the goal checklist",
       onclick: () => this.foldGuide(!this.guideFolded),
     });
-    time.append(this.clock);
+    this.eraChip = new EraChip(() => this.showEraRecap());
+    time.append(this.clock, this.eraChip.button);
     company.append(this.peopleChip, this.funds, this.goalChip);
 
     const fileInput = (this.fileInput = el("input", {
@@ -848,8 +856,9 @@ export class Hud {
   private businessLists(): { nodes: HTMLElement[]; live: () => void } {
     const world = this.world;
     if (!inBusiness(world)) return { nodes: [], live: () => {} };
-    const nodes: HTMLElement[] = [el("div", { className: "guide-head sub" }, [el("strong", {}, ["Contracts"])])];
-    const rows: Array<() => void> = [];
+    const era = eraSection(world, this.controller);
+    const nodes: HTMLElement[] = [...era.nodes, el("div", { className: "guide-head sub" }, [el("strong", {}, ["Contracts"])])];
+    const rows: Array<() => void> = [era.live];
     if (world.requests.length === 0) {
       nodes.push(el("p", { className: "guide-note" }, ["None on offer. Now and then a town offers a contract, with a bonus for doing it in time."]));
     } else {
@@ -1439,6 +1448,9 @@ export class Hud {
           `Once the towns are linked (or from the start in a showcase with money), towns offer contracts now and then: Timber or Stone delivered, a passenger line to another town, or more of their people taking the train. Each shows in the checklist with its bonus, how long you'd have, and what you'd forfeit if you missed it; press Accept before the month is out, or let it lapse at no cost. Do an accepted contract in time for the bonus and a better rating in that town; miss it and you pay ${CONTRACT_FORFEIT * 100}% of the bonus, and the town thinks less of your railway.`,
           `Things happen on the map too. A town's fair sends out twice the riders for a day. Where a town's service isn't Good, a rival coach company may move in and take ${Math.round((1 - COACH_RIDERS) * 100)}% of its riders until its service is Good. A factory may work double shifts or stop work for a while, a new factory may open, and once the game is well on an old one may run out and close for good. The checklist shows what is going on.`,
         ]),
+        more("Eras", [
+          `Once you're in business, history pushes back every few game years, each time with a card and a choice. A panic cuts freight pay by ${Math.round((1 - PANIC_FREIGHT) * 100)}% and fares by ${Math.round((1 - PANIC_FARES) * 100)}% for ${PANIC_DAYS} months: ride it out, or cut back (lower upkeep, fewer riders), and this year's net worth target comes down to match. A new engine that hauls much more than yours opens a trade-in offer: for ${TRADE_IN_DAYS} months old engines fetch ${Math.round(TRADE_IN_REFUND * 100)}% of their price, not half. Once steel rails are on sale, iron track two years old wears and costs ${WORN_IRON_EXTRA + 1} times the upkeep until it is relaid: relay it in steel now, or wait for steel to get cheaper. The chip by the clock shows what is on, and the checklist's This era rows have the buttons. Not in runs.`,
+        ]),
         more("Map sizes and getting around", [
           "A Sandbox game in New game… comes in Small, Normal, Large and Huge: from 3 towns to 12, with longer to link them up on a bigger map. On a big map the overview in the corner shows all of it: tap or drag on it to look somewhere else, pick a town to go straight there, or press Whole map to zoom right out. It steps aside while a panel is open. Turn it on or off under Settings in the Game menu.",
         ]),
@@ -1458,6 +1470,7 @@ export class Hud {
     const entries = [
       ...TECH.map((t) => ({ at: t.at, text: t.text })),
       ...Object.values(MODELS).map((m) => ({ at: m.onSale, text: `The ${m.name} goes on sale: ${m.blurb}.` })),
+      ...PANICS.map(([year, month, flavour]) => ({ at: [year, month] as const, text: `The Panic of ${year}: ${flavour}` })),
     ].sort((a, b) => a.at[0] - b.at[0] || a.at[1] - b.at[1]);
     return el("details", {}, [
       el("summary", {}, ["History"]),
@@ -2143,6 +2156,54 @@ export class Hud {
     );
   }
 
+  /**
+   * A panic, a new engine or steel rails: its card opens once no other card is (held back like the In
+   * the red card, as the year's card can come the same midnight), and opens again after any card that
+   * took its place. One answered by default (the game left running headless) is counted as such.
+   */
+  private eraCards(): void {
+    const world = this.world;
+    const pending = world.era.pending;
+    if (this.seenPending !== null && pending !== this.seenPending) {
+      const beat = world.era.beats.find((b) => b.id === this.seenPending);
+      if (beat?.choice && !this.eraChosen.has(beat.id)) this.trackBeat(beat, true);
+    }
+    this.seenPending = pending;
+    const beat = pendingBeat(world);
+    if (!beat || !this.modal.hidden || this.coach.touring || this.replay) return;
+    this.showBeat(beat);
+  }
+
+  private trackBeat(beat: EraBeat, auto: boolean): void {
+    telemetry.track("era_beat", { kind: beat.kind, name: beat.name, year: this.world.calendarYear(), choice: beat.choice, auto });
+  }
+
+  private showBeat(beat: EraBeat): void {
+    const wasPaused = this.ui.paused;
+    const card = beatCard(this.world, beat, (choice) => {
+      const result = this.world.chooseBeat(beat.id, choice);
+      if (!result.ok) {
+        this.controller.refuse(result.reason);
+        return;
+      }
+      this.eraChosen.add(beat.id);
+      this.trackBeat(beat, false);
+      this.closeModal(!wasPaused);
+      this.controller.say(`✓ ${CHOICE_NAME[choice]}`);
+    });
+    this.openModal(beat.name, card.body, []);
+    this.modal.firstElementChild!.classList.add("era-card");
+    this.modal.firstElementChild!.prepend(card.stamp);
+    this.controller.sound.play("era");
+  }
+
+  /** The chip by the clock: what is in force, the choice taken, and the buttons that go with it. */
+  private showEraRecap(): void {
+    const wasPaused = this.ui.paused;
+    this.openModal("This era", eraRecap(this.world, this.controller), [el("button", { className: "primary", onclick: () => this.closeModal(!wasPaused) }, ["Close"])]);
+    this.modal.firstElementChild!.classList.add("era-card");
+  }
+
   private showEnd(status: GoalStatus): void {
     this.controller.sound.play(status === "won" ? "won" : "lost");
     const goal = this.world.goal!;
@@ -2684,6 +2745,8 @@ export class Hud {
       }
     }
     this.warnFunds();
+    this.eraChip.update(this.world);
+    this.eraCards();
 
     for (const train of this.world.trains) {
       const until = train.brokenUntil;
@@ -4148,7 +4211,7 @@ export class Hud {
       return { kind, title, head: el("tr", { className: "section-row" }, [el("td", { colSpan: heads.length }, [title])]), body: el("tbody") };
     });
     const table = el("table", { className: "lines" }, [el("thead", {}, [el("tr", {}, heads)]), ...sections.map((s) => s.body)]);
-    const rows = new Map<number, { route: HTMLElement; state: HTMLElement; where: HTMLElement; load: HTMLElement; cargo: HTMLElement; profit: HTMLElement }>();
+    const rows = new Map<number, { route: HTMLElement; state: HTMLElement; where: HTMLElement; load: HTMLElement; cargo: HTMLElement; profit: HTMLElement; trade: HTMLElement }>();
     // Null until the first refresh, so the list (or "No trains yet") is drawn even with no trains.
     let rowsFor: string | null = null;
     let last = -1;
@@ -4181,6 +4244,7 @@ export class Hud {
                 load: el("span"),
                 cargo: el("div", { className: "route" }),
                 profit: el("td", { title: "Yesterday's takings less its running costs" }),
+                trade: el("span", { className: "tag good", title: "A trade-in offer covers it: open it to trade it in", hidden: true }, ["Trade-in"]),
               };
               rows.set(train.id, cells);
               return el("tr", {
@@ -4193,7 +4257,7 @@ export class Hud {
                   this.controller.select({ kind: "train", id: train.id });
                 },
               }, [
-                el("td", {}, [el("div", { className: "line-name" }, [swatch, ` ${train.name}`]), cells.route]),
+                el("td", {}, [el("div", { className: "line-name" }, [swatch, ` ${train.name} `, cells.trade]), cells.route]),
                 el("td", {}, [cells.state, cells.where]),
                 el("td", {}, [cells.load, cells.cargo]),
                 ...(money ? [cells.profit] : []),
@@ -4220,6 +4284,7 @@ export class Hud {
         const profit = day.earned - day.running;
         c.profit.textContent = day.departures === 0 && day.running === 0 ? "–" : formatMoney(profit);
         c.profit.className = profit < 0 ? "neg" : "";
+        c.trade.hidden = !onTradeIn(world, train);
       }
     };
     this.panel.append(
@@ -4265,6 +4330,7 @@ export class Hud {
       ),
     );
     pick.value = others.find((m) => this.world.modelOnSale(m.id))?.id ?? "";
+    const trade = tradeInButton(this.world, train, this.controller);
     const go = el("button", {
       onclick: () => {
         const result = this.world.changeModel(train.id, pick.value as ModelId);
@@ -4280,6 +4346,7 @@ export class Hud {
     }, ["Change model"]);
     const price = el("span", { className: "meta" });
     const refresh = () => {
+      trade.refresh();
       if (!isModelId(pick.value)) {
         // Early on the other models may not be on sale yet.
         const next = others.find((m) => !this.world.reached(m.onSale));
@@ -4295,7 +4362,7 @@ export class Hud {
     // Whether it may change depends on where it is, so keep the price line current.
     const timer = setInterval(() => (pick.isConnected ? refresh() : clearInterval(timer)), 500);
     refresh();
-    return others.length === 0 ? el("span") : el("div", { className: "model-change" }, [pick, go, price]);
+    return others.length === 0 ? el("span") : el("div", {}, [trade.element, el("div", { className: "model-change" }, [pick, go, price])]);
   }
 
   /** A train's stops in order, with repeats squeezed out: "Ashford ⇄ Brookvale ⇄ Cedar Hill". */

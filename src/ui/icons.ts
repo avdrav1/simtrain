@@ -25,6 +25,7 @@ export type IconName =
   | "close"
   | "clock"
   | "rising"
+  | "trendingDown"
   | "cargo"
   | "lock"
   | Cargo;
@@ -50,6 +51,7 @@ export const PATHS: Record<IconName, string[]> = {
   close: ["M6 6l12 12", "M18 6L6 18"],
   clock: ["M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0", "M12 7v5l3 2"],
   rising: ["M12 20V5", "M5 11l7-7 7 7"],
+  trendingDown: ["M3 7l6 6 4-4 8 8", "M15 17h6v-6"],
   cargo: ["M12 3l8 4.5v9L12 21l-8-4.5v-9z", "M4 7.5l8 4.5 8-4.5", "M12 12v9"],
   lock: ["M6 11h12v10H6z", "M8.5 11V7.5a3.5 3.5 0 0 1 7 0V11"],
   // The six cargoes: a laden coal tub, a lump of ore, an ingot of iron, a steel girder end on, logs, cut stone.

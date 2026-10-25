@@ -16,7 +16,8 @@ export type Effect =
   | "connected"
   | "won"
   | "lost"
-  | "coin";
+  | "coin"
+  | "era";
 
 const MUTED_KEY = "simtrain.sound.muted";
 const MUSIC_OFF_KEY = "simtrain.music.off";
@@ -178,6 +179,10 @@ export class Sound {
         // A cash register's bright two-note ding.
         this.tone(now, 0.08, 1976, "square", 0.06);
         this.tone(now + 0.07, 0.3, 2637, "square", 0.06);
+        break;
+      case "era":
+        // Two soft notes, falling: history has something to say.
+        [220, 165].forEach((f, i) => this.tone(now + i * 0.3, 0.3, f, "sine", 0.25));
         break;
     }
   }
