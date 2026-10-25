@@ -14,6 +14,7 @@ import { minuteOfDay } from "../sim/time";
 import { USES } from "../sim/growth";
 import { TILE_H, TILE_W, fromView, project, setView, toScreen, toView, viewBox, viewDir, viewTurns } from "./iso";
 import { Effects, LABEL_FONT } from "./effects";
+import { drawPetitions } from "./offers";
 
 export interface Overlay {
   hover: number | null;
@@ -405,6 +406,7 @@ export class Renderer {
     this.drawSignals();
     this.drawOverlay(overlay);
     const zoom = this.camera.scale.x || 1;
+    drawPetitions(this.overlayLayer, this.world, zoom);
     this.drawTrains(overlay.selectedTrainId);
     this.effects.update(performance.now(), zoom);
     const grow = zoom < LABEL_ZOOM ? LABEL_ZOOM / zoom : 1;

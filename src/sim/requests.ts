@@ -222,7 +222,7 @@ export function settleRequests(world: World, at: number): void {
         nudgeRating(world, town, REQUEST_RATING_REWARD);
         world.announce(`✓ ${town?.name ?? "A town"} and ${to} are linked: ${formatDollars(world.money === null ? 0 : r.reward)}`, "good");
       } else if (at >= r.dueAt) {
-        world.announce(`${town?.name ?? "A town"}'s petition for a line to ${to} lapsed`, "info");
+        world.announce(`${possessive(town?.name ?? "A town")} petition for a line to ${to} lapsed`, "info");
       } else {
         open.push(r);
       }
@@ -264,7 +264,7 @@ function settleHaul(world: World, r: TownRequest, at: number): boolean {
     return true;
   }
   if (at >= r.dueAt) {
-    world.announce(`${name}'s contract ended: ${tonnes(r.progress)} of ${tonnes(r.amount)} t, ${paid} in bonuses`, "info");
+    world.announce(`${possessive(name)} contract ended: ${tonnes(r.progress)} of ${tonnes(r.amount)} t, ${paid} in bonuses`, "info");
     return true;
   }
   return false;
@@ -477,6 +477,11 @@ function candidates(world: World, dice: number): Candidate[] {
 /** "1,500": tonnes, as the checklist shows them. */
 function tonnes(amount: number): string {
   return amount.toLocaleString("en-US");
+}
+
+/** "Ashford's", "Juniper Falls'". */
+function possessive(name: string): string {
+  return name.endsWith("s") ? `${name}'` : `${name}'s`;
 }
 
 function formatDollars(amount: number): string {

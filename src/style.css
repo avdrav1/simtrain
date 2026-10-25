@@ -1127,6 +1127,66 @@ button.primary:hover {
   font-size: 12px;
 }
 
+/* An offer or contract as a row (checklist, town and factory panels): its icon where the ✉ was, Accept and Not now side by side. */
+.guide .steps > li.request.offer::before {
+  content: none;
+}
+
+li.request.offer > .icon {
+  position: absolute;
+  left: 6px;
+  top: 7px;
+  width: 16px;
+  height: 16px;
+  color: var(--gold);
+}
+
+.panel .offers {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+
+.panel .offers > li {
+  position: relative;
+  padding: 6px 8px 6px 28px;
+  border: 1px solid var(--gold-border);
+  border-radius: var(--radius-sm);
+  background: var(--gold-bg);
+}
+
+.panel .offers > li + li {
+  margin-top: 6px;
+}
+
+.panel .offers p {
+  margin: 4px 0 0;
+}
+
+.offer-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.offer-count {
+  margin-left: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--gold);
+}
+
+/* On a phone, big enough for a finger; contracts already taken on wait for Show more. */
+#hud.phone .offer-actions button {
+  min-height: 44px;
+  padding: 0 14px;
+}
+
+#hud.phone .guide:not(.full) .steps > li.request:not(.brief) {
+  display: none;
+}
+
 .guide .steps > li.happening::before {
   content: "★";
   color: var(--gold);
