@@ -24,6 +24,18 @@ describe("the New scenario dialog's links", () => {
     expect(scenarioQuery({ mode: "game", seed: 7, money: 1_000_000, cheat: false }, dice)).toBe("?seed=7");
   });
 
+  it("leave out the rival railroad on a game only when it is turned off", () => {
+    const dice = () => 42;
+    expect(scenarioQuery({ mode: "game", seed: 7, money: 1_000_000, rival: false }, dice)).toBe("?seed=7&rival=off");
+    expect(scenarioQuery({ mode: "game", seed: 7, money: 1_000_000, rival: true }, dice)).toBe("?seed=7");
+    expect(scenarioQuery({ mode: "game", seed: 7, money: 1_000_000 }, dice)).toBe("?seed=7");
+    expect(scenarioQuery({ mode: "game", seed: 7, money: 1_000_000, islands: true, rival: false, cheat: true }, dice)).toBe("?seed=7&islands&rival=off&cheat=money");
+    expect(scenarioQuery({ mode: "campaign", seed: null, money: "free", level: 1, rival: false }, dice)).toBe("?campaign=2");
+    expect(scenarioQuery({ mode: "run", seed: 7, money: "free", rival: false }, dice)).toBe("?run&seed=7");
+    expect(scenarioQuery({ mode: "daily", seed: null, money: "free", rival: false }, dice)).toBe("?daily");
+    expect(scenarioQuery({ mode: "showcase", seed: 3, money: 250_000, rival: false }, dice)).toBe("?showcase&seed=3&money=250000");
+  });
+
   it("read map numbers the way people type them", () => {
     expect(parseSeed(" 12 ")).toBe(12);
     expect(parseSeed("")).toBeNull();

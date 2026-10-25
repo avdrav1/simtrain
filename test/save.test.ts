@@ -3,6 +3,7 @@ import { emptyStock } from "../src/sim/industry";
 import { E, N, S } from "../src/sim/dir";
 import { freshEra, refreshEraMods } from "../src/sim/era";
 import { SAVE_VERSION, deserializeWorld, serializeWorld } from "../src/sim/save";
+import { RIVAL_TRAIN_ID_BASE, type Rival, buildRivalLayer, newRival } from "../src/sim/rival";
 import { generateTerrain } from "../src/sim/terrain";
 import { World } from "../src/sim/world";
 
@@ -316,5 +317,93 @@ describe("saving the era", () => {
     const missing = JSON.parse(JSON.stringify(serializeWorld(eraWorld())));
     missing.era.pending = 9;
     expect(deserializeWorld(missing).ok).toBe(false);
+  });
+});
+
+/**
+ * Two towns joined by the rival's 20-tile line along row 10, over your north–south line at column 15,
+ * a third it is surveying a line to, and a train of yours on your line. `extra` builds more first.
+ */
+function rivalWorld(extra: (world: World) => void = () => {}): { world: World; rival: Rival } {
+  const world = new World(40, 24);
+  world.addTown("Ashford", 4, 4, [world.index(4, 4)]);
+  world.addTown("Kingsbury", 30, 4, [world.index(30, 4)]);
+  world.addTown("Dunmore", 30, 20, [world.index(30, 20)]);
+  world.money = 1_000_000;
+  unwrap(world.layTrack(World.trackPath(15, 2, 15, 18)));
+  const north = unwrap(world.placeStation(15, 3, "y"));
+  unwrap(world.addTrain(north.id, 1));
+  extra(world);
+  const rival: Rival = {
+    ...newRival(),
+    name: "Ashford & Kingsbury",
+    short: "A&K",
+    nextSurveyDay: 9,
+    survey: { fromTownId: 2, toTownId: 3, buildDay: 3, path: Array.from({ length: 12 }, (_, k) => world.index(30, 7 + k)) },
+    lines: [{ id: 1, fromTownId: 1, toTownId: 2, openedDay: 1, path: Array.from({ length: 20 }, (_, k) => world.index(5 + k, 10)) }],
+    nextLineId: 2,
+    takenToday: { 1: 12 },
+    takenYesterday: { 1: 30, 2: 25 },
+    takenYear: 400,
+    takenLastYear: 3_000,
+    owed: { 1: 0.45 },
+  };
+  return { world, rival };
+}
+
+/** A save of `world` with `rival` in it. */
+function savedWith(world: World, rival: Rival) {
+  return { ...JSON.parse(JSON.stringify(serializeWorld(world))), rival: JSON.parse(JSON.stringify(rival)) };
+}
+
+describe("saving the rival railroad", () => {
+  it("keeps its lines, survey and tallies, and puts its trains back at their first platforms", () => {
+    const { world, rival } = rivalWorld();
+    const loaded = unwrap(deserializeWorld(savedWith(world, rival)));
+    world.rival = rival;
+    buildRivalLayer(world);
+    const again = reload(loaded);
+    for (const w of [loaded, again]) {
+      expect(w.rival).toEqual(rival);
+      expect(w.rivalLayer!.tiles).toEqual(world.rivalLayer!.tiles);
+      expect(w.rivalTrains).toHaveLength(1);
+      expect(w.rivalTrains[0]!.path[0]!.tile).toBe(rival.lines[0]!.path[0]);
+      expect(w.rivalAt(w.index(15, 10))).toBe(true);
+    }
+  });
+
+  it("loads a rival saved before it carried part-riders over with nothing owed", () => {
+    const { world, rival } = rivalWorld();
+    const data = savedWith(world, rival);
+    delete data.rival.owed;
+    const loaded = unwrap(deserializeWorld(data));
+    expect(loaded.rival!.owed).toEqual({});
+    expect(loaded.rival!.takenYear).toBe(400);
+  });
+
+  it("loads a game saved before the rival with none", () => {
+    const data = serializeWorld(busyWorld()) as Partial<ReturnType<typeof serializeWorld>>;
+    delete data.rival;
+    const world = unwrap(deserializeWorld(JSON.parse(JSON.stringify(data))));
+    expect(world.rival).toBeNull();
+    expect(world.rivalLayer).toBeNull();
+  });
+
+  it("refuses a rival line through a house or over a junction of yours", () => {
+    const { rival } = rivalWorld();
+    const house = rivalWorld((w) => w.addTown("Westby", 9, 13, [w.index(9, 10)]));
+    const junction = rivalWorld((w) => unwrap(w.layTrack([[15, 10], [14, 10], [14, 11]])));
+    for (const { world } of [house, junction]) {
+      expect(deserializeWorld(savedWith(world, rival))).toEqual({ ok: false, reason: "Save file is damaged: the rival's line is mixed up" });
+    }
+  });
+
+  it("saves a train of yours held up by a rival train as waiting for nothing", () => {
+    const { world, rival } = rivalWorld();
+    world.rival = rival;
+    const train = world.trains.find((t) => !t.railway)!;
+    train.status = "blocked";
+    train.blockedBy = RIVAL_TRAIN_ID_BASE + 1;
+    expect(serializeWorld(world).trains.find((t) => t.id === train.id)!.blockedBy).toBeNull();
   });
 });

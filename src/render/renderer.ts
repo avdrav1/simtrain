@@ -19,6 +19,7 @@ import { CARGO_COLORS, CUBE_COLORS } from "./colors";
 import { CROWD_CALM, CROWD_LEAVING, CROWD_RESTLESS, drawFigure } from "./figures";
 import { drawPetitions } from "./offers";
 import { wornIron } from "../sim/era";
+import { drawRivalStations, drawRivalTrack } from "./rival";
 
 export interface Overlay {
   hover: number | null;
@@ -957,6 +958,7 @@ export class Renderer {
       this.labelLayer.addChild(stock);
       this.stockLabels.push({ station, label: stock });
     }
+    this.stationLabels.push(...drawRivalStations(g, this.labelLayer, this.world));
     this.markerSpots = spots;
     this.markersPlaced++;
   }
@@ -1040,6 +1042,8 @@ export class Renderer {
       g.poly(corners.flatMap((c) => [c.x, c.y])).fill(BRIDGE_DECK);
     }
 
+    // The rival's line first: where yours crosses it, your piece lies on top.
+    drawRivalTrack(g, this.world);
     for (const { pts } of samples.filter((s) => s.railway)) polyline(pts.map((q) => q.p));
     g.stroke({ width: 14, color: MAIN_LINE_EDGE, cap: "round", join: "round" });
     for (const { pts } of samples.filter((s) => s.railway)) polyline(pts.map((q) => q.p));
@@ -1327,7 +1331,7 @@ export class Renderer {
     };
     // Each car, and each train's engine and tender, drawn back to front.
     const items: Array<{ depth: number; train: Train; car: number }> = [];
-    for (const train of this.world.trains) {
+    for (const train of [...this.world.trains, ...this.world.rivalTrains]) {
       if (train.status === "away") continue;
       const length = train.cars * CAR_LENGTH;
       const head = pointBehindHead(width, train, 0);

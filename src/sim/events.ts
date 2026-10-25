@@ -10,6 +10,7 @@ import { CARGO_INFO, type Cargo, FACTORY_KINDS, FACTORY_OUTPUT, FACTORY_SIZE, FA
 import { MESABI, MESABI_OUTPUT, worksEra } from "./history";
 import { createRng } from "./rng";
 import { inBusiness, mapSalt, sandboxOffers } from "./requests";
+import { rivalTowns } from "./rival";
 import { MINUTES_PER_DAY, YEAR_DAYS } from "./time";
 import { roll } from "./wear";
 import { FACTORY_TOWN_GAP, type World } from "./world";
@@ -153,13 +154,16 @@ function happenings(world: World, at: number, rng: () => number): Happening[] {
       },
     });
   }
-  // A rival only moves in where the railway leaves room for one.
-  const rivalTowns = world.towns.filter((t) => t.rating !== null && serviceOf(t.rating) !== "good" && !busy.has(t.id));
-  if (rivalTowns.length > 0) {
+  // A rival only moves in where the railway leaves room for one, and not where the rival railroad already competes.
+  const railroaded = rivalTowns(world);
+  const survey = world.rival?.survey;
+  if (survey) railroaded.add(survey.fromTownId).add(survey.toTownId);
+  const coachTowns = world.towns.filter((t) => t.rating !== null && serviceOf(t.rating) !== "good" && !busy.has(t.id) && !railroaded.has(t.id));
+  if (coachTowns.length > 0) {
     out.push({
       kind: "coaches",
       run() {
-        const town = pickOf(rivalTowns);
+        const town = pickOf(coachTowns);
         start("coaches", town.id, null);
         world.announce(`A coach company now runs from ${town.name}: ${coachShare()} fewer riders set out by train there until your service is Good`, "bad");
       },

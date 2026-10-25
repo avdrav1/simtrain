@@ -124,6 +124,8 @@ import { type Engine, engineLabel, formatMiles, isVeteran, issueEngine } from ".
 import type { GrowthDay } from "./growthlog";
 import { type Arrivals, BUSINESSES, BUSINESS_REACH, type BusinessKind, LAND_PRICE, hourlyIncome, landValue, saleValue } from "./business";
 import { type RouteStep, type Seg, findClearing, findRoute, flip } from "./route";
+import { MinHeap } from "./heap";
+import { type Rival, type RivalLayer, rivalTake, rivalTick, rivalView } from "./rival";
 import type { Terrain } from "./terrain";
 import { DEFAULT_START_YEAR, MINUTES_PER_DAY, YEAR_DAYS, calendarYear, dayName, dayOfDate, formatDateTime, minuteOfDay, nextDeparture, yearOf } from "./time";
 import {
@@ -280,53 +282,6 @@ export const ROUTE_MARGIN = 4;
 const TURN_WEIGHT = 1;
 /** Divides a route's cost into a tie-break smaller than a dollar, for routes no dearer than this many dollars. */
 const RANK_SCALE = 1e9;
-
-/** A binary min-heap of numbers by weight, for the Track tool's cheapest route. */
-class MinHeap {
-  private readonly weights: number[] = [];
-  private readonly values: number[] = [];
-
-  get size(): number {
-    return this.values.length;
-  }
-
-  push(weight: number, value: number): void {
-    let i = this.values.length;
-    this.weights.push(weight);
-    this.values.push(value);
-    while (i > 0) {
-      const parent = (i - 1) >> 1;
-      if (this.weights[parent]! <= weight) break;
-      this.weights[i] = this.weights[parent]!;
-      this.values[i] = this.values[parent]!;
-      i = parent;
-    }
-    this.weights[i] = weight;
-    this.values[i] = value;
-  }
-
-  /** The lightest [weight, value]; only on a heap that isn't empty. */
-  pop(): [number, number] {
-    const top: [number, number] = [this.weights[0]!, this.values[0]!];
-    const weight = this.weights.pop()!;
-    const value = this.values.pop()!;
-    const n = this.values.length;
-    if (n === 0) return top;
-    let i = 0;
-    for (;;) {
-      let child = 2 * i + 1;
-      if (child >= n) break;
-      if (child + 1 < n && this.weights[child + 1]! < this.weights[child]!) child++;
-      if (this.weights[child]! >= weight) break;
-      this.weights[i] = this.weights[child]!;
-      this.values[i] = this.values[child]!;
-      i = child;
-    }
-    this.weights[i] = weight;
-    this.values[i] = value;
-    return top;
-  }
-}
 
 /** List price of a train of `cars` cars of `model` (a Local unless said); what it costs is this at the year's price level (World.trainPrice). */
 export function trainCost(cars: number, model: ModelId = "american"): number {
@@ -696,6 +651,12 @@ export class World implements TrainWorld {
   offerLog: Record<string, number> = {};
   /** Happenings on the map still going on: fairs, booms, stoppages (see events.ts). */
   events: MapEvent[] = [];
+  /** The rival railroad, on a Sandbox map that has one (see rival.ts); null on every other. */
+  rival: Rival | null = null;
+  /** Where the rival's lines lie, worked out from them (see buildRivalLayer); null while it has none. Not saved. */
+  rivalLayer: RivalLayer | null = null;
+  /** The rival's trains, one a line, stepped beside the player's. Not saved: a loaded game puts them back at their first platforms. */
+  rivalTrains: Train[] = [];
   /** Milestones reached, oldest first; null until records begin (see milestones.ts). */
   milestones: Milestone[] | null = null;
   /** Building changes by day for the last HISTORY_DAYS days, oldest first, for the replay (see growthlog.ts). */
@@ -1126,7 +1087,23 @@ export class World implements TrainWorld {
     }
   }
 
-  private buildingReason(tile: number): string | null {
+  /** Whether the rival railroad's track or a platform of its is on `tile`. */
+  rivalAt(tile: number): boolean {
+    return this.rivalLayer?.tiles.has(tile) ?? false;
+  }
+
+  /** "the A&K Railroad" (with `capital`, "The A&K Railroad"), for messages. */
+  rivalName(capital = false): string {
+    return `${capital ? "The" : "the"} ${this.rival?.short ? `${this.rival.short} Railroad` : "rival railroad"}`;
+  }
+
+  rivalTrainById(id: number | null): Train | undefined {
+    return this.rivalTrains.find((t) => t.id === id);
+  }
+
+  /** What is in the way of building on `tile`; `crossing` when it is track laid square across the rival's line there. */
+  private buildingReason(tile: number, crossing = false): string | null {
+    if (this.rivalAt(tile) && !crossing) return `${this.rivalName(true)}'s line is in the way`;
     const townId = this.buildingOf[tile]!;
     if (townId >= 0) return `Cannot build over houses in ${this.towns.find((t) => t.id === townId)?.name ?? "town"}`;
     const factoryId = this.factoryOf[tile]!;
@@ -1208,6 +1185,9 @@ export class World implements TrainWorld {
           if (this.stationOf[t] !== after[i]!.station) return "A station has been built or removed there since";
           if (this.track[t] !== after[i]!.mask) return "The track there has changed since";
           if (mask === after[i]!.mask) continue;
+          // The rival may have laid its line there since: track goes back only square across it.
+          const rival = this.rivalLayer;
+          if (rival?.tiles.has(t) && mask !== 0 && (rival.stationOf[t] !== -1 || mask !== (0b1111 & ~rival.track[t]!))) return `${this.rivalName(true)}'s line is in the way`;
           if (this.trainOnTile(t)) return "A train is on that track";
           if (this.signals.has(t)) return "A signal stands on that track; undo or bulldoze it first";
         }
@@ -1604,6 +1584,14 @@ export class World implements TrainWorld {
           land = this.neighbor(n, d);
           over = [n];
           step += link(n, land, d);
+        } else if (this.rivalAt(n)) {
+          // Square across the rival's straight track, off its platforms, onto bare ground or a crossing already there.
+          const across = bit(d) | bit(opposite(d));
+          const layer = this.rivalLayer!;
+          if (layer.track[n] !== (0b1111 & ~across) || layer.stationOf[n] !== -1 || (this.track[n] !== 0 && this.track[n] !== across)) continue;
+          land = this.neighbor(n, d);
+          over = [n];
+          step += link(n, land, d);
         }
         if (!enters(land, d)) continue;
         // A new connection onto land clears its woods or works its rough ground.
@@ -1637,7 +1625,8 @@ export class World implements TrainWorld {
       this.factoryOf[t] === -1 &&
       this.yardOf[t] === -1 &&
       this.businessOf[t] === -1 &&
-      this.plotOf[t] === -1
+      this.plotOf[t] === -1 &&
+      !this.rivalAt(t)
     );
   }
 
@@ -1784,7 +1773,9 @@ export class World implements TrainWorld {
         const mask = this.track[tile]!;
         if (mask !== 0 && mask !== (bit(din) | bit(opposite(din)))) return `Track cannot cross or branch off ${what.toLowerCase()}`;
       }
-      const houses = this.buildingReason(tile);
+      const crossing = this.rivalAt(tile) && this.crossesRival(path, i);
+      if (this.rivalAt(tile) && !crossing) return `${this.rivalName(true)} owns this line: your track can only cross it straight across`;
+      const houses = this.buildingReason(tile, crossing);
       if (houses) return houses;
       const next = path[i + 1];
       if (next && dirBetween(x, y, next[0], next[1]) === null) return "Track tiles must be next to each other";
@@ -1820,6 +1811,25 @@ export class World implements TrainWorld {
     const across = bit(inDir) | bit(outDir);
     const mask = this.track[tile]!;
     return mask === 0b1111 || mask === (0b1111 & ~across);
+  }
+
+  /**
+   * Whether `path` passes over rival tile path[i] straight across the rival's line: its straight
+   * track there runs the other way, off its platforms, and any track of the player's there already
+   * runs along the path.
+   */
+  private crossesRival(path: ReadonlyArray<readonly [number, number]>, i: number): boolean {
+    const before = path[i - 1];
+    const after = path[i + 1];
+    const layer = this.rivalLayer;
+    if (!before || !after || !layer) return false;
+    const [x, y] = path[i]!;
+    const tile = this.index(x, y);
+    const inDir = dirBetween(x, y, before[0], before[1]);
+    const outDir = dirBetween(x, y, after[0], after[1]);
+    if (inDir === null || outDir !== opposite(inDir) || layer.stationOf[tile] !== -1) return false;
+    const across = bit(inDir) | bit(outDir);
+    return layer.track[tile] === (0b1111 & ~across) && (this.track[tile] === 0 || this.track[tile] === across);
   }
 
   layTrack(path: ReadonlyArray<readonly [number, number]>, rail: RailKind = this.defaultRail()): Result<number> {
@@ -1894,7 +1904,7 @@ export class World implements TrainWorld {
       const path: Array<[number, number]> = [line[0]!, ...beside, line.at(-1)!];
       const taken = beside.some(([x, y]) => {
         const t = this.index(x, y);
-        return t < 0 || this.track[t] !== 0 || this.mainLine.has(t);
+        return t < 0 || this.track[t] !== 0 || this.mainLine.has(t) || this.rivalAt(t);
       });
       const reason = taken ? "There's no room beside it: other track is in the way on both sides" : this.trackProblem(path);
       if (reason) {
@@ -1942,6 +1952,7 @@ export class World implements TrainWorld {
       if (this.terrain[tile] === "mountain") return "Cannot build a station on a mountain";
       if (!railway && this.mainLine.has(tile)) return MAIN_LINE_STATION;
       if (this.signals.has(tile)) return "A signal is in the way; bulldoze it first";
+      if (this.rivalAt(tile)) return `${this.rivalName(true)} owns this line: build your stations off it`;
       const houses = this.buildingReason(tile);
       if (houses) return houses;
       if (this.stationOf[tile] !== -1) return "Overlaps another station";
@@ -2187,6 +2198,8 @@ export class World implements TrainWorld {
       entry.demolition.signals.push(tile);
       return this.demolished(entry, "signal");
     }
+    // At a crossing of the rival's line only the player's piece goes.
+    if (this.track[tile] === 0 && this.rivalAt(tile)) return fail(`This line belongs to ${this.rivalName()}`);
     if (this.track[tile] === 0) return ok("nothing");
     if (this.mainLine.has(tile)) return fail("The main line belongs to the railway; it cannot be removed");
     if (this.trainOnTile(tile)) return fail("A train is on that track");
@@ -2294,6 +2307,7 @@ export class World implements TrainWorld {
     const mask = this.track[tile]!;
     if (mask !== (bit(N) | bit(S)) && mask !== (bit(E) | bit(W))) return "Signals go on a straight piece of track";
     if (this.mainLine.has(tile)) return MAIN_LINE_TRACK;
+    if (this.rivalAt(tile)) return `Signals can't go where your track crosses ${this.rivalName()}'s line`;
     if (this.stationOf[tile] !== -1) return "A platform end works as a signal already; put this on the line beside it";
     if (this.terrain[tile] === "water") return "Signals go on land, not on a bridge";
     if (this.terrain[tile] === "mountain") return "Signals go on open land, not in a tunnel";
@@ -2739,7 +2753,11 @@ export class World implements TrainWorld {
   }
 
   occupant(train: Train, tile: number): Train | undefined {
-    return this.trains.find((t) => t !== train && t.status !== "away" && t.path.some((s) => s.tile === tile));
+    return (
+      this.trains.find((t) => t !== train && t.status !== "away" && t.path.some((s) => s.tile === tile)) ??
+      // Where the player's track crosses the rival's line, one train at a time.
+      (this.rivalAt(tile) ? this.rivalTrains.find((t) => t.path.some((s) => s.tile === tile)) : undefined)
+    );
   }
 
   /**
@@ -3438,6 +3456,7 @@ export class World implements TrainWorld {
       const section = this.sections().of[train.path[0]!.tile]!;
       if (section >= 0) this.sectionClaims.get(section)?.delete(train.id);
     }
+    for (const train of this.rivalTrains) stepTrain(rivalView(this), train, dt);
     const goal = this.goal;
     if (goal?.status === "playing" && this.time >= this.deadline!) {
       goal.status = "lost";
@@ -3587,7 +3606,11 @@ export class World implements TrainWorld {
       const stations = stationsOf.get(town.id)!;
       if (stations.length === 0) continue;
       const riders = Math.ceil(travellers(this.population(town)) * RIDERS_PER_PERSON_HOUR * factor * townRiderFactor(this, town.id) * this.mods().riders);
-      for (const [to, via, count] of this.destinations(town, routes.get(town.id), riders)) this.queueRiders(town, stations, at, to, via, count);
+      for (const [to, via, count] of this.destinations(town, routes.get(town.id), riders)) {
+        // The rival railroad takes its share of the riders between its two towns.
+        const take = rivalTake(this, town.id, to, count);
+        this.queueRiders(town, stations, at, to, via, count - take);
+      }
     }
     const byId = new Map(this.towns.map((t) => [t.id, t]));
     for (const c of commutes) {
@@ -4079,6 +4102,11 @@ export class World implements TrainWorld {
     offerRequest(this, at);
     rollEvent(this, at);
     rollBeat(this, at);
+    rivalTick(this, Math.round(at / MINUTES_PER_DAY) + 1);
+    if (this.rival) {
+      this.rival.takenYesterday = this.rival.takenToday;
+      this.rival.takenToday = {};
+    }
     if (this.money === null || this.unlimitedMoney) {
       this.version++;
       return;
@@ -4191,6 +4219,10 @@ export class World implements TrainWorld {
       targets,
     });
     this.yearLedger = emptyLedger();
+    if (this.rival) {
+      this.rival.takenLastYear = this.rival.takenYear;
+      this.rival.takenYear = 0;
+    }
     for (const train of this.trains) train.year = emptyTrainYear();
     for (const business of this.businesses) business.earnedYear = 0;
     this.yearStartPopulation = {};
@@ -4704,7 +4736,8 @@ export class World implements TrainWorld {
       this.yardOf[tile] === -1 &&
       this.buildingOf[tile] === -1 &&
       this.factoryOf[tile] === -1 &&
-      this.businessOf[tile] === -1
+      this.businessOf[tile] === -1 &&
+      !this.rivalAt(tile)
     );
   }
 
