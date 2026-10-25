@@ -9,7 +9,7 @@ import { MODELS, type ModelId, modelSummary } from "../sim/models";
 import { BUSINESSES, type BusinessKind, LAND_PRICE } from "../sim/business";
 import { UPKEEP_PER_PLOT, UPKEEP_PER_STATION } from "../sim/economy";
 import { formatMoney } from "./format";
-import { LEVEL_KEY, type TrackPlans, levelNote, trackTag } from "./tracktag";
+import { LEVEL_KEY, type TrackPlans, landDragTag, levelNote, trackTag, worthLevel } from "./tracktag";
 import type { Sound } from "./sound";
 
 export type Selection =
@@ -70,6 +70,10 @@ const TWIST_TURN = Math.PI / 4;
 const TAP_TIP_MS = 4000;
 /** Screen pixels round a fingertip within which a tap picks a train or a station. */
 const FINGER_REACH = 22;
+/** A touch screen, where the tool hints don't name keys; and a screen too narrow for the track tag's three full lines. */
+const media = (query: string) => (typeof matchMedia === "function" ? matchMedia(query) : { matches: false });
+const COARSE = media("(pointer: coarse)");
+const NARROW = media("(max-width: 600px)");
 
 export const TOOL_KEYS: Record<string, Tool> = { q: "select", t: "track", s: "station", g: "signal", b: "bulldoze", h: "business", l: "land" };
 
@@ -317,7 +321,7 @@ export class Controller {
         }
         const rail = this.rail();
         const climb = `${Math.round(HILL_SPEED * 100)}%`;
-        hint = `Drag from one end to the other: the track takes the cheapest way. Track with ${rail} rails ${formatMoney(world.connectionPrice("track", rail))} a tile, +${formatMoney(world.price(COSTS.clearing))} to clear woods, more over hills, rock and marsh; ${world.bridgeMetal()} bridges ${formatMoney(world.connectionPrice("bridge", rail))} a span across water, tunnels ${formatMoney(world.price(COSTS.tunnel))} a tile through mountains; trains climb hills at ${climb}: Level track (${LEVEL_KEY.toUpperCase()}) goes round them`;
+        hint = `Drag from one end to the other: the track takes the cheapest way. Track with ${rail} rails ${formatMoney(world.connectionPrice("track", rail))} a tile, +${formatMoney(world.price(COSTS.clearing))} to clear woods, more over hills, rock and marsh; ${world.bridgeMetal()} bridges ${formatMoney(world.connectionPrice("bridge", rail))} a span across water, tunnels ${formatMoney(world.price(COSTS.tunnel))} a tile through mountains; trains climb hills at ${climb}: Level track${COARSE.matches ? "" : ` (${LEVEL_KEY.toUpperCase()})`} goes round them`;
         if (!hover) break;
         const start = trackStart ?? hover;
         const plans = this.dragPlans(start, hover);
@@ -331,7 +335,7 @@ export class Controller {
         previewValid = reason === null;
         previewPath = path;
         const note = levelNote(world, plans, this.ui.trackMode === "level", rail);
-        previewLabel = reason ?? (cost === 0 ? "Already built" : trackTag(world, quote, note.extra, note.still));
+        previewLabel = reason ?? (cost === 0 ? "Already built" : trackTag(world, quote, note.extra, note.still, NARROW.matches));
         const bridge = preview.some((t) => world.terrain[t] === "water");
         const tunnel = preview.some((t) => world.terrain[t] === "mountain");
         let names = "";
@@ -409,10 +413,9 @@ export class Controller {
         const upkeep = world.upkeepPrice(UPKEEP_PER_PLOT);
         const one = world.price(LAND_PRICE);
         if (this.buying && this.boughtCount > 0) {
-          const plots = `${this.boughtCount} plot${this.boughtCount === 1 ? "" : "s"}`;
-          const left = world.money === null ? "" : world.money >= one ? ` · ${formatMoney(world.money - one)} left` : ` · only ${formatMoney(world.money)} left`;
-          previewLabel = world.money === null ? null : `${plots} ${formatMoney(this.boughtCost)}${left}\n+${formatMoney(upkeep * this.boughtCount)} a day to keep`;
-          previewValid = world.money === null || world.money >= one;
+          const tag = landDragTag(world, this.boughtCount, this.boughtCost, upkeep, one);
+          previewLabel = tag.label;
+          previewValid = tag.ok;
         } else {
           const quote = world.plotQuote(hover.x, hover.y);
           const resale = quote && reason === null ? `\nsells for ${formatMoney(quote.resale)} today, more as ${quote.townName} grows` : "";
@@ -721,9 +724,7 @@ export class Controller {
       };
       const cheapest = plan({});
       const climbs = this.world.trackQuote(cheapest).newHillTiles > 0;
-      let round = level || climbs ? plan({ level: true }) : null;
-      const same = round !== null && round.length === cheapest.length && round.every(([x, y], i) => x === cheapest[i]![0] && y === cheapest[i]![1]);
-      if (round && (same || this.world.trackQuote(round).hillTiles >= this.world.trackQuote(cheapest).hillTiles)) round = null;
+      const round = worthLevel(this.world, cheapest, level || climbs ? plan({ level: true }) : null);
       this.planned = { key, plans: { cheapest, level: round } };
     }
     return this.planned.plans;

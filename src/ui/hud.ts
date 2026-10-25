@@ -425,7 +425,7 @@ export class Hud {
       { title: "What a drag lays", onchange: () => (ui.trackMode = this.trackModeSelect.value as UiState["trackMode"]) },
       [
         el("option", { value: "track" }, ["Track"]),
-        el("option", { value: "level", title: `Goes round hills to keep trains fast; costs more (${LEVEL_KEY.toUpperCase()})` }, ["Level track"]),
+        el("option", { value: "level", title: `Goes round hills to keep trains fast; costs more${TOUCH ? "" : ` (${LEVEL_KEY.toUpperCase()})`}` }, ["Level track"]),
         el("option", { value: "loop" }, ["Passing loop"]),
       ],
     );
@@ -1436,7 +1436,7 @@ export class Hud {
           `Track crosses water on a bridge, straight from bank to bank, at ${formatMoney(this.world.connectionPrice("bridge", this.world.defaultRail()))} a span this year. It can't turn or branch on the water. A drag across water bridges it unless going round nearby costs less. Some maps have a town on an island; Island town in New game… asks for one.`,
           `Mountains take a tunnel, straight through from open ground to open ground, at ${price(COSTS.tunnel)} a tile this year; a drag through a mountain tunnels unless going round nearby costs less. Nothing else can be built on a mountain.`,
           `Hills (light green mounds), rocky ground (grey stones) and marsh (dark, with reeds) cost extra to lay track over: ${price(ROUGH_GROUND.hill!)}, ${price(ROUGH_GROUND.rock!)} and ${price(ROUGH_GROUND.marsh!)} a tile this year. Marsh also costs more to keep, and towns won't build on it.`,
-          `Hills slow trains to ${Math.round(HILL_SPEED * 100)}%; platforms, bridges and tunnels don't. Level track (${LEVEL_KEY.toUpperCase()}, in the Track tool's choices) goes round hills for a price. While you drag, the price tag shows the bill in parts, the hills marked ▲ on the line, and what a level way would cost.`,
+          `Hills slow trains to ${Math.round(HILL_SPEED * 100)}%; platforms, bridges and tunnels don't. Level track (${TOUCH ? "" : `${LEVEL_KEY.toUpperCase()}, `}in the Track tool's choices) goes round hills for a price. While you drag, the price tag shows the bill in parts, the hills marked ▲ on the line, and what a level way would cost.`,
         ]),
         more("Years and tax", [
           `Each game day counts as a month, and the calendar is history's: this game began in January ${this.world.startYear}. At the end of December the year's books close: a report shows how you did, and 30% of a profitable year's running profit goes in tax. Finances shows the year so far and past years.`,

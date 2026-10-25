@@ -27,9 +27,9 @@ function halfMinutes(minutes: number): string {
  * then the big parts of the bill in short money ("bridge ×3 $90k · hills ×4 $16k · track $40k") where it is more than plain
  * track; then the upkeep, how long its hills hold a train up ("still" when Level track couldn't keep off them), and `extra`
  * (the level way's price). Null where money doesn't count. The hills are said in words: the ▲ marks on the line are drawn,
- * not written.
+ * not written. On a `narrow` screen, where the last line wraps, the parts are left out so the tag stays at three lines.
  */
-export function trackTag(world: World, quote: TrackQuote, extra = "", still = false): string | null {
+export function trackTag(world: World, quote: TrackQuote, extra = "", still = false, narrow = false): string | null {
   if (world.money === null) return null;
   const lines = [formatMoney(quote.cost)];
   const parts: Array<{ text: string; amount: number }> = [
@@ -53,6 +53,7 @@ export function trackTag(world: World, quote: TrackQuote, extra = "", still = fa
   if (quote.hillTiles > 0) last.push(`${still ? "still " : ""}${quote.hillTiles} hill${quote.hillTiles > 1 ? "s" : ""}: +${halfMinutes(world.hillDelay(quote.hillTiles))} each way`);
   if (extra) last.push(extra);
   if (last.length > 0) lines.push(last.join(" · "));
+  if (narrow && lines.length === 3 && last.length > 1) lines.splice(1, 1);
   return lines.join("\n");
 }
 
@@ -76,4 +77,26 @@ export function trainHillsText(world: World, train: Train): string {
   const { tiles, minutes } = world.lineHills(train);
   if (tiles === 0) return "";
   return `▲ ${tiles} hill tile${tiles > 1 ? "s" : ""} on its line: about +${Math.max(1, Math.round(minutes))} min a round trip`;
+}
+
+/**
+ * The level route worth offering beside the cheapest: none when it is the same tiles, or goes over no fewer hills
+ * (see Controller.dragPlans).
+ */
+export function worthLevel(world: World, cheapest: ReadonlyArray<readonly [number, number]>, level: Array<[number, number]> | null): Array<[number, number]> | null {
+  if (!level) return null;
+  const same = level.length === cheapest.length && level.every(([x, y], i) => x === cheapest[i]![0] && y === cheapest[i]![1]);
+  return same || world.trackQuote(level).hillTiles >= world.trackQuote(cheapest).hillTiles ? null : level;
+}
+
+/**
+ * The Land tool's tag while a drag buys plots: how many and what they came to, and what money another plot leaves ("only $X
+ * left" once there isn't enough for one), then their upkeep. `ok` is false once another plot can't be paid for. No tag
+ * where money doesn't count.
+ */
+export function landDragTag(world: World, count: number, cost: number, upkeep: number, onePlot: number): { label: string | null; ok: boolean } {
+  if (world.money === null) return { label: null, ok: true };
+  const ok = world.money >= onePlot;
+  const left = ok ? `${formatMoney(world.money - onePlot)} left` : `only ${formatMoney(world.money)} left`;
+  return { label: `${count} plot${count === 1 ? "" : "s"} ${formatMoney(cost)} · ${left}\n+${formatMoney(upkeep * count)} a day to keep`, ok };
 }

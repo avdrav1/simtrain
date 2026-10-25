@@ -1641,7 +1641,7 @@ export class World implements TrainWorld {
   /**
    * What laying `path` with `rail` rails costs this year (see trackCost), how much of that is bridges and tunnels, and what
    * the tiles it newly takes add to the upkeep each midnight. The bill in parts: `cost` is `track` (plain connections) +
-   * `bridge` + `tunnel` + `hills` (working hill ground) + `ground` (clearing woods, rock and marsh). With them, how many new
+   * `bridge` + `tunnel` + `hills` (working hill ground off the platforms) + `ground` (clearing woods, rock, marsh and hill under a platform). With them, how many new
    * bridge spans and tunnel tiles it takes, and the hill tiles off the platforms the whole path runs over (`hillTiles`, laid
    * already or not, since trains climb both) and how many of those it newly lays onto (`newHillTiles`).
    */
@@ -1679,7 +1679,8 @@ export class World implements TrainWorld {
     let ground = 0;
     for (const t of cleared) {
       const price = this.price(this.terrain[t] === "forest" ? COSTS.clearing : (ROUGH_GROUND[this.terrain[t]!] ?? 0));
-      if (this.terrain[t] === "hill") hills += price;
+      // Hill under a platform is level, so trains don't climb it: its working is ground, not one of the hills.
+      if (this.terrain[t] === "hill" && this.stationOf[t] === -1) hills += price;
       else ground += price;
     }
     const extra = hills + ground;

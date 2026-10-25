@@ -6,7 +6,7 @@ import type { Terrain } from "../src/sim/terrain";
 import { type Train, createTrainAt, stepTrain } from "../src/sim/train";
 import { HILL_SPEED, ROUTE_MARGIN, World } from "../src/sim/world";
 import { formatMoney, formatShortMoney } from "../src/ui/format";
-import { levelNote, trackTag } from "../src/ui/tracktag";
+import { landDragTag, levelNote, trackTag, trainHillsText, worthLevel } from "../src/ui/tracktag";
 
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
   if (!result.ok) throw new Error(result.reason);
@@ -269,5 +269,89 @@ describe("the track price tag", () => {
     expect(levelNote(world, plans, true, world.defaultRail())).toEqual({ extra: "", still: false });
     // With no way round, Level track says the hill is still there.
     expect(levelNote(world, { cheapest: plans.cheapest, level: null }, true, world.defaultRail()).still).toBe(true);
+  });
+});
+
+describe("hill under a platform", () => {
+  it("is charged as ground, not as one of the hills, when track leaves the platform", () => {
+    const terrain = Array.from({ length: 20 * 5 }, (_, i): Terrain => (Math.floor(i / 20) === 2 && i % 20 >= 1 && i % 20 <= 3 ? "hill" : "grass"));
+    const world = new World(20, 5, terrain);
+    world.money = 50_000_000;
+    unwrap(world.layTrack(World.trackPath(0, 2, 3, 2)));
+    unwrap(world.placeStation(2, 2, "x"));
+    const quote = world.trackQuote(World.trackPath(3, 2, 10, 2));
+    expect(quote.newHillTiles).toBe(0);
+    expect(quote.hills).toBe(0);
+    expect(quote.ground).toBeGreaterThan(0);
+    expect(quote.cost).toBe(quote.track + quote.bridge + quote.tunnel + quote.hills + quote.ground);
+    expect(trackTag(world, quote)).not.toContain("hills ×0");
+  });
+});
+
+describe("the tag on a narrow screen", () => {
+  it("leaves out the parts when the last line carries the hills", () => {
+    const terrain = Array.from({ length: 20 * 5 }, (_, i): Terrain => (Math.floor(i / 20) === 2 && i % 20 >= 6 && i % 20 <= 9 ? "hill" : "grass"));
+    const world = new World(20, 5, terrain);
+    world.money = 50_000_000;
+    const quote = world.trackQuote(World.trackPath(0, 2, 19, 2));
+    const wide = trackTag(world, quote, "level way +$38k")!.split("\n");
+    const narrow = trackTag(world, quote, "level way +$38k", false, true)!.split("\n");
+    expect(wide).toHaveLength(3);
+    expect(narrow).toEqual([wide[0], wide[2]]);
+  });
+});
+
+describe("the level way offered", () => {
+  const band = () => {
+    const terrain = Array.from({ length: 30 * 12 }, (_, i): Terrain => (i % 30 === 10 && Math.floor(i / 30) <= 8 ? "hill" : "grass"));
+    const world = new World(30, 12, terrain);
+    world.money = 50_000_000;
+    return world;
+  };
+
+  it("is the level route when it climbs fewer hills", () => {
+    const world = band();
+    const cheapest = world.planTrack(5, 7, 15, 7)!;
+    const level = world.planTrack(5, 7, 15, 7, { level: true })!;
+    expect(worthLevel(world, cheapest, level)).toBe(level);
+  });
+
+  it("is none when it is the same tiles, no better, or wasn't planned", () => {
+    const world = band();
+    const cheapest = world.planTrack(5, 7, 15, 7)!;
+    expect(worthLevel(world, cheapest, cheapest.map(([x, y]) => [x, y] as [number, number]))).toBeNull();
+    // A different way over just as many hills: up a row, across, and back down.
+    const detour: Array<[number, number]> = [[5, 7], ...World.trackPath(5, 6, 15, 6), [15, 7]];
+    expect(world.trackQuote(detour).hillTiles).toBe(world.trackQuote(cheapest).hillTiles);
+    expect(worthLevel(world, cheapest, detour)).toBeNull();
+    expect(worthLevel(world, cheapest, null)).toBeNull();
+  });
+});
+
+describe("the land tag while buying", () => {
+  it("says what another plot leaves, and turns pink once one can't be paid for", () => {
+    const world = new World(20, 5);
+    world.money = 100_000;
+    const tag = landDragTag(world, 3, 60_000, 200, 20_000);
+    expect(tag).toEqual({ label: `3 plots ${formatMoney(60_000)} · ${formatMoney(80_000)} left\n+${formatMoney(600)} a day to keep`, ok: true });
+    world.money = 15_000;
+    const short = landDragTag(world, 1, 20_000, 200, 20_000);
+    expect(short.ok).toBe(false);
+    expect(short.label).toBe(`1 plot ${formatMoney(20_000)} · only ${formatMoney(15_000)} left\n+${formatMoney(200)} a day to keep`);
+    world.money = null;
+    expect(landDragTag(world, 3, 60_000, 200, 20_000)).toEqual({ label: null, ok: true });
+  });
+});
+
+describe("a train panel's hills", () => {
+  it("names the line's hill tiles and at least a minute, and nothing for the railway's trains or a flat line", () => {
+    const world = strip(20, hills(9, 9));
+    const train = runner(world, 3, 15);
+    expect(world.lineHills(train).minutes).toBeLessThan(1);
+    expect(trainHillsText(world, train)).toBe("▲ 2 hill tiles on its line: about +1 min a round trip");
+    train.railway = true;
+    expect(trainHillsText(world, train)).toBe("");
+    const flat = strip(20);
+    expect(trainHillsText(flat, runner(flat, 3, 15))).toBe("");
   });
 });
