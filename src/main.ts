@@ -213,6 +213,8 @@ const ui: UiState = {
   trainKind: world.goal?.steel ? "freight" : "passenger",
   models: { passenger: world.defaultModel("passenger"), freight: world.defaultModel("freight") },
   rail: "steel",
+  trackMode: "track",
+  pendingLoop: null,
   businessKind: "shop",
   speed: 1,
   paused: false,

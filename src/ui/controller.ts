@@ -3,7 +3,7 @@ import type { Overlay, Renderer } from "../render/renderer";
 import { type Dir, E, N, S, W } from "../sim/dir";
 import { type Tool, offers } from "../sim/campaign";
 import { CAR_LENGTH, type TrainKind, pointBehindHead } from "../sim/train";
-import { type Axis, COSTS, type RailKind, ROUGH_GROUND, World } from "../sim/world";
+import { type Axis, COSTS, LOOP_MIN_SPAN, type LoopSuggestion, type RailKind, ROUGH_GROUND, World } from "../sim/world";
 import { DISTRICT_RADIUS } from "../sim/growth";
 import { MODELS, type ModelId, modelSummary } from "../sim/models";
 import { BUSINESSES, type BusinessKind, LAND_PRICE } from "../sim/business";
@@ -39,6 +39,10 @@ export interface UiState {
   models: Record<TrainKind, ModelId>;
   /** Rails the Track tool lays, while both are on sale. */
   rail: RailKind;
+  /** What a Track drag lays: track the cheapest way, or a passing loop beside the track dragged along. */
+  trackMode: "track" | "loop";
+  /** A passing loop the game has suggested for a stuck train, shown on the map until it is built or let go. */
+  pendingLoop: (LoopSuggestion & { trainId: number }) | null;
   /** What the Business tool builds. */
   businessKind: BusinessKind;
   speed: number;
@@ -97,6 +101,8 @@ export class Controller {
   private buyRefusal: string | null = null;
   /** The Track tool's last route, for the drag and the state of the map it was planned on. */
   private planned: { key: string; path: Array<[number, number]> } | null = null;
+  /** The loop a Track drag in loop mode would lay, for the drag and the state of the map it was planned on. */
+  private plannedLoop: { key: string; plan: ReturnType<World["planLoop"]> } | null = null;
   private pan: { x: number; y: number } | null = null;
   private readonly keys = new Set<string>();
   /** Fingers (or pens) on the canvas, by pointer id, at their latest screen position. */
@@ -176,6 +182,8 @@ export class Controller {
   }
 
   select(selection: Selection): void {
+    // A suggested loop belongs to the stuck train's panel: it goes when that panel does.
+    if (this.ui.pendingLoop && (selection?.kind !== "train" || selection.id !== this.ui.pendingLoop.trainId)) this.ui.pendingLoop = null;
     this.ui.selection = selection;
     this.renderer.invalidateSelection();
   }
@@ -255,7 +263,7 @@ export class Controller {
 
   overlay(): Overlay {
     let preview: number[] = [];
-    let previewPath: Array<[number, number]> = [];
+    let previewPath: ReadonlyArray<readonly [number, number]> = [];
     let previewLabel: string | null = null;
     let previewValid = true;
     let hint: string | null = null;
@@ -263,6 +271,10 @@ export class Controller {
     const world = this.world;
     switch (this.ui.tool) {
       case "track": {
+        if (this.ui.trackMode === "loop") {
+          ({ preview, previewPath, previewLabel, previewValid, hint } = this.loopOverlay(hover));
+          break;
+        }
         const rail = this.rail();
         hint = `Drag from one end to the other: the track takes the cheapest way. Track with ${rail} rails ${formatMoney(world.connectionPrice("track", rail))} a tile, +${formatMoney(world.price(COSTS.clearing))} to clear woods, more over hills, rock and marsh; ${world.bridgeMetal()} bridges ${formatMoney(world.connectionPrice("bridge", rail))} a span across water, tunnels ${formatMoney(world.price(COSTS.tunnel))} a tile through mountains`;
         if (!hover) break;
@@ -381,6 +393,15 @@ export class Controller {
         break;
       case "select":
         break;
+    }
+    // A loop suggested for a stuck train shows where it would go, with its price, until it is built or let go.
+    const pending = this.ui.pendingLoop;
+    if (pending && preview.length === 0) {
+      previewPath = pending.path;
+      preview = pending.path.map(([x, y]) => world.index(x, y));
+      const reason = world.checkTrack(pending.path, this.rail());
+      previewValid = reason === null;
+      previewLabel = reason ?? this.priceTag(pending.cost, world.trackQuote(pending.path, this.rail()).upkeep, "a day to keep") ?? "Passing loop";
     }
     this.ui.hint = hint;
     const sel = this.ui.selection;
@@ -569,6 +590,42 @@ export class Controller {
     this.say(`${result.value.name} placed — add stops to its timetable`);
   }
 
+  /** What the Track tool shows while it lays passing loops: the loop a drag along your track would lay, its price, or why not. */
+  private loopOverlay(hover: { x: number; y: number } | null): Pick<Overlay, "preview" | "previewPath" | "previewLabel" | "previewValid"> & { hint: string } {
+    const world = this.world;
+    const rail = this.rail();
+    const empty = { preview: [], previewPath: [], previewLabel: null, previewValid: true };
+    const intro = `Drag along a straight stretch of your single track, at least ${LOOP_MIN_SPAN + 1} tiles, to lay a passing loop beside it: a second track joined at both ends, where trains coming opposite ways pass. ${formatMoney(world.connectionPrice("track", rail))} a tile of track`;
+    if (!hover) return { ...empty, hint: intro };
+    if (!this.trackStart) return { ...empty, preview: [world.index(hover.x, hover.y)], hint: intro };
+    const plan = this.loopPlan(this.trackStart, hover);
+    if ("reason" in plan) {
+      const line = this.straightDrag(this.trackStart, hover);
+      return { preview: line.map(([x, y]) => world.index(x, y)).filter((t) => t >= 0), previewPath: [], previewLabel: plan.reason, previewValid: false, hint: plan.reason };
+    }
+    const reason = world.checkTrack(plan.path, rail);
+    const quote = world.trackQuote(plan.path, rail);
+    return {
+      preview: plan.path.map(([x, y]) => world.index(x, y)),
+      previewPath: plan.path,
+      previewLabel: reason ?? this.priceTag(quote.cost, quote.upkeep, "a day to keep", [quote.bridge > 0 ? `bridge ${formatMoney(quote.bridge)}` : ""]),
+      previewValid: reason === null,
+      hint: reason ?? `Passing loop beside ${plan.path.length - 2} tiles of track: ${formatMoney(quote.cost)}`,
+    };
+  }
+
+  /** The tiles a loop drag runs along: from `start` straight along the drag's longer axis. */
+  private straightDrag(start: { x: number; y: number }, end: { x: number; y: number }): Array<[number, number]> {
+    return Math.abs(end.x - start.x) >= Math.abs(end.y - start.y) ? World.trackPath(start.x, start.y, end.x, start.y) : World.trackPath(start.x, start.y, start.x, end.y);
+  }
+
+  /** The passing loop a drag from `start` to `end` lays, kept while the drag and the map stay as they are. */
+  private loopPlan(start: { x: number; y: number }, end: { x: number; y: number }): ReturnType<World["planLoop"]> {
+    const key = `loop,${start.x},${start.y},${end.x},${end.y},${this.world.version},${this.world.buildingsVersion}`;
+    if (this.plannedLoop?.key !== key) this.plannedLoop = { key, plan: this.world.planLoop(start.x, start.y, end.x, end.y) };
+    return this.plannedLoop.plan;
+  }
+
   /** The rails the Track tool lays: the ones picked while they are on sale, else the newest on sale. */
   private rail(): RailKind {
     return this.world.railsOnSale().includes(this.ui.rail) ? this.ui.rail : this.world.defaultRail();
@@ -595,6 +652,16 @@ export class Controller {
     const start = this.trackStart;
     this.trackStart = null;
     if (!start || !end) return;
+    if (this.ui.trackMode === "loop") {
+      if (start.x === end.x && start.y === end.y) return;
+      const result = this.world.layLoop(start.x, start.y, end.x, end.y, this.rail());
+      if (!result.ok) this.refuse(result.reason);
+      else {
+        this.sound.play("track", LOOP_MIN_SPAN);
+        this.say(`Passing loop laid${result.value > 0 ? `: ${formatMoney(result.value)}` : ""}`);
+      }
+      return;
+    }
     const path = this.dragPath(start, end);
     if (path.length < 2) return;
     const result = this.world.layTrack(path, this.rail());

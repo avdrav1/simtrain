@@ -23,6 +23,7 @@ import {
   type GoalStatus,
   INTERCHANGE_REACH,
   listNames,
+  LOOP_MIN_SPAN,
   NAME_MAX,
   ROUGH_GROUND,
   type RailKind,
@@ -236,6 +237,8 @@ export class Hud {
   private readonly stationKindSelect: HTMLSelectElement;
   /** Iron or steel rails for the Track tool, while both are on sale. */
   private readonly railSelect: HTMLSelectElement;
+  /** The Track tool's choice: track the cheapest way, or a passing loop beside track dragged along. */
+  private readonly trackModeSelect: HTMLSelectElement;
   private readonly businessSelect: HTMLSelectElement;
   private readonly carsSelect: HTMLSelectElement;
   private readonly kindSelect: HTMLSelectElement;
@@ -394,6 +397,12 @@ export class Hud {
       [el("option", { value: "iron" }), el("option", { value: "steel" })],
     );
     this.railSelect.value = ui.rail;
+    this.trackModeSelect = el(
+      "select",
+      { title: "What a drag lays", onchange: () => (ui.trackMode = this.trackModeSelect.value as UiState["trackMode"]) },
+      [el("option", { value: "track" }, ["Track"]), el("option", { value: "loop" }, ["Passing loop"])],
+    );
+    this.trackModeSelect.value = ui.trackMode;
     this.businessSelect = el(
       "select",
       { title: "Kind of business", onchange: () => (ui.businessKind = this.businessSelect.value as BusinessKind) },
@@ -419,6 +428,7 @@ export class Hud {
     // The tool's own choices sit in a bar of their own under the toolbar, so the toolbar keeps to one row on an iPad.
     this.toolOptions = el("div", { className: "toolbar tool-options" }, [
       this.stationKindSelect,
+      this.trackModeSelect,
       this.railSelect,
       this.businessSelect,
       this.turnButton,
@@ -1541,6 +1551,8 @@ export class Hud {
     const sel = this.ui.selection;
     const open = sel?.kind === "train" ? ring.find((t) => t.id === sel.id && !t.railway) : undefined;
     if (open) {
+      // A suggested loop on the map: the pointer leaves the panel to the player.
+      if (this.ui.pendingLoop?.trainId === open.id) return null;
       const waiting = ring.filter((t) => t.blockedBy === open.id);
       if (this.backUpButton?.isConnected && this.backUpButton.offsetParent !== null) return { target: [this.backUpButton], text: `Back up to let ${listNames(waiting)} by` };
       if (this.overviewTab?.isConnected) return { target: [this.overviewTab], text: "Open Overview to back it up" };
@@ -2382,7 +2394,9 @@ export class Hud {
       }
       if (this.railSelect.value !== this.ui.rail) this.railSelect.value = this.ui.rail;
     }
-    this.toolOptions.hidden = !(["station", "train", "business"].includes(this.ui.tool) || railChoice);
+    this.trackModeSelect.hidden = this.ui.tool !== "track";
+    if (this.trackModeSelect.value !== this.ui.trackMode) this.trackModeSelect.value = this.ui.trackMode;
+    this.toolOptions.hidden = !["station", "train", "business", "track"].includes(this.ui.tool);
     if (this.ui.tool !== this.lastTool) {
       this.lastTool = this.ui.tool;
       this.firstUseTip(this.ui.tool);
@@ -2578,7 +2592,7 @@ export class Hud {
     if (stuck !== this.seenStuck && this.modal.hidden) {
       this.seenStuck = stuck;
       if (ring) {
-        this.toast(`${listNames(ring)} are stuck, each waiting for ${ring.length === 2 ? "the other" : "the next"} on single track. Open one and press Back up; a passing loop stops it happening again.`, "error");
+        this.toast(`${listNames(ring)} are stuck, each waiting for ${ring.length === 2 ? "the other" : "the next"} on single track. Open one and press Back up, or Add a passing loop so they can get by.`, "error");
         this.controller.sound.play("error");
       }
     }
@@ -2737,13 +2751,56 @@ export class Hud {
         else this.controller.say(`${train.name} backs up to let ${waiting.length > 0 ? listNames(waiting) : "the other train"} by`);
       },
     }, ["⇦ Back up"]);
-    const stuck = el("div", { className: "actions" }, [backUp]);
+    // A passing loop where their line has room: shown on the map with its price, built once confirmed.
+    const addLoop = el("button", {
+      title: "Find a straight stretch of their line with room beside it, and show where a passing loop would go",
+      onclick: () => {
+        const suggestion = this.world.suggestLoop(train.id);
+        if (!suggestion) {
+          this.controller.refuse(`No straight stretch of their line ${LOOP_MIN_SPAN + 1} tiles long has room beside it. Pick Track, then Passing loop, and drag along your track where you want one`);
+          return;
+        }
+        this.ui.pendingLoop = { ...suggestion, trainId: train.id };
+        const [x, y] = suggestion.path[Math.floor(suggestion.path.length / 2)]!;
+        this.controller.centerOn(x + 0.5, y + 0.5);
+      },
+    }, ["⇄ Add a passing loop"]);
+    const buildLoop = el("button", {
+      className: "primary",
+      onclick: () => {
+        const pending = this.ui.pendingLoop;
+        if (!pending) return;
+        const result = this.world.layLoop(pending.from.x, pending.from.y, pending.to.x, pending.to.y);
+        if (!result.ok) {
+          this.controller.refuse(result.reason);
+          return;
+        }
+        this.ui.pendingLoop = null;
+        this.controller.sound.play("track", LOOP_MIN_SPAN);
+        // Back one of the stuck trains up so the loop gets used, this one first.
+        const jam = this.world.jam(train);
+        const movers = jam ? [train, ...jam.ring.filter((t) => t !== train)].filter((t) => !t.railway && !this.world.jam(t)?.queued) : [];
+        const moved = movers.find((t) => this.world.backUp(t.id).ok);
+        const cost = result.value > 0 ? `: ${formatMoney(result.value)}` : "";
+        this.controller.say(moved ? `Passing loop built${cost}. ${moved.name} backs up to let the other by` : `Passing loop built${cost}`);
+      },
+    }, ["Build it"]);
+    const cancelLoop = el("button", { onclick: () => (this.ui.pendingLoop = null) }, ["Cancel"]);
+    const stuck = el("div", { className: "actions" }, [backUp, addLoop, buildLoop, cancelLoop]);
     this.backUpButton = backUp;
     this.live = () => {
       performance.refresh();
       status.textContent = describeTrain(this.world, train);
       const jam = this.world.jam(train);
-      stuck.hidden = train.railway || !jam || jam.queued;
+      const pending = this.ui.pendingLoop?.trainId === train.id ? this.ui.pendingLoop : null;
+      stuck.hidden = train.railway || (!jam && !pending);
+      backUp.hidden = !jam || jam.queued || pending !== null;
+      addLoop.hidden = pending !== null;
+      buildLoop.hidden = cancelLoop.hidden = pending === null;
+      if (pending) {
+        const text = this.world.money === null ? "Build the loop" : `Build the loop: ${formatMoney(pending.cost)}`;
+        if (buildLoop.textContent !== text) buildLoop.textContent = text;
+      }
       condition.textContent = trainCondition(this.world, train);
       cargo.textContent = freight
         ? train.cargo > 0 && train.cargoKind

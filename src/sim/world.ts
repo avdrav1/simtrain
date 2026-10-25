@@ -154,6 +154,16 @@ import {
 
 /** Steps along its route a train looks, through junctions and crossings, for single track it must wait to enter. */
 const LINE_LOOK_AHEAD = 3;
+/** A passing loop the game suggests (see World.suggestLoop): the drag that lays it, the track it lays and what that costs. */
+export interface LoopSuggestion {
+  from: { x: number; y: number };
+  to: { x: number; y: number };
+  path: Array<[number, number]>;
+  cost: number;
+}
+
+/** Junction to junction, the shortest passing loop: each side then holds the longest train with room to spare. */
+export const LOOP_MIN_SPAN = MAX_CARS + 3;
 /** How long trains must have been held up, each by the next round a ring, before they count as jammed. */
 const JAM_MINUTES = 3;
 
@@ -1601,6 +1611,11 @@ export class World implements TrainWorld {
 
   /** Why the track along `path` cannot be laid with `rail` rails, or null if it can. */
   checkTrack(path: ReadonlyArray<readonly [number, number]>, rail: RailKind = this.defaultRail()): string | null {
+    return this.trackProblem(path) ?? this.unaffordable(this.trackCost(path, rail));
+  }
+
+  /** Why the track along `path` cannot be laid, money aside, or null if it can. */
+  private trackProblem(path: ReadonlyArray<readonly [number, number]>): string | null {
     if (path.length < 2) return "Drag across at least two tiles to lay track";
     for (let i = 0; i < path.length; i++) {
       const [x, y] = path[i]!;
@@ -1635,7 +1650,7 @@ export class World implements TrainWorld {
         if (axisOf(d) !== station.axis) return `Track cannot branch off inside ${station.name}`;
       }
     }
-    return this.unaffordable(this.trackCost(path, rail));
+    return null;
   }
 
   /**
@@ -1696,6 +1711,58 @@ export class World implements TrainWorld {
     this.track[b]! |= bit(opposite(d));
     // Laying track clears woodland under it.
     for (const tile of [a, b]) if (this.terrain[tile] === "forest") this.terrain[tile] = "grass";
+  }
+
+  /**
+   * The passing loop a drag along your track from (ax,ay) to (bx,by) lays: a second track one tile to
+   * the side of the straight stretch between them, joined to it at both ends, where trains coming
+   * opposite ways can pass. The drag is read along its longer axis. Of the two sides, the one that can
+   * be laid, the cheaper if both can. Money aside: checkTrack says whether it is affordable.
+   */
+  planLoop(ax: number, ay: number, bx: number, by: number): { path: Array<[number, number]> } | { reason: string } {
+    const alongX = Math.abs(bx - ax) >= Math.abs(by - ay);
+    const span = alongX ? Math.abs(bx - ax) : Math.abs(by - ay);
+    const along: Dir = alongX ? (bx >= ax ? E : W) : by >= ay ? S : N;
+    if (span < LOOP_MIN_SPAN) return { reason: `Drag at least ${LOOP_MIN_SPAN + 1} tiles along your track: each side of a loop must hold a whole train` };
+    const straight = alongX ? STRAIGHT_EW : STRAIGHT_NS;
+    const line: Array<[number, number]> = [];
+    for (let k = 0; k <= span; k++) line.push([ax + dx(along) * k, ay + dy(along) * k]);
+    const tiles = line.map(([x, y]) => this.index(x, y));
+    if (tiles.some((t) => t < 0)) return { reason: "A loop must stay on the map" };
+    // The line between: your own track running straight through each tile, over a crossing at most.
+    const own = (t: number) => (this.track[t]! & straight) === straight && (!this.mainLine.has(t) || this.track[t] === 0b1111);
+    if (!tiles.every(own)) return { reason: "Drag along a straight stretch of your own track to lay a passing loop beside it" };
+    // Its ends: plain straight track, where the loop branches off.
+    for (const t of [tiles[0]!, tiles.at(-1)!]) {
+      if (this.track[t] !== straight || this.stationOf[t] !== -1 || this.signals.has(t)) {
+        return { reason: "Both ends of a loop must be on plain straight track: not a junction, crossing, platform or signal" };
+      }
+    }
+    let best: { path: Array<[number, number]>; cost: number } | null = null;
+    let why: string | null = null;
+    for (const side of alongX ? [N, S] : [E, W]) {
+      const beside = line.map(([x, y]): [number, number] => [x + dx(side), y + dy(side)]);
+      const path: Array<[number, number]> = [line[0]!, ...beside, line.at(-1)!];
+      const taken = beside.some(([x, y]) => {
+        const t = this.index(x, y);
+        return t < 0 || this.track[t] !== 0 || this.mainLine.has(t);
+      });
+      const reason = taken ? "There's no room beside it: other track is in the way on both sides" : this.trackProblem(path);
+      if (reason) {
+        why ??= reason;
+        continue;
+      }
+      const cost = this.trackCost(path);
+      if (!best || cost < best.cost) best = { path, cost };
+    }
+    return best ? { path: best.path } : { reason: why! };
+  }
+
+  /** Lays the passing loop a drag from (ax,ay) to (bx,by) plans (see planLoop): what it cost. */
+  layLoop(ax: number, ay: number, bx: number, by: number, rail: RailKind = this.defaultRail()): Result<number> {
+    const plan = this.planLoop(ax, ay, bx, by);
+    if ("reason" in plan) return fail(plan.reason);
+    return this.layTrack(plan.path, rail);
   }
 
   // ---- stations ----
@@ -2738,6 +2805,49 @@ export class World implements TrainWorld {
       chain.push(t);
     }
     return undefined;
+  }
+
+  /**
+   * Where a passing loop would let `train` and the trains it is held up by get by each other: beside a
+   * straight stretch of single track they all run along (to their stops and on to the next), a little
+   * longer than the shortest loop where it fits, the cheapest of those counting each tile it lies from
+   * `train` as a tile of track more. Null where none of their way is straight and long enough with
+   * room beside it. With the money it costs, which may be more than there is.
+   */
+  suggestLoop(trainId: number): LoopSuggestion | null {
+    const train = this.trains.find((t) => t.id === trainId);
+    if (!train || train.railway) return null;
+    const jam = this.jam(train);
+    const by = this.trains.find((t) => t.id === train.blockedBy);
+    const trains = jam ? [...jam.ring, ...(jam.queued ? [train] : [])] : by ? [train, by] : [train];
+    const way = new Set<number>();
+    for (const t of trains) {
+      if (t.railway) continue;
+      for (const step of [...t.path, ...t.route, ...(this.nextLeg(t) ?? [])]) if (step !== "reverse") way.add(step.tile);
+    }
+    const head = train.path[0]!.tile;
+    const [hx, hy] = [head % this.width, Math.floor(head / this.width)];
+    const tile = this.connectionPrice("track", this.defaultRail());
+    const found: (LoopSuggestion & { score: number })[] = [];
+    for (const span of [LOOP_MIN_SPAN + 1, LOOP_MIN_SPAN]) {
+      for (const t of way) {
+        const [x, y] = [t % this.width, Math.floor(t / this.width)];
+        for (const along of [E, S] as const) {
+          const [ex, ey] = [x + dx(along) * span, y + dy(along) * span];
+          const end = this.index(ex, ey);
+          if (end < 0 || !way.has(end)) continue;
+          const plan = this.planLoop(x, y, ex, ey);
+          if ("reason" in plan) continue;
+          const cost = this.trackCost(plan.path);
+          const away = Math.abs((x + ex) / 2 - hx) + Math.abs((y + ey) / 2 - hy);
+          const score = cost + away * tile;
+          found.push({ from: { x, y }, to: { x: ex, y: ey }, path: plan.path, cost, score });
+        }
+      }
+      if (found.length > 0) break;
+    }
+    const best = found.sort((a, b) => a.score - b.score)[0];
+    return best ? { from: best.from, to: best.to, path: best.path, cost: best.cost } : null;
   }
 
   /**
