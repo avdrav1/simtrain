@@ -537,6 +537,11 @@ kbd {
   display: none;
 }
 
+/* An era card comes at midnight with the day's news: over the toasts, which come before it. */
+.modal-backdrop.over-toasts {
+  z-index: 6;
+}
+
 .modal {
   width: min(520px, calc(100% - 32px));
   max-height: calc(100% - 32px);

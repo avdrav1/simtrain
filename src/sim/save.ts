@@ -221,6 +221,7 @@ const saveSchema = z.object({
           from: z.array(z.string().max(40)),
           to: z.string().max(40).nullable(),
           estimate: money,
+          target: money.nullable().default(null),
         }),
       ),
       pending: z.number().int().positive().nullable(),

@@ -36,6 +36,8 @@ export interface EraBeat {
   to: ModelId | null;
   /** Dollars: a panic's takings lost a day, the cost of relaying the iron; 0 for an engine. */
   estimate: number;
+  /** panic: the net worth target it lowered this year's to, or null if it left it as it was. */
+  target: number | null;
 }
 
 export interface EraState {
@@ -98,10 +100,8 @@ export const TRADE_IN_REFUND = 0.75;
 export const IRON_WORN_DAYS = 24;
 /** …and costs this many times plain track's upkeep more. */
 export const WORN_IRON_EXTRA = 2;
-/** The steel rails card needs this many tiles of iron track. */
+/** The steel rails card needs this many tiles of iron track, and comes once some of it is worn (so its numbers are never nothing). */
 export const RAILS_BEAT_TILES = 10;
-/** It comes once some iron is this close to worn. */
-const RAILS_WARN_DAYS = 2;
 
 const ERA_SALT = 0x3c6ef372;
 
@@ -159,10 +159,15 @@ export function wornIron(world: World, at = world.time): number[] {
     .map(([t]) => t);
 }
 
+/** The upkeep modifier rails are relaid at: the run's cards, but not cutting back through a panic, which saves on upkeep only. */
+export function relayModifier(world: World): number {
+  return world.mods().upkeep / world.eraModsCache.upkeep;
+}
+
 /** What relaying every iron land tile in steel costs now, as the midnight relay charges it. */
 export function relayCost(world: World): number {
   const tonnes = ironLand(world).reduce((sum, [t]) => sum + (RAIL_TONNES * edgesOf(world.track[t]!).length) / 2, 0);
-  return Math.round(tonnes * world.railPrice("steel") * world.mods().upkeep);
+  return Math.round(tonnes * world.railPrice("steel") * relayModifier(world));
 }
 
 /** What the worn iron adds to a day's upkeep now. */
@@ -296,7 +301,20 @@ export function rollBeat(world: World, at: number): EraBeat | null {
 }
 
 function beatOf(world: World, kind: BeatKind, name: string, day: number, fields: Partial<EraBeat> = {}): EraBeat {
-  return { id: world.nextBeatId++, kind, name, day, until: null, choice: null, from: [], to: null, estimate: 0, ...fields };
+  return { id: world.nextBeatId++, kind, name, day, until: null, choice: null, from: [], to: null, estimate: 0, target: null, ...fields };
+}
+
+/** The day (from 1) a dated panic's month begins, and its name. */
+function datedPanics(world: World): Array<{ from: number; year: number; name: string }> {
+  return PANICS.map(([year, month]) => ({ from: dayOfDate(world.startYear, [year, month]), year, name: `The Panic of ${year}` }));
+}
+
+/**
+ * Whether a dated panic that hasn't come yet, and that the company is big enough for, is due within
+ * `within` days after `day`: other beats hold back so they don't crowd it out with the gaps after them.
+ */
+function datedPanicAhead(world: World, day: number, within: number): boolean {
+  return datedPanics(world).some((p) => p.from > day && p.from <= day + within && !world.era.beats.some((b) => b.name === p.name) && panicFits(world, p.from));
 }
 
 /** Whether a panic can hit the company now: trains enough, cash for a while, and not bankrupt; nor too soon after the last. */
@@ -323,20 +341,21 @@ function panic(world: World, day: number, at: number, name: string): EraBeat {
 }
 
 function datedPanic(world: World, day: number, at: number): EraBeat | null {
-  for (const [year, month] of PANICS) {
-    const from = dayOfDate(world.startYear, [year, month]);
+  for (const { from, name } of datedPanics(world)) {
     if (day < from || day > from + DATED_GRACE_DAYS) continue;
-    const name = `The Panic of ${year}`;
     if (world.era.beats.some((b) => b.name === name) || !panicFits(world, day)) continue;
     return panic(world, day, at, name);
   }
   return null;
 }
 
+/** A panic by chance: never in a year history has its own panic (it would take its name), nor where it would keep a dated one off. */
 function genericPanic(world: World, day: number, at: number): EraBeat | null {
   if (day < world.era.since! + GENERIC_PANIC_FIRST_DAYS || !panicFits(world, day)) return null;
+  const year = world.startYear + Math.floor((day - 1) / YEAR_DAYS);
+  if (PANICS.some(([y]) => y === year) || datedPanicAhead(world, day, PANIC_GAP_DAYS + DATED_GRACE_DAYS)) return null;
   if (roll(mapSalt(world) ^ ERA_SALT ^ 0x50a1c, day) >= GENERIC_PANIC_CHANCE) return null;
-  return panic(world, day, at, `The Panic of ${world.startYear + Math.floor((day - 1) / YEAR_DAYS)}`);
+  return panic(world, day, at, `The Panic of ${year}`);
 }
 
 /** The new engine of `kind` that hauls most, and the player's trains it outclasses. */
@@ -349,6 +368,7 @@ function bestNew(world: World, kind: "passenger" | "freight", year: number): { t
 }
 
 function locoBeat(world: World, day: number): EraBeat | null {
+  if (datedPanicAhead(world, day, BEAT_MIN_GAP_DAYS)) return null;
   const year = world.startYear + Math.floor((day - 1) / YEAR_DAYS);
   const picks = (["passenger", "freight"] as const)
     .map((kind) => bestNew(world, kind, year))
@@ -366,7 +386,8 @@ function locoBeat(world: World, day: number): EraBeat | null {
 function railsBeat(world: World, day: number): EraBeat | null {
   if (world.era.railsAt !== null || day < dayOfDate(world.startYear, STEEL_RAILS_ON_SALE)) return null;
   const iron = ironLand(world);
-  if (iron.length < RAILS_BEAT_TILES || !iron.some(([, laid]) => day - laid >= IRON_WORN_DAYS - RAILS_WARN_DAYS)) return null;
+  if (iron.length < RAILS_BEAT_TILES || !iron.some(([, laid]) => day - laid >= IRON_WORN_DAYS)) return null;
+  if (datedPanicAhead(world, day, BEAT_MIN_GAP_DAYS)) return null;
   world.era.railsAt = day;
   return beatOf(world, "rails", "Steel rails", day, { estimate: relayCost(world) });
 }
@@ -391,7 +412,9 @@ function relieveTargets(world: World, beat: EraBeat, day: number): void {
   if (!t || t.year !== yearOf((day - 1) * MINUTES_PER_DAY)) return;
   const floor = startOfYearWorth(world, day);
   const lowered = Math.max(floor, Math.round((t.netWorth - beat.estimate * panicDaysThisYear(beat, day)) / 10_000) * 10_000);
-  t.netWorth = Math.min(t.netWorth, lowered);
+  if (lowered >= t.netWorth) return;
+  t.netWorth = lowered;
+  beat.target = lowered;
 }
 
 // ---- choices ----
@@ -510,8 +533,7 @@ export function beatText(world: World, beat: EraBeat): string[] {
       `${dated?.[2] ?? "A bank failure in New York spreads west: shippers hold back."} For ${PANIC_DAYS} months freight pays ${pct(1 - PANIC_FREIGHT)} less and fares ${pct(1 - PANIC_FARES)} less.`,
     ];
     if (beat.estimate > 0) lines.push(`That's about ${dollars(beat.estimate)} less a day at yesterday's takings.`);
-    const t = world.yearTargets;
-    if (t && t.year === yearOf((beat.day - 1) * MINUTES_PER_DAY) && beat.estimate > 0) lines.push(`This year's net worth target drops to ${dollars(t.netWorth)}.`);
+    if (beat.target !== null) lines.push(`This year's net worth target drops to ${dollars(beat.target)}.`);
     return lines;
   }
   if (beat.kind === "loco") {

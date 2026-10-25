@@ -1310,6 +1310,7 @@ export class Hud {
 
   private openModal(title: string, paragraphs: Array<string | Node>, buttons: HTMLButtonElement[]): void {
     this.ui.paused = true;
+    this.modal.classList.remove("over-toasts");
     this.modal.replaceChildren(
       el("div", { className: "modal" }, [
         el("h1", {}, [title]),
@@ -2194,6 +2195,8 @@ export class Hud {
     this.openModal(beat.name, card.body, []);
     this.modal.firstElementChild!.classList.add("era-card");
     this.modal.firstElementChild!.prepend(card.stamp);
+    // It opens at midnight, with the day's news: that waits under it rather than hide what happened.
+    this.modal.classList.add("over-toasts");
     this.controller.sound.play("era");
   }
 

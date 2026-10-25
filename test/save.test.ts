@@ -150,9 +150,9 @@ describe("saving the era", () => {
       lastBeatDay: 4,
       lastPanicDay: 3,
       beats: [
-        { id: 1, kind: "panic", name: "The Panic of 1875", day: 3, until: at + 2 * 1440, choice: "cut", from: [], to: null, estimate: 12_300 },
-        { id: 2, kind: "loco", name: "The 2-8-0 Consolidation", day: 4, until: at + 1440, choice: "tradeIn", from: ["american_freight"], to: "consolidation", estimate: 0 },
-        { id: 3, kind: "loco", name: "The 2-6-0 Mogul", day: 4, until: null, choice: null, from: ["american_freight"], to: "mogul", estimate: 0 },
+        { id: 1, kind: "panic", name: "The Panic of 1875", day: 3, until: at + 2 * 1440, choice: "cut", from: [], to: null, estimate: 12_300, target: null },
+        { id: 2, kind: "loco", name: "The 2-8-0 Consolidation", day: 4, until: at + 1440, choice: "tradeIn", from: ["american_freight"], to: "consolidation", estimate: 0, target: null },
+        { id: 3, kind: "loco", name: "The 2-6-0 Mogul", day: 4, until: null, choice: null, from: ["american_freight"], to: "mogul", estimate: 0, target: null },
       ],
       pending: 3,
       railsAt: 2,

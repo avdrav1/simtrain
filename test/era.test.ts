@@ -17,14 +17,16 @@ import {
   TRADE_IN_REFUND,
   WORN_IRON_EXTRA,
   activeBeats,
+  beatChips,
   beatText,
   choiceOptions,
+  relayCost,
   refreshEraMods,
   rollBeat,
   wornIron,
 } from "../src/sim/era";
 import { emptyStock } from "../src/sim/industry";
-import { steelRailPrice } from "../src/sim/history";
+import { PANICS, steelRailPrice } from "../src/sim/history";
 import type { ModelId } from "../src/sim/models";
 import { createRun } from "../src/sim/run";
 import { MINUTES_PER_DAY, YEAR_DAYS, dayOfDate } from "../src/sim/time";
@@ -82,7 +84,7 @@ function company(opts: { year?: number; trains?: number; kind?: TrainKind; model
 
 /** Fires a panic straight away, as the midnight roll would, for the effects alone. */
 function startPanic(world: World, days = PANIC_DAYS): EraBeat {
-  const beat: EraBeat = { id: world.nextBeatId++, kind: "panic", name: "The Panic of 1873", day: world.today(), until: world.time + days * DAY, choice: "ride", from: [], to: null, estimate: 0 };
+  const beat: EraBeat = { id: world.nextBeatId++, kind: "panic", name: "The Panic of 1873", day: world.today(), until: world.time + days * DAY, choice: "ride", from: [], to: null, estimate: 0, target: null };
   world.era.beats.push(beat);
   refreshEraMods(world);
   return beat;
@@ -153,6 +155,24 @@ describe("a panic", () => {
     expect(world.mods().fares).toBe(PANIC_FARES);
     unwrap(world.chooseBeat(beats[0]!.id, "ride"));
     expect(midnights(world, 10, 9 + PANIC_GAP_DAYS - 1).filter((b) => b.kind === "panic")).toEqual([]);
+  });
+
+  it("the real ones come on their month on every map: no panic by chance crowds them out or takes their name", () => {
+    for (const year of [1835, 1856, 1875, 1890]) {
+      for (let x = 0; x < 30; x++) {
+        const world = company({ year });
+        world.towns[0]!.x = x;
+        midnights(world, 2, 13 * YEAR_DAYS);
+        const panics = world.era.beats.filter((b) => b.kind === "panic");
+        for (const [y, month, flavour] of PANICS.filter(([y]) => y > year + 1 / 12 && y < year + 13)) {
+          const real = panics.find((b) => b.name === `The Panic of ${y}`);
+          expect(real?.day, `${y} in a ${year} start, town at ${x}`).toBe(dayOfDate(year, [y, month]));
+          expect(beatText(world, real!)[0]).toMatch(new RegExp(`^${flavour.replace(/[.&]/g, "\\$&")}`));
+        }
+        // A panic by chance never takes a real one's name.
+        for (const b of panics) if (beatText(world, b)[0]!.startsWith("A bank failure")) expect(PANICS.map(([y]) => `The Panic of ${y}`)).not.toContain(b.name);
+      }
+    }
   });
 
   it("passes over a company with too few trains, and is dropped a few months on", () => {
@@ -234,6 +254,49 @@ describe("a panic", () => {
     expect(ride.riders).toBe(1);
     expect(cut.riders).toBe(RETRENCH_RIDERS);
     expect(Math.abs(cut.charged - ride.charged * RETRENCH_UPKEEP)).toBeLessThanOrEqual(1);
+  });
+
+  it("cut back saves on all six months' upkeep, the last included, and not after", () => {
+    const charges = (choice: "ride" | "cut") => {
+      const world = company();
+      const beat = midnights(world, 2, 9)[0]!;
+      unwrap(world.chooseBeat(beat.id, choice));
+      const out: number[] = [];
+      for (let d = 10; d <= 10 + PANIC_DAYS; d++) {
+        world.time = (d - 1) * DAY - 0.25;
+        world.step(0.25);
+        out.push(world.ledger.yesterday.upkeep);
+      }
+      return out;
+    };
+    const ride = charges("ride");
+    const cut = charges("cut");
+    const shares = cut.map((c, i) => Math.round((c / ride[i]!) * 100) / 100);
+    expect(shares).toEqual([...Array(PANIC_DAYS).fill(RETRENCH_UPKEEP), 1]);
+  });
+
+  it("cut back saves on upkeep only, not on relaying iron in steel", () => {
+    const world = company({ year: 1875, rail: "iron" });
+    const cost = relayCost(world);
+    expect(cost).toBeGreaterThan(0);
+    startPanic(world).choice = "cut";
+    refreshEraMods(world);
+    expect(world.mods().upkeep).toBe(RETRENCH_UPKEEP);
+    expect(relayCost(world)).toBe(cost);
+  });
+
+  it("only says the net worth target drops when it does", () => {
+    const world = company();
+    world.setYearTargets();
+    const target = world.yearTargets!.netWorth;
+    midnights(world, 2, 8);
+    // About $1,000 a day less: too little to move a target counted in tens of thousands.
+    world.ledger.yesterday = { ...emptyLedger(), freight: 2_000, fares: 1_000 };
+    const beat = midnight(world, 9)!;
+    expect(beat.estimate).toBe(1_000);
+    expect(world.yearTargets!.netWorth).toBe(target);
+    expect(beat.target).toBeNull();
+    expect(beatText(world, beat).join(" ")).not.toMatch(/target drops/);
   });
 
   it("lowers this year's net worth target by what it should cost, never below where the year began", () => {
@@ -384,6 +447,16 @@ describe("steel rails", () => {
     expect(choiceOptions(world, beats[0]!).map((o) => o.choice)).toEqual(["relay", "wait"]);
     unwrap(world.chooseBeat(beats[0]!.id, "wait"));
     expect(midnights(world, 6, 40).filter((b) => b.kind === "rails")).toEqual([]);
+  });
+
+  it("come only once some iron is worn, so the card's numbers are never nothing", () => {
+    const world = ironCompany(1870);
+    const laid = Math.max(...world.ironRails.values());
+    const beat = midnights(world, 2, laid + IRON_WORN_DAYS + 5).find((b) => b.kind === "rails")!;
+    expect(beat.day).toBe(laid + IRON_WORN_DAYS);
+    expect(wornIron(world).length).toBeGreaterThan(0);
+    const words = [...beatText(world, beat), ...beatChips(world, beat).map((c) => c.text), ...choiceOptions(world, beat).map((o) => o.effect)].join(" ");
+    expect(words).not.toMatch(/\b0 of your|\$0 a day|^0 worn/);
   });
 
   it("relay now: every iron tile on land in steel at this year's price, as upkeep; bridges stay iron", () => {

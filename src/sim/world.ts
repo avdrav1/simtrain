@@ -117,7 +117,7 @@ import {
 import { MODELS, type ModelId, defaultModel, isModelId } from "./models";
 import { BREAKDOWN_MINUTES, OVERHAUL_SHARE, REPAIR_SHARE, ageYears, breakdownChance, roll, wearFactor } from "./wear";
 import { type MapEvent, endEvents, factoryOutput, rollEvent, townRiderFactor } from "./events";
-import { type Choice, type EraState, WORN_IRON_EXTRA, chooseBeat, endBeats, freshEra, hardTimes, ironLand, refundShare, relayCost, rollBeat, tradeInTrains, wornIron } from "./era";
+import { type Choice, type EraState, WORN_IRON_EXTRA, chooseBeat, endBeats, eraMods, freshEra, hardTimes, ironLand, refundShare, relayCost, relayModifier, rollBeat, tradeInTrains, wornIron } from "./era";
 import { type TownRequest, acceptRequest, offerRequest, recordDelivery, settleRequests } from "./requests";
 import { type Milestone, checkMilestones, seedMilestones } from "./milestones";
 import type { GrowthDay } from "./growthlog";
@@ -3830,7 +3830,8 @@ export class World implements TrainWorld {
         wornIron(this, at).length * WORN_IRON_EXTRA * UPKEEP_PER_TRACK_TILE,
       stations,
       land: this.plots.length * UPKEEP_PER_PLOT,
-      modifier: this.mods().upkeep,
+      // As things stood at `at`: the midnight closing a panic's last month still charges it as cut back.
+      modifier: this.run ? this.mods().upkeep : eraMods(this, at).upkeep,
       level: priceLevel(this.calendarYear(at)),
     };
   }
@@ -3881,7 +3882,7 @@ export class World implements TrainWorld {
         else this.ironRails.set(t, day);
       }
       if (relaid > 0) {
-        const cost = Math.round(relayTonnes * this.railPrice(relayKind, year) * this.mods().upkeep);
+        const cost = Math.round(relayTonnes * this.railPrice(relayKind, year) * relayModifier(this));
         this.charge("upkeep", cost);
         this.announce(`Relaid ${relaid} tiles of worn iron rail in ${relayKind}: ${formatDollars(cost)}`, "info");
       }
