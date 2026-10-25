@@ -2314,6 +2314,13 @@ button.locked {
   opacity: 0.65;
 }
 
+/* A train's Trade-in tag sits under its state, so the column stays narrow on a phone. */
+.panel table.lines .tag + .tag {
+  display: block;
+  width: fit-content;
+  margin-top: 4px;
+}
+
 .panel table.lines .swatch {
   display: inline-block;
   vertical-align: -2px;

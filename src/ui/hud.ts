@@ -2525,7 +2525,11 @@ export class Hud {
     return `${progress} · ${days}d ${hours}h`;
   }
 
-  /** Shows a message in the corner: at most three at once, each fading after a few seconds. */
+  /**
+   * Shows a message in the corner: at most three at once, each fading after a few seconds. An era
+   * card covers them, so their seconds don't count while one is open: the midnight's news is still
+   * there when it closes.
+   */
   private toast(text: string, kind: "info" | "good" | "great" | "error"): void {
     const last = this.message.lastElementChild;
     if (last && last.textContent === text && !last.classList.contains("leaving")) last.remove();
@@ -2533,10 +2537,16 @@ export class Hud {
     this.message.append(item);
     const live = [...this.message.children].filter((c) => !c.classList.contains("leaving"));
     for (const old of live.slice(0, Math.max(0, live.length - 3))) old.remove();
-    window.setTimeout(() => {
+    const tick = 250;
+    let left = MESSAGE_MS;
+    const timer = window.setInterval(() => {
+      if (!this.modal.hidden && this.modal.classList.contains("over-toasts")) return;
+      left -= tick;
+      if (left > 0 && item.isConnected) return;
+      window.clearInterval(timer);
       item.classList.add("leaving");
       window.setTimeout(() => item.remove(), 300);
-    }, MESSAGE_MS);
+    }, tick);
   }
 
   update(): void {
@@ -4352,8 +4362,9 @@ export class Hud {
                   this.controller.select({ kind: "train", id: train.id });
                 },
               }, [
-                el("td", {}, [el("div", { className: "line-name" }, [look, ` ${train.name} `, cells.trade]), cells.route]),
-                el("td", {}, [cells.state, cells.where]),
+                el("td", {}, [el("div", { className: "line-name" }, [look, ` ${train.name}`]), cells.route]),
+                // With its state, so the name cell stays one line on a phone.
+                el("td", {}, [cells.state, cells.trade, cells.where]),
                 el("td", {}, [cells.load, cells.cargo]),
                 ...(money ? [cells.profit] : []),
               ]);

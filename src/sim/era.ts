@@ -258,14 +258,14 @@ export function pendingBeat(world: World): EraBeat | undefined {
 }
 
 /**
- * At midnight: perhaps one beat comes. In business only, never in a run; not in the first days in
- * business, nor soon after another, nor while a card waits (one left two midnights takes its default).
+ * At midnight: perhaps one beat comes. In business only, never in a run or a showcase (the game
+ * with no goal, which is for watching); not in the first days in business, nor soon after another, nor while a card waits (one left two midnights takes its default).
  * Of those that can come: a dated panic, then steel rails, then a new engine, then a panic by chance.
  * A dated panic goes first so no other card takes its month or its grace days.
  */
 export function rollBeat(world: World, at: number): EraBeat | null {
   world.wornCount = wornIron(world, at).length;
-  if (world.run !== null || !inBusiness(world)) return null;
+  if (world.run !== null || world.goal === null || !inBusiness(world)) return null;
   const era = world.era;
   const day = dayAt(at);
   if (era.since === null) {
@@ -439,13 +439,14 @@ function dayUpkeep(world: World): number {
 export function choiceOptions(world: World, beat: EraBeat): ChoiceOption[] {
   if (beat.kind === "panic") {
     const saves = round100((1 - RETRENCH_UPKEEP) * dayUpkeep(world));
+    // Commuters ride on regardless, and their share of the fares isn't kept: so "up to".
     const fares = round100(world.ledger.yesterday.fares * PANIC_FARES * (1 - RETRENCH_RIDERS));
     return [
       { choice: "ride", name: CHOICE_NAME.ride, effect: "Keep everything running as it is", disabled: null },
       {
         choice: "cut",
         name: CHOICE_NAME.cut,
-        effect: `Upkeep ${pct(1 - RETRENCH_UPKEEP)} lower, ${pct(1 - RETRENCH_RIDERS)} fewer riders. Saves ≈ ${dollars(saves)} a day · ≈ ${dollars(fares)} fewer fares a day`,
+        effect: `Upkeep ${pct(1 - RETRENCH_UPKEEP)} lower, ${pct(1 - RETRENCH_RIDERS)} fewer riders, not counting commuters. Saves ≈ ${dollars(saves)} a day · up to ${dollars(fares)} fewer fares a day`,
         disabled: null,
       },
     ];
@@ -591,7 +592,7 @@ export function eraChip(world: World, item: EraItem): { icon: EraIcon; text: str
 /** A line for the checklist and the chip's card: what is in force, as chosen. */
 export function beatRecap(world: World, item: EraItem): string {
   if (item.kind === "panic") {
-    const cut = item.beat!.choice === "cut" ? ` · Cut back: upkeep −${pct(1 - RETRENCH_UPKEEP)}, riders −${pct(1 - RETRENCH_RIDERS)}` : "";
+    const cut = item.beat!.choice === "cut" ? ` · Cut back: upkeep −${pct(1 - RETRENCH_UPKEEP)}, riders −${pct(1 - RETRENCH_RIDERS)} (not commuters)` : "";
     return `Freight −${pct(1 - PANIC_FREIGHT)}, fares −${pct(1 - PANIC_FARES)}${cut} · ${months(monthsLeft(world, item.until!))} left`;
   }
   if (item.kind === "tradeIn") {
