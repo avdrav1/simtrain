@@ -18,6 +18,7 @@ import {
   SANDBOX_OFFER_GAP,
   type TownRequest,
   acceptRequest,
+  haulCandidates,
   inBusiness,
   offerRequest,
   requestProgress,
@@ -332,6 +333,35 @@ describe("the world's offers on a sandbox map", () => {
     settleRequests(world, at + 2 * MINUTES_PER_DAY);
     expect(world.requests).not.toContain(offer);
     expect(world.money).toBe(money);
+  });
+
+  it("never offer a haul from a factory that closes that same midnight", () => {
+    const game = () => {
+      const world = sandbox(1);
+      world.unlimitedMoney = true;
+      return world;
+    };
+    // The first midnight a factory a haul could come from closes.
+    const first = game();
+    let at = 0;
+    let shut: number | undefined;
+    while (shut === undefined && at < 240 * MINUTES_PER_DAY) {
+      const could = haulCandidates(first).map((c) => c.factoryId);
+      at = (Math.floor(first.time / MINUTES_PER_DAY) + 1) * MINUTES_PER_DAY;
+      first.step(at - first.time);
+      shut = first.factories.find((f) => f.closed && could.includes(f.id))?.id;
+    }
+    expect(shut).toBeDefined();
+    // The same game again, with that factory owed an offer and room for it as that midnight comes.
+    const world = game();
+    world.step(at - 1 - world.time);
+    world.requests = [];
+    world.offerLog = { [`owed:${shut}`]: at / MINUTES_PER_DAY - 1 };
+    world.step(1);
+    const factory = world.factories.find((f) => f.id === shut)!;
+    expect(factory.closed).toBe(true);
+    expect(world.requests.filter((r) => r.factoryId === shut)).toEqual([]);
+    expect(world.news.filter((n) => n.at === world.time && n.text.startsWith(`✉ ${factory.name}`))).toEqual([]);
   });
 
   it("can be turned down at no cost, and that town asks nothing more for half a year", () => {

@@ -3857,8 +3857,9 @@ export class World implements TrainWorld {
     this.ledger = { today: emptyLedger(), yesterday: this.ledger.today };
     if (Math.round(at / MINUTES_PER_DAY) % YEAR_DAYS === 0) this.closeYear(at);
     checkMilestones(this, at);
-    offerRequest(this, at);
+    // The day's event first, so no offer names a factory it closes this midnight.
     rollEvent(this, at);
+    offerRequest(this, at);
     if (this.money === null || this.unlimitedMoney) {
       this.version++;
       return;
