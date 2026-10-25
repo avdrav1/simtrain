@@ -537,6 +537,11 @@ kbd {
   display: none;
 }
 
+/* An era card comes at midnight with the day's news: over the toasts, which come before it. */
+.modal-backdrop.over-toasts {
+  z-index: 6;
+}
+
 .modal {
   width: min(520px, calc(100% - 32px));
   max-height: calc(100% - 32px);
@@ -2970,4 +2975,102 @@ button.turn {
 
 #hud.phone .payoff-bar {
   width: 100%;
+}
+
+/* ---- eras (src/ui/era.ts): the card a panic, a new engine or steel rails opens, the chip by the clock, This era rows ---- */
+
+.toolbar .group.time > button.era-chip {
+  gap: 5px;
+  padding: 4px 10px;
+  color: var(--warn);
+  background: var(--gold-bg);
+}
+
+.era-chip .short {
+  display: none;
+}
+
+/* On a narrow screen, the icon and the months left (or tiles worn) only. */
+@media (max-width: 599px) {
+  .era-chip .label {
+    display: none;
+  }
+
+  .era-chip .short {
+    display: inline;
+  }
+}
+
+.modal .era-stamp {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-variant: small-caps;
+  letter-spacing: 0.06em;
+  color: var(--warn);
+}
+
+.era-stamp svg,
+.era-chips svg,
+.era-chip svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.era-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 2px;
+}
+
+.era-chips > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  font-size: 12.5px;
+  border-radius: 999px;
+  background: var(--control);
+  border: 1px solid var(--border);
+}
+
+.modal .era-choices .card.era-a {
+  border-top-color: var(--good);
+}
+
+.modal .era-choices .card.era-b {
+  border-top-color: var(--accent-strong);
+}
+
+.modal .era-choices .card:disabled .card-text {
+  color: var(--bad);
+}
+
+.guide .steps > li.era-row::before {
+  content: "⌛";
+  color: var(--warn);
+}
+
+.guide .steps > li.era-row .title,
+.modal .era-recap .title {
+  font-weight: 600;
+}
+
+.guide .steps > li.era-row button,
+.modal .era-recap button {
+  margin-top: 4px;
+  padding: 3px 10px;
+  font-size: 12px;
+}
+
+.modal ol.era-recap {
+  padding-left: 20px;
+}
+
+.panel button.trade-in {
+  margin-bottom: 6px;
 }

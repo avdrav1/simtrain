@@ -57,6 +57,7 @@ describe("the steel mission", () => {
       lowest = Math.min(lowest, world.money!);
     }
     expect(world.goal!.status).toBe("won");
+    expect(world.era.beats).toEqual([]);
     expect(lowest).toBeGreaterThan(0);
     // A thoughtful first try is slower and dearer than this: leave it a good margin of both.
     expect(world.goal!.endedAt!).toBeLessThanOrEqual((mission.config.deadlineDay - 2) * MINUTES_PER_DAY);

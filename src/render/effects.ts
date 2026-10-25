@@ -33,6 +33,8 @@ const TAKINGS_FILL = 0x9dff9d;
 const FIRST_FILL = 0xffd479;
 const LOST_FILL = 0xff8a80;
 const LAND_FILL = 0xf2b134;
+/** Takings in a panic: the HUD's warning amber, with a down arrow. */
+const HARD_FILL = 0xffc75f;
 /** A station whose riders gave up this recently shows its crowd in red. */
 const LOST_SHOWS = 3_000;
 /** How long a town's new building or storey flickers, in real milliseconds. */
@@ -83,6 +85,8 @@ interface Float {
   /** Freight takings' tonnes and cargo, shown beside the money; null cargo for fares, or once two cargoes have added up. */
   tonnes: number;
   cargo: Cargo | null;
+  /** Paid during a panic, at its lower rates. */
+  hard: boolean;
   /** performance.now() when it started. */
   born: number;
   live: boolean;
@@ -135,7 +139,7 @@ export class Effects {
     for (; i < moments.length; i++) {
       const m = moments[i]!;
       if (m.kind === "earned") {
-        this.addFloat(m.stationId, "earned", m.amount, m.first ? (m.freight ? "First delivery paid!" : "First fare!") : null, now, m.tonnes ?? 0, m.cargo ?? null);
+        this.addFloat(m.stationId, "earned", m.amount, m.first ? (m.freight ? "First delivery paid!" : "First fare!") : null, now, m.tonnes ?? 0, m.cargo ?? null, m.hard ?? false);
       } else if (m.kind === "lost") {
         this.lostAt.set(m.stationId, now);
         this.addFloat(m.stationId, "lost", m.riders, null, now);
@@ -281,7 +285,7 @@ export class Effects {
     if (this.stepping.length > MAX_WALKERS) this.stepping.splice(0, this.stepping.length - MAX_WALKERS);
   }
 
-  private addFloat(where: number, kind: Float["kind"], amount: number, first: string | null, now: number, tonnes = 0, cargo: Cargo | null = null): void {
+  private addFloat(where: number, kind: Float["kind"], amount: number, first: string | null, now: number, tonnes = 0, cargo: Cargo | null = null, hard = false): void {
     if (kind !== "land" && !this.world.stations.has(where)) return;
     // Cheers never merge: each is its own moment.
     const merging = kind === "cheer" ? undefined : this.pool.find((f) => f.live && f.where === where && f.kind === kind && now - f.born < FLOAT_MERGE);
@@ -299,7 +303,7 @@ export class Effects {
       label.anchor.set(0.5, 1);
       label.visible = false;
       this.floats.addChild(label);
-      f = { label, where, kind, amount, first, tonnes, cargo, born: now, live: true };
+      f = { label, where, kind, amount, first, tonnes, cargo, hard, born: now, live: true };
       this.pool.push(f);
     }
     f ??= this.pool.reduce((oldest, p) => (p.born < oldest.born ? p : oldest));
@@ -309,6 +313,7 @@ export class Effects {
     f.first = first;
     f.tonnes = tonnes;
     f.cargo = cargo;
+    f.hard = hard;
     f.born = now;
     f.live = true;
     this.setText(f);
@@ -335,8 +340,8 @@ export class Effects {
     }
     const load = f.cargo !== null && f.tonnes > 0 ? ` · ${f.tonnes.toLocaleString("en-US")} t ${CARGO_INFO[f.cargo].name.toLowerCase()}` : "";
     const money = `+$${f.amount.toLocaleString("en-US")}${load}`;
-    f.label.text = f.first ? `${f.first} ${money}` : money;
+    f.label.text = f.first ? `${f.first} ${money}` : f.hard ? `${money} ↓` : money;
     f.label.style.fontSize = f.first ? 22 : 15;
-    f.label.style.fill = f.first ? FIRST_FILL : TAKINGS_FILL;
+    f.label.style.fill = f.first ? FIRST_FILL : f.hard ? HARD_FILL : TAKINGS_FILL;
   }
 }

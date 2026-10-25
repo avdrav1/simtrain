@@ -2,6 +2,7 @@ import { z } from "zod";
 import { CARD_IDS, MAX_HEAT } from "./cards";
 import { DIRS, E, S, bit, edgesOf, opposite } from "./dir";
 import { STATION_UPGRADES, emptyLedger, emptyTrainDay, emptyTrainYear } from "./economy";
+import { freshEra, refreshEraMods, wornIron } from "./era";
 import { MAX_LEVEL, USES } from "./growth";
 import { MISSION_IDS } from "./mission";
 import { MODELS, type ModelId, isModelId } from "./models";
@@ -210,6 +211,33 @@ const saveSchema = z.object({
       }),
     )
     .default([]),
+  // Missing from games saved before eras: nothing has come yet, and the first midnight in business starts the count.
+  nextBeatId: z.number().int().positive().default(1),
+  era: z
+    .object({
+      since: count.nullable(),
+      lastBeatDay: count.nullable(),
+      lastPanicDay: count.nullable(),
+      beats: z.array(
+        z.object({
+          id: z.number().int().positive(),
+          kind: z.enum(["panic", "loco", "rails"]),
+          name: z.string().min(1).max(60),
+          day: count,
+          until: minutes.nullable(),
+          choice: z.enum(["ride", "cut", "tradeIn", "keep", "relay", "wait"]).nullable(),
+          // Checked against the models on load: an unknown one is damage.
+          from: z.array(z.string().max(40)),
+          to: z.string().max(40).nullable(),
+          estimate: money,
+          target: money.nullable().default(null),
+        }),
+      ),
+      pending: z.number().int().positive().nullable(),
+      railsAt: count.nullable(),
+      offeredModels: z.array(z.string().max(40)),
+    })
+    .default(freshEra),
   // Missing from games saved before milestones: records begin at their next midnight.
   milestones: z
     .array(z.object({ id: z.string().max(80), day: count.nullable(), text: z.string().max(200) }))
@@ -420,6 +448,8 @@ export function serializeWorld(world: World): SaveData {
     nextEventId: world.nextEventId,
     nextEngineNo: world.nextEngineNo,
     events: world.events.map((e) => ({ ...e })),
+    nextBeatId: world.nextBeatId,
+    era: structuredClone(world.era),
     milestones: world.milestones ? world.milestones.map((m) => ({ ...m })) : null,
     growth: world.growth.map((g) => ({ day: g.day, changes: [...g.changes] })),
     growthToday: [...world.growthToday],
@@ -789,6 +819,12 @@ export function deserializeWorld(json: unknown): Result<World> {
   world.growth = data.growth.map((g) => ({ day: g.day, changes: [...g.changes] }));
   world.growthToday = [...data.growthToday];
   world.nextEventId = data.nextEventId;
+  const era = data.era;
+  const models = [...era.offeredModels, ...era.beats.flatMap((b) => [...b.from, ...(b.to === null ? [] : [b.to])])];
+  if (!models.every(isModelId)) return damaged("an era card names an unknown engine");
+  if (era.beats.some((b) => b.id >= data.nextBeatId) || (era.pending !== null && !era.beats.some((b) => b.id === era.pending))) return damaged("an era card is mixed up");
+  world.era = structuredClone(era) as World["era"];
+  world.nextBeatId = data.nextBeatId;
   world.redMidnights = data.redMidnights;
   world.bankruptAt = data.bankruptAt;
   world.unlimitedMoney = data.unlimitedMoney;
@@ -801,6 +837,8 @@ export function deserializeWorld(json: unknown): Result<World> {
   world.nextStationId = data.nextStationId;
   world.nextTrainId = data.nextTrainId;
   restoreEngines(world, data);
+  refreshEraMods(world);
+  world.wornCount = wornIron(world).length;
   world.version++;
   return { ok: true, value: world };
 }

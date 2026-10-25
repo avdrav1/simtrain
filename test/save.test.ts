@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { emptyStock } from "../src/sim/industry";
 import { E, N, S } from "../src/sim/dir";
+import { freshEra, refreshEraMods } from "../src/sim/era";
 import { SAVE_VERSION, deserializeWorld, serializeWorld } from "../src/sim/save";
 import { generateTerrain } from "../src/sim/terrain";
 import { World } from "../src/sim/world";
@@ -258,5 +259,62 @@ describe("refusing bad saves", () => {
     const townless = JSON.parse(JSON.stringify(serializeWorld(world)));
     townless.requests[0].townId = null;
     expect(deserializeWorld(townless).ok).toBe(false);
+  });
+});
+
+describe("saving the era", () => {
+  const MIDDAY = 12 * 60;
+  /** busyWorld in business, mid-panic and cutting back, a trade-in offer open, another engine's card waiting, and the steel rails card come. */
+  function eraWorld(): World {
+    const world = busyWorld();
+    world.goal!.status = "won";
+    world.time = 3 * 1440 + MIDDAY;
+    const at = world.time;
+    world.era = {
+      since: 2,
+      lastBeatDay: 4,
+      lastPanicDay: 3,
+      beats: [
+        { id: 1, kind: "panic", name: "The Panic of 1875", day: 3, until: at + 2 * 1440, choice: "cut", from: [], to: null, estimate: 12_300, target: null },
+        { id: 2, kind: "loco", name: "The 2-8-0 Consolidation", day: 4, until: at + 1440, choice: "tradeIn", from: ["american_freight"], to: "consolidation", estimate: 0, target: null },
+        { id: 3, kind: "loco", name: "The 2-6-0 Mogul", day: 4, until: null, choice: null, from: ["american_freight"], to: "mogul", estimate: 0, target: null },
+      ],
+      pending: 3,
+      railsAt: 2,
+      offeredModels: ["consolidation", "mogul"],
+    };
+    world.nextBeatId = 4;
+    refreshEraMods(world);
+    return world;
+  }
+
+  it("keeps a panic, its cutting back, a trade-in offer, a card waiting and the steel rails card", () => {
+    const world = eraWorld();
+    const restored = reload(world);
+    expect(restored.era).toEqual(world.era);
+    expect(restored.nextBeatId).toBe(4);
+    expect(restored.mods()).toEqual(world.mods());
+    expect(restored.mods().upkeep).toBeLessThan(1);
+    const freight = world.trains.find((t) => !t.railway && t.kind === "freight")!;
+    expect(freight.model).toBe("american_freight");
+    expect(restored.modelChangeCost(freight.id, "consolidation")).toEqual(world.modelChangeCost(freight.id, "consolidation"));
+  });
+
+  it("loads a game saved before eras with nothing come yet", () => {
+    const data = JSON.parse(JSON.stringify(serializeWorld(busyWorld())));
+    delete data.era;
+    delete data.nextBeatId;
+    const restored = unwrap(deserializeWorld(data));
+    expect(restored.era).toEqual(freshEra());
+    expect(restored.nextBeatId).toBe(1);
+  });
+
+  it("refuses a card naming an engine there is no such model of, or a waiting card it doesn't have", () => {
+    const data = JSON.parse(JSON.stringify(serializeWorld(eraWorld())));
+    data.era.beats[1].to = "rocket";
+    expect(deserializeWorld(data).ok).toBe(false);
+    const missing = JSON.parse(JSON.stringify(serializeWorld(eraWorld())));
+    missing.era.pending = 9;
+    expect(deserializeWorld(missing).ok).toBe(false);
   });
 });

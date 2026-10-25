@@ -117,6 +117,7 @@ import {
 import { MODELS, type ModelId, defaultModel, isModelId } from "./models";
 import { BREAKDOWN_MINUTES, OVERHAUL_SHARE, REPAIR_SHARE, ageYears, breakdownChance, roll, wearFactor } from "./wear";
 import { type MapEvent, endEvents, factoryOutput, rollEvent, townRiderFactor } from "./events";
+import { type Choice, type EraState, WORN_IRON_EXTRA, chooseBeat, endBeats, eraMods, freshEra, hardTimes, ironLand, refundShare, relayCost, relayModifier, rollBeat, tradeInTrains, wornIron } from "./era";
 import { type TownRequest, acceptRequest, declineRequest, offerRequest, recordDelivery, recordHaul, recordRun, settleRequests } from "./requests";
 import { type Milestone, checkMilestones, seedMilestones } from "./milestones";
 import { type Engine, engineLabel, formatMiles, isVeteran, issueEngine } from "./engines";
@@ -550,7 +551,7 @@ const NEWS_KEPT = 20;
 
 /** Something the map shows for a moment: takings at a station, riders giving up, a town building. */
 export type MomentInput =
-  | { kind: "earned"; stationId: number; trainId: number; amount: number; freight: boolean; first: boolean; tonnes?: number; cargo?: Cargo }
+  | { kind: "earned"; stationId: number; trainId: number; amount: number; freight: boolean; first: boolean; tonnes?: number; cargo?: Cargo; hard?: boolean }
   | { kind: "lost"; stationId: number; riders: number }
   /** `from`: the freight station whose materials paid for most of it, and what they were; null for a town built without them. */
   | { kind: "built"; tile: number; from: number | null; cargo: Cargo | null }
@@ -725,6 +726,13 @@ export class World implements TrainWorld {
   nextEventId = 1;
   /** Engine numbers, apart from train ids: a new model is a new engine (see engines.ts). */
   nextEngineNo = 1;
+  /** Panics, new engines and steel rails as they come (see era.ts). */
+  era: EraState = freshEra();
+  nextBeatId = 1;
+  /** What the era has in force (see eraMods), worked out again only as beats change: mods() is read everywhere. Not saved. */
+  eraModsCache: CardMods = NO_MODS;
+  /** Worn iron tiles as of the last midnight, for the map to redraw by. Not saved. */
+  wornCount = 0;
 
   constructor(width: number, height: number, terrain?: Terrain[]) {
     this.width = width;
@@ -2823,7 +2831,8 @@ export class World implements TrainWorld {
     const holds = MODELS[model].perCar * train.cars;
     const aboard = train.kind === "passenger" ? this.ridersAboard(train) : train.cargo;
     if (aboard > holds) return fail(`${aboard} ${train.kind === "passenger" ? "riders are" : "t is"} aboard; a ${MODELS[model].name} holds ${holds}`);
-    return ok(this.trainPrice(train.cars, model) - this.trainResale(train.cars, train.model));
+    // During a trade-in offer an outclassed engine fetches more (see era.ts).
+    return ok(this.trainPrice(train.cars, model) - Math.floor(this.trainPrice(train.cars, train.model) * refundShare(this, train, model)));
   }
 
   /** What overhauling a train costs: OVERHAUL_SHARE of its price this year (nothing where building is free). */
@@ -2866,6 +2875,61 @@ export class World implements TrainWorld {
     if (train.life) train.life.invested = Math.max(0, train.life.invested + cost.value);
     this.version++;
     return cost;
+  }
+
+  /**
+   * Trades in every train a new-engine offer names that is standing at a platform, in id order, for
+   * the offered model; trains with too many aboard are passed over, and it stops when the money runs out.
+   */
+  tradeInAll(beatId: number): Result<{ changed: number; cost: number }> {
+    const beat = this.era.beats.find((b) => b.id === beatId && b.kind === "loco");
+    if (!beat || beat.to === null) return fail("No such offer");
+    if (beat.choice !== "tradeIn" || beat.until === null || beat.until <= this.time) return fail(`The trade-in offer on the ${MODELS[beat.to].name} has ended`);
+    let changed = 0;
+    let cost = 0;
+    for (const train of tradeInTrains(this, beat)) {
+      if (train.status !== "dwelling" && train.status !== "idle") continue;
+      const price = this.modelChangeCost(train.id, beat.to);
+      if (!price.ok) continue;
+      const short = this.unaffordable(price.value);
+      if (short) {
+        if (changed === 0) return fail(short);
+        break;
+      }
+      const done = this.changeModel(train.id, beat.to);
+      if (!done.ok) break;
+      changed++;
+      cost += done.value;
+    }
+    if (changed === 0) return fail("None of those trains is standing at a platform now");
+    return ok({ changed, cost });
+  }
+
+  /**
+   * Relays every tile of iron track on land in steel now, as the midnight relay does when it wears
+   * out, charged as upkeep. It can't be undone, nor can anything built before it.
+   */
+  relayIronNow(): Result<number> {
+    if (this.money === null) return fail("There is no money to pay for it here");
+    if (!this.reached(STEEL_RAILS_ON_SALE)) return fail("Steel rails aren't on sale yet");
+    const tiles = ironLand(this).map(([t]) => t);
+    if (tiles.length === 0) return fail("None of your track is iron");
+    const cost = relayCost(this);
+    const why = this.unaffordable(cost);
+    if (why) return fail(why);
+    for (const t of tiles) this.ironRails.delete(t);
+    this.charge("upkeep", cost);
+    this.announce(`Relaid ${tiles.length} tiles of iron rail in steel: ${formatDollars(cost)}`, "info");
+    // Undo would put the old iron back.
+    this.undoStack = [];
+    this.wornCount = 0;
+    this.version++;
+    return ok(cost);
+  }
+
+  /** Answers an era card (see era.ts). */
+  chooseBeat(id: number, choice: Choice): Result {
+    return chooseBeat(this, id, choice);
   }
 
   /**
@@ -3753,7 +3817,7 @@ export class World implements TrainWorld {
       }
       train.passengers = train.passengers.filter((g) => !alights(g));
       if (earned > 0) {
-        this.moment({ kind: "earned", stationId: station.id, trainId: train.id, amount: earned, freight: false, first: this.takings() === earned });
+        this.moment({ kind: "earned", stationId: station.id, trainId: train.id, amount: earned, freight: false, first: this.takings() === earned, hard: hardTimes(this) });
         this.checkPaidOff(train, station);
       }
       const takes = this.boards(train, train.stopIndex, here);
@@ -3887,6 +3951,7 @@ export class World implements TrainWorld {
     this.payBusinesses();
     this.newRiders(at, routes, commutes);
     endEvents(this, at);
+    endBeats(this, at);
   }
 
   /**
@@ -3919,10 +3984,12 @@ export class World implements TrainWorld {
         bridgeTiles * UPKEEP_PER_BRIDGE_TILE +
         ironBridgeTiles * UPKEEP_PER_BRIDGE_TILE * IRON_BRIDGE_UPKEEP +
         tunnelTiles * UPKEEP_PER_TUNNEL_TILE +
-        marshTiles * UPKEEP_MARSH_EXTRA,
+        marshTiles * UPKEEP_MARSH_EXTRA +
+        wornIron(this, at).length * WORN_IRON_EXTRA * UPKEEP_PER_TRACK_TILE,
       stations,
       land: this.plots.length * UPKEEP_PER_PLOT,
-      modifier: this.mods().upkeep,
+      // As things stood at `at`: the midnight closing a panic's last month still charges it as cut back.
+      modifier: this.run ? this.mods().upkeep : eraMods(this, at).upkeep,
       level: priceLevel(this.calendarYear(at)),
     };
   }
@@ -3978,7 +4045,7 @@ export class World implements TrainWorld {
         else this.ironRails.set(t, day);
       }
       if (relaid > 0) {
-        const cost = Math.round(relayTonnes * this.railPrice(relayKind, year) * this.mods().upkeep);
+        const cost = Math.round(relayTonnes * this.railPrice(relayKind, year) * relayModifier(this));
         this.charge("upkeep", cost);
         this.announce(`Relaid ${relaid} tiles of worn iron rail in ${relayKind}: ${formatDollars(cost)}`, "info");
       }
@@ -4011,6 +4078,7 @@ export class World implements TrainWorld {
     checkMilestones(this, at);
     offerRequest(this, at);
     rollEvent(this, at);
+    rollBeat(this, at);
     if (this.money === null || this.unlimitedMoney) {
       this.version++;
       return;
@@ -4224,7 +4292,7 @@ export class World implements TrainWorld {
 
   /** What the run's cards change; nothing outside a run. */
   mods(): CardMods {
-    return this.run ? cardMods(this.run.cards, this.run.heat) : NO_MODS;
+    return this.run ? cardMods(this.run.cards, this.run.heat) : this.eraModsCache;
   }
 
   /** Share of a year's operating profit taken as tax. */
@@ -4447,7 +4515,7 @@ export class World implements TrainWorld {
         // A haul from the yard it loaded at pays its bonus on top, in the same coin.
         const bonus = paid > 0 ? recordHaul(this, from, kind, moved) : 0;
         if (paid > 0) {
-          this.moment({ kind: "earned", stationId: station.id, trainId: train.id, amount: paid + bonus, freight: true, first: this.takings() === paid, tonnes: moved, cargo: kind });
+          this.moment({ kind: "earned", stationId: station.id, trainId: train.id, amount: paid + bonus, freight: true, first: this.takings() === paid, tonnes: moved, cargo: kind, hard: hardTimes(this) });
           this.checkPaidOff(train, station);
           this.freightFirsts(station, kind, paid, works, sold);
         }

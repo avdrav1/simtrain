@@ -82,6 +82,8 @@ describe("the campaign", () => {
     play(world);
     const lowest = playOut(world);
     expect(world.goal!.status).toBe("won");
+    // History waits until the goal is behind the company.
+    expect(world.era.beats).toEqual([]);
     // Playing it the way the map teaches ticks off every one of its tips, so none is left standing.
     expect((lessonFor(world)?.tips ?? []).filter((t) => !t.done).map((t) => t.id)).toEqual([]);
     expect(lowest).toBeGreaterThanOrEqual(0);

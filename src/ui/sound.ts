@@ -17,7 +17,8 @@ export type Effect =
   | "won"
   | "lost"
   | "coin"
-  | "payoff";
+  | "payoff"
+  | "era";
 
 const MUTED_KEY = "simtrain.sound.muted";
 const MUSIC_OFF_KEY = "simtrain.music.off";
@@ -187,6 +188,10 @@ export class Sound {
         this.tone(now, 0.08, 1976, "square", 0.06);
         this.tone(now + 0.07, 0.3, 2637, "square", 0.06);
         [1047, 1319, 1568].forEach((f, i) => this.tone(now + 0.12 + i * 0.08, i === 2 ? 0.9 : 0.3, f, "sine", 0.22));
+        break;
+      case "era":
+        // Two soft notes, falling: history has something to say.
+        [220, 165].forEach((f, i) => this.tone(now + i * 0.3, 0.3, f, "sine", 0.25));
         break;
     }
   }
