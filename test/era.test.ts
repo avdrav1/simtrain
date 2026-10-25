@@ -4,6 +4,7 @@ import { N, S, edgesOf } from "../src/sim/dir";
 import { UPKEEP_PER_TRACK_TILE, emptyLedger, fare, freightPay } from "../src/sim/economy";
 import {
   BEAT_MIN_GAP_DAYS,
+  DATED_GRACE_DAYS,
   type EraBeat,
   FIRST_BEAT_DAYS,
   IRON_WORN_DAYS,
@@ -457,6 +458,24 @@ describe("steel rails", () => {
     expect(wornIron(world).length).toBeGreaterThan(0);
     const words = [...beatText(world, beat), ...beatChips(world, beat).map((c) => c.text), ...choiceOptions(world, beat).map((o) => o.effect)].join(" ");
     expect(words).not.toMatch(/\b0 of your|\$0 a day|^0 worn/);
+  });
+
+  it("never take a real panic's month or its grace days, on any map", () => {
+    // Iron laid on day 1 wears in the months before 1873 and 1884: the card must make way for the panic.
+    for (const [year, y] of [
+      [1870, 1873],
+      [1882, 1884],
+    ] as const) {
+      const [, month] = PANICS.find(([py]) => py === y)!;
+      const from = dayOfDate(year, [y, month]);
+      for (let x = 0; x < 30; x++) {
+        const world = company({ year, trains: 3, kind: "freight", model: "american_freight", rail: "iron", length: 12 });
+        world.towns[0]!.x = x;
+        midnights(world, 2, from + DATED_GRACE_DAYS);
+        const real = world.era.beats.find((b) => b.name === `The Panic of ${y}`);
+        expect(real?.day, `${y} in a ${year} start, town at ${x}: ${world.era.beats.map((b) => `${b.name}@${b.day}`).join(", ")}`).toBe(from);
+      }
+    }
   });
 
   it("relay now: every iron tile on land in steel at this year's price, as upkeep; bridges stay iron", () => {

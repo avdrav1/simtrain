@@ -260,7 +260,8 @@ export function pendingBeat(world: World): EraBeat | undefined {
 /**
  * At midnight: perhaps one beat comes. In business only, never in a run; not in the first days in
  * business, nor soon after another, nor while a card waits (one left two midnights takes its default).
- * Of those that can come: steel rails, then a dated panic, then a new engine, then a panic by chance.
+ * Of those that can come: a dated panic, then steel rails, then a new engine, then a panic by chance.
+ * A dated panic goes first so no other card takes its month or its grace days.
  */
 export function rollBeat(world: World, at: number): EraBeat | null {
   world.wornCount = wornIron(world, at).length;
@@ -283,7 +284,7 @@ export function rollBeat(world: World, at: number): EraBeat | null {
   }
   if (day < era.since + FIRST_BEAT_DAYS) return null;
   if (era.lastBeatDay !== null && day - era.lastBeatDay < BEAT_MIN_GAP_DAYS) return null;
-  const beat = railsBeat(world, day) ?? datedPanic(world, day, at) ?? locoBeat(world, day) ?? genericPanic(world, day, at);
+  const beat = datedPanic(world, day, at) ?? railsBeat(world, day) ?? locoBeat(world, day) ?? genericPanic(world, day, at);
   if (!beat) return null;
   era.beats.push(beat);
   if (era.beats.length > BEATS_KEPT) era.beats.splice(0, era.beats.length - BEATS_KEPT);
@@ -311,10 +312,11 @@ function datedPanics(world: World): Array<{ from: number; year: number; name: st
 
 /**
  * Whether a dated panic that hasn't come yet, and that the company is big enough for, is due within
- * `within` days after `day`: other beats hold back so they don't crowd it out with the gaps after them.
+ * `within` days after `day`, or is in its month or grace days now: other beats hold back so they
+ * don't crowd it out with the gaps after them.
  */
 function datedPanicAhead(world: World, day: number, within: number): boolean {
-  return datedPanics(world).some((p) => p.from > day && p.from <= day + within && !world.era.beats.some((b) => b.name === p.name) && panicFits(world, p.from));
+  return datedPanics(world).some((p) => p.from + DATED_GRACE_DAYS >= day && p.from <= day + within && !world.era.beats.some((b) => b.name === p.name) && panicFits(world, p.from));
 }
 
 /** Whether a panic can hit the company now: trains enough, cash for a while, and not bankrupt; nor too soon after the last. */
