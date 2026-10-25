@@ -33,6 +33,14 @@ export const EVENT_NAMES = [
   "speed_change",
   /** The first fare or freight pay of a game came in. */
   "first_fare",
+  /** The trailer page (/trailer) was opened: where from. */
+  "trailer_view",
+  /** The trailer started playing, the first time on that page. */
+  "trailer_play",
+  /** A Play button on the trailer page was pressed, and how much had been watched. */
+  "trailer_click",
+  /** The trailer page was left, and how much had been watched. */
+  "trailer_end",
 ] as const;
 
 export type EventName = (typeof EVENT_NAMES)[number];

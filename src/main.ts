@@ -190,6 +190,10 @@ telemetry.track("session_start", {
   startYear: world.startYear,
   touch: matchMedia("(pointer: coarse)").matches,
   screen: `${innerWidth}x${innerHeight}`,
+  // Where the visit came from: a ?ref= link, the trailer page, another site.
+  ref: telemetry.source.ref,
+  via: telemetry.source.via,
+  referrer: telemetry.source.referrer,
 });
 
 const app = new Application();
