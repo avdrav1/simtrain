@@ -117,7 +117,7 @@ import {
 import { MODELS, type ModelId, defaultModel, isModelId } from "./models";
 import { BREAKDOWN_MINUTES, OVERHAUL_SHARE, REPAIR_SHARE, ageYears, breakdownChance, roll, wearFactor } from "./wear";
 import { type MapEvent, endEvents, factoryOutput, rollEvent, townRiderFactor } from "./events";
-import { type TownRequest, acceptRequest, offerRequest, recordDelivery, settleRequests } from "./requests";
+import { type TownRequest, acceptRequest, declineRequest, offerRequest, recordDelivery, recordHaul, recordRun, settleRequests } from "./requests";
 import { type Milestone, checkMilestones, seedMilestones } from "./milestones";
 import type { GrowthDay } from "./growthlog";
 import { type Arrivals, BUSINESSES, BUSINESS_REACH, type BusinessKind, LAND_PRICE, hourlyIncome, landValue, saleValue } from "./business";
@@ -651,6 +651,11 @@ export class World implements TrainWorld {
   run: Run | null = null;
   /** What towns have asked for and not yet had or missed (see requests.ts). */
   requests: TownRequest[] = [];
+  /**
+   * What the world's sandbox offers remember (see requests.ts): "town:ID" and "factory:ID", the day it
+   * was told Not now; "last", the day of the last offer; "owed:ID", a factory owed a haulage offer.
+   */
+  offerLog: Record<string, number> = {};
   /** Happenings on the map still going on: fairs, booms, stoppages (see events.ts). */
   events: MapEvent[] = [];
   /** Milestones reached, oldest first; null until records begin (see milestones.ts). */
@@ -849,6 +854,11 @@ export class World implements TrainWorld {
   /** Takes on a contract a town has on offer. */
   acceptRequest(id: number): Result {
     return acceptRequest(this, id, this.time) ? ok(undefined) : fail("That contract is no longer on offer");
+  }
+
+  /** Turns down an offer, at no cost. */
+  declineRequest(id: number): Result {
+    return declineRequest(this, id, this.time) ? ok(undefined) : fail("That offer is no longer open");
   }
 
   // ---- towns ----
@@ -3136,6 +3146,7 @@ export class World implements TrainWorld {
       train.departAt = this.time + OFF_MAP_MINUTES;
       return;
     }
+    recordRun(this, train, station);
     // The railway's train is not the player's, so its runs connect nothing.
     const townId = train.railway ? null : (station?.townId ?? null);
     if (townId === null) return;
@@ -4227,7 +4238,9 @@ export class World implements TrainWorld {
         const pay = freightPay(sold ? distance + EAST_HAUL_TILES : distance, kind);
         const paid = this.earn("freight", moved * Math.round(pay * this.mods().freight));
         train.stats.today.earned += paid;
-        if (paid > 0) this.moment({ kind: "earned", stationId: station.id, trainId: train.id, amount: paid, freight: true, first: this.takings() === paid });
+        // A haul from the yard it loaded at pays its bonus on top, in the same coin.
+        const bonus = paid > 0 ? recordHaul(this, from, kind, moved) : 0;
+        if (paid > 0) this.moment({ kind: "earned", stationId: station.id, trainId: train.id, amount: paid + bonus, freight: true, first: this.takings() === paid });
         if (station.townId !== null) {
           recordDelivery(this, station.townId, kind, moved);
           if (QUOTA_MATERIALS.includes(kind)) this.countQuota("materials", moved);

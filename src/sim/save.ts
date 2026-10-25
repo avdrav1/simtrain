@@ -176,8 +176,11 @@ const saveSchema = z.object({
     .array(
       z.object({
         id: z.number().int().positive(),
-        kind: z.enum(["deliver", "link", "riders"]),
-        townId: z.number().int().positive(),
+        kind: z.enum(["deliver", "link", "riders", "petition", "haul"]),
+        // Null for a haul, which a factory offers.
+        townId: z.number().int().positive().nullable(),
+        // Missing from games saved before petitions and haulage.
+        factoryId: z.number().int().positive().nullable().default(null),
         cargo: z.enum(CARGOES).nullable(),
         toTownId: z.number().int().positive().nullable(),
         amount: count,
@@ -186,9 +189,12 @@ const saveSchema = z.object({
         // Missing from games saved before contracts: every request then was under way.
         accepted: z.boolean().default(true),
         dueAt: minutes,
+        rate: count.default(0),
       }),
     )
     .default([]),
+  // Missing from games saved before the world's sandbox offers: no offer history.
+  offerLog: z.record(z.string(), z.number().int()).default({}),
   nextEventId: z.number().int().positive().default(1),
   events: z
     .array(
@@ -393,6 +399,7 @@ export function serializeWorld(world: World): SaveData {
     run: world.run ? { ...world.run, cards: [...world.run.cards], offer: world.run.offer ? [...world.run.offer] : null } : null,
     nextRequestId: world.nextRequestId,
     requests: world.requests.map((r) => ({ ...r })),
+    offerLog: { ...world.offerLog },
     nextEventId: world.nextEventId,
     events: world.events.map((e) => ({ ...e })),
     milestones: world.milestones ? world.milestones.map((m) => ({ ...m })) : null,
@@ -743,9 +750,14 @@ export function deserializeWorld(json: unknown): Result<World> {
   world.mission = data.mission;
   world.run = data.run ? { ...data.run, cards: [...data.run.cards], offer: data.run.offer ? [...data.run.offer] : null } : null;
   if (data.requests.some((r) => !townExists(r.townId) || !townExists(r.toTownId) || r.id >= data.nextRequestId)) return damaged("a town request is mixed up");
+  // A haul names a factory there is, and no town; every other kind names a town.
+  const offerMixedUp = (r: (typeof data.requests)[number]) =>
+    r.kind === "haul" ? r.townId !== null || !world.factories.some((f) => f.id === r.factoryId) : r.townId === null;
+  if (data.requests.some(offerMixedUp)) return damaged("a contract names something missing");
   const factoryMissing = data.events.some((e) => e.factoryId !== null && !world.factories.some((f) => f.id === e.factoryId));
   if (factoryMissing || data.events.some((e) => !townExists(e.townId) || e.id >= data.nextEventId)) return damaged("a happening names something missing");
   world.requests = data.requests.map((r) => ({ ...r }));
+  world.offerLog = { ...data.offerLog };
   world.nextRequestId = data.nextRequestId;
   world.events = data.events.map((e) => ({ ...e }));
   world.milestones = data.milestones ? data.milestones.map((m) => ({ ...m })) : null;

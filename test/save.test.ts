@@ -134,4 +134,36 @@ describe("refusing bad saves", () => {
     data.stations = data.stations.filter((s) => s.name !== "Hilltop");
     expect(deserializeWorld(data).ok).toBe(false);
   });
+
+  it("keeps the world's offers: a petition, a haul and what they remember", () => {
+    const world = busyWorld();
+    const [west, east] = world.towns;
+    const quarry = world.factories[0]!;
+    const base = { cargo: null, amount: 0, progress: 0, accepted: true, dueAt: 6 * 1440 };
+    world.requests = [
+      { ...base, id: world.nextRequestId++, kind: "petition", townId: west!.id, factoryId: null, toTownId: east!.id, reward: 230_000, rate: 0 },
+      { ...base, id: world.nextRequestId++, kind: "haul", townId: null, factoryId: quarry.id, toTownId: null, cargo: "stone", amount: 800, progress: 320, reward: 200_000, rate: 250 },
+    ];
+    world.offerLog = { last: 3, "town:1": 2, [`owed:${quarry.id}`]: 3 };
+    const restored = reload(world);
+    expect(restored.requests).toEqual(world.requests);
+    expect(restored.offerLog).toEqual(world.offerLog);
+
+    // Saved before them: no offer history, and contracts with no factory and no rate.
+    const data = JSON.parse(JSON.stringify(serializeWorld(world)));
+    delete data.offerLog;
+    data.requests = [{ id: 1, kind: "deliver", townId: east!.id, cargo: "timber", toTownId: null, amount: 200, progress: 30, reward: 240_000, accepted: true, dueAt: 1440 }];
+    const old = unwrap(deserializeWorld(data));
+    expect(old.offerLog).toEqual({});
+    expect(old.requests[0]!.factoryId).toBeNull();
+    expect(old.requests[0]!.rate).toBe(0);
+
+    // A haul naming a factory that isn't there, or a town's contract with no town, is damaged.
+    const missing = JSON.parse(JSON.stringify(serializeWorld(world)));
+    missing.requests[1].factoryId = 99;
+    expect(deserializeWorld(missing).ok).toBe(false);
+    const townless = JSON.parse(JSON.stringify(serializeWorld(world)));
+    townless.requests[0].townId = null;
+    expect(deserializeWorld(townless).ok).toBe(false);
+  });
 });
