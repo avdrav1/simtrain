@@ -4,7 +4,7 @@
  * Not now. And the play statistics' `offer` events.
  */
 import { FACTORY_SIZE } from "../sim/industry";
-import { DECLINE_COOLDOWN_DAYS, type TownRequest, requestProgress, requestSource, requestTerms, requestTitle } from "../sim/requests";
+import { DECLINE_COOLDOWN_DAYS, type TownRequest, requestProgress, requestSource, requestTerms, requestTitle, sandboxOffers } from "../sim/requests";
 import type { World } from "../sim/world";
 import { telemetry } from "../telemetry/client";
 import type { Controller } from "./controller";
@@ -50,18 +50,21 @@ export function contractRow(world: World, controller: Controller, r: TownRequest
   }
   item.append(el("p", { className: "request-terms" }, [requestTerms(world, r)]));
   if (!r.accepted) {
-    item.append(
-      el("div", { className: "offer-actions" }, [
-        el("button", {
-          className: "primary accept",
-          onclick: () => {
-            const result = world.acceptRequest(r.id);
-            if (!result.ok) return controller.refuse(result.reason);
-            controller.sound.play("step");
-            controller.say(`✓ Contract accepted: ${title}`);
-            telemetry.track("offer", { kind: r.kind, action: "accepted" });
-          },
-        }, ["Accept"]),
+    const actions = el("div", { className: "offer-actions" }, [
+      el("button", {
+        className: "primary accept",
+        onclick: () => {
+          const result = world.acceptRequest(r.id);
+          if (!result.ok) return controller.refuse(result.reason);
+          controller.sound.play("step");
+          controller.say(`✓ Contract accepted: ${title}`);
+          telemetry.track("offer", { kind: r.kind, action: "accepted" });
+        },
+      }, ["Accept"]),
+    ]);
+    // Only the world's offers on a sandbox map can be turned down; a town's contract elsewhere just lapses.
+    if (sandboxOffers(world)) {
+      actions.append(
         el("button", {
           className: "link decline",
           onclick: () => {
@@ -71,8 +74,9 @@ export function contractRow(world: World, controller: Controller, r: TownRequest
             telemetry.track("offer", { kind: r.kind, action: "declined" });
           },
         }, ["Not now"]),
-      ]),
-    );
+      );
+    }
+    item.append(actions);
   }
   live();
   return { node: item, live };
@@ -85,8 +89,12 @@ export function contractRow(world: World, controller: Controller, r: TownRequest
  */
 export class OfferWatch {
   private seen: Map<number, TownRequest> | null = null;
+  private checkedVersion = -1;
 
+  /** Each frame: only a change to the world (an offer made, taken up or settled) can change what is open. */
   check(world: World): void {
+    if (world.version === this.checkedVersion) return;
+    this.checkedVersion = world.version;
     const now = new Map(world.requests.map((r) => [r.id, r]));
     const seen = this.seen;
     this.seen = now;
