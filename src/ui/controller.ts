@@ -410,7 +410,7 @@ export class Controller {
         const one = world.price(LAND_PRICE);
         if (this.buying && this.boughtCount > 0) {
           const plots = `${this.boughtCount} plot${this.boughtCount === 1 ? "" : "s"}`;
-          const left = world.money === null ? "" : ` · ${formatMoney(world.money - one)} left`;
+          const left = world.money === null ? "" : world.money >= one ? ` · ${formatMoney(world.money - one)} left` : ` · only ${formatMoney(world.money)} left`;
           previewLabel = world.money === null ? null : `${plots} ${formatMoney(this.boughtCost)}${left}\n+${formatMoney(upkeep * this.boughtCount)} a day to keep`;
           previewValid = world.money === null || world.money >= one;
         } else {
