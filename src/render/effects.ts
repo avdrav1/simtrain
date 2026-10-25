@@ -12,6 +12,19 @@ export const LABEL_FONT = "system-ui, sans-serif";
 const FLOAT_LIFE = 1_500;
 /** How long a gold word over a station ("Paid off!") rises, in real milliseconds. */
 const CHEER_LIFE = 2_200;
+/**
+ * Where a float starts over its anchor and how far it rises, in pixels. A cheer starts above the
+ * takings it usually comes with and rises at the same pace, so the two never sit on top of each other.
+ */
+const FLOAT_START = 30;
+const FLOAT_RISE = 40;
+const CHEER_START = FLOAT_START + 30;
+const CHEER_RISE = (FLOAT_RISE * CHEER_LIFE) / FLOAT_LIFE;
+
+/** How high a float of `kind` stands over its anchor `age` ms after it started, in pixels (before zoom). */
+export function floatHeight(kind: "earned" | "lost" | "land" | "cheer", age: number): number {
+  return kind === "cheer" ? CHEER_START + (CHEER_RISE * age) / CHEER_LIFE : FLOAT_START + (FLOAT_RISE * age) / FLOAT_LIFE;
+}
 /** A float younger than this adds more of the same at its station, rather than another starting on top of it. */
 const FLOAT_MERGE = 400;
 /** Most floats on the map at once; past this the oldest is taken for the newest. */
@@ -153,7 +166,7 @@ export class Effects {
       const t = age / life;
       f.label.visible = true;
       // Worked out every frame, so a float stays over its place when the map turns.
-      f.label.position.set(anchor.x, anchor.y - (30 + 40 * t) / zoom);
+      f.label.position.set(anchor.x, anchor.y - floatHeight(f.kind, age) / zoom);
       f.label.scale.set(1 / zoom);
       f.label.alpha = 1 - t * t;
     }

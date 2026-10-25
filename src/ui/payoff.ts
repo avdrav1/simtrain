@@ -38,12 +38,12 @@ function bar(): { element: HTMLElement; set: (share: number | null, text: string
   };
 }
 
-/** A train's progress towards paying for itself: hidden where money is free, for trains not tracked, and for ones that cost nothing. */
+/** A train's progress towards paying for itself: hidden where money is free or unlimited (it never pays off there), for trains not tracked, and for ones that cost nothing. */
 export function trainPayoff(world: World, train: Train): { element: HTMLElement; refresh: () => void } {
   const b = bar();
   const refresh = () => {
     const life = train.life;
-    b.element.hidden = world.money === null || !life || life.invested === 0;
+    b.element.hidden = world.money === null || world.unlimitedMoney || !life || life.invested === 0;
     if (b.element.hidden || !life) return;
     const net = lineNet(train);
     if (life.paidAt !== null) {

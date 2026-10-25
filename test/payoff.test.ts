@@ -140,6 +140,35 @@ describe("a line paying for its train", () => {
     expect(trains.every((t) => t.life!.paidAt !== null)).toBe(true);
   });
 
+  it("caps the toasts as trains pay off by carrying riders, too", () => {
+    // Six pairs of towns, each pair with its own line and train, as in twoTowns but one under another.
+    const world = new World(40, 12 + 8 * (PAID_OFF_TOASTS + 1));
+    world.money = 5_000_000;
+    const trains = Array.from({ length: PAID_OFF_TOASTS + 1 }, (_, k) => {
+      const dy = 8 * k;
+      for (const cx of [4, 34]) {
+        const tiles: number[] = [];
+        for (let y = 4 + dy; y <= 8 + dy; y++) for (let x = cx - 2; x <= cx + 2; x++) tiles.push(world.index(x, y));
+        const town = world.addTown(`Town ${k}-${cx}`, cx, 6 + dy, tiles);
+        for (const t of town.buildings) {
+          world.buildingLevel[t] = 3;
+          world.buildingUse[t] = 0;
+        }
+        town.residents = 1_000;
+      }
+      unwrap(world.layTrack(World.trackPath(2, 10 + dy, 36, 10 + dy)));
+      return addLine(world, unwrap(world.placeStation(4, 10 + dy, "x")), unwrap(world.placeStation(34, 10 + dy, "x")));
+    });
+    world.beginRecords();
+    // Each a dollar short of paying for itself, so its next fares tip it over.
+    for (const train of trains) train.life!.earned = train.life!.invested - 1;
+    while (trains.some((t) => t.life!.paidAt === null) && world.time < 3 * MINUTES_PER_DAY) world.step(0.25);
+    expect(trains.every((t) => t.life!.paidAt !== null)).toBe(true);
+    expect(world.milestones!.filter((m) => m.id.startsWith("line-paid:"))).toHaveLength(PAID_OFF_TOASTS + 1);
+    expect(world.news.filter((n) => n.tone === "great" && n.text.includes("paid for its train"))).toHaveLength(PAID_OFF_TOASTS);
+    expect(of(world, "cheer").filter((m) => m.text === "Paid off!")).toHaveLength(PAID_OFF_TOASTS + 1);
+  });
+
   it("never pays off for a line that loses money, or with unlimited money", () => {
     // Two hamlets of a house each: a big train between them costs more to run than its few riders pay.
     const quiet = new World(40, 16);
