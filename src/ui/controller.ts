@@ -3,12 +3,13 @@ import type { Overlay, Renderer } from "../render/renderer";
 import { type Dir, E, N, S, W } from "../sim/dir";
 import { type Tool, offers } from "../sim/campaign";
 import { CAR_LENGTH, type TrainKind, pointBehindHead } from "../sim/train";
-import { type Axis, COSTS, LOOP_MIN_SPAN, type LoopSuggestion, type RailKind, ROUGH_GROUND, World } from "../sim/world";
+import { type Axis, COSTS, HILL_SPEED, LOOP_MIN_SPAN, type LoopSuggestion, type RailKind, World } from "../sim/world";
 import { DISTRICT_RADIUS } from "../sim/growth";
 import { MODELS, type ModelId, modelSummary } from "../sim/models";
 import { BUSINESSES, type BusinessKind, LAND_PRICE } from "../sim/business";
 import { UPKEEP_PER_PLOT, UPKEEP_PER_STATION } from "../sim/economy";
 import { formatMoney } from "./format";
+import { LEVEL_KEY, type TrackPlans, levelNote, trackTag } from "./tracktag";
 import type { Sound } from "./sound";
 
 export type Selection =
@@ -39,8 +40,8 @@ export interface UiState {
   models: Record<TrainKind, ModelId>;
   /** Rails the Track tool lays, while both are on sale. */
   rail: RailKind;
-  /** What a Track drag lays: track the cheapest way, or a passing loop beside the track dragged along. */
-  trackMode: "track" | "loop";
+  /** What a Track drag lays: track the cheapest way, track that goes round hills where it can, or a passing loop beside the track dragged along. */
+  trackMode: "track" | "level" | "loop";
   /** A passing loop the game has suggested for a stuck train, shown on the map until it is built or let go. */
   pendingLoop: (LoopSuggestion & { trainId: number }) | null;
   /** What the Business tool builds. */
@@ -101,8 +102,8 @@ export class Controller {
   private boughtCount = 0;
   private boughtCost = 0;
   private buyRefusal: string | null = null;
-  /** The Track tool's last route, for the drag and the state of the map it was planned on. */
-  private planned: { key: string; path: Array<[number, number]> } | null = null;
+  /** The Track tool's last routes, the cheapest and the level one, for the drag and the state of the map they were planned on. */
+  private planned: { key: string; plans: TrackPlans } | null = null;
   /** The loop a Track drag in loop mode would lay, for the drag and the state of the map it was planned on. */
   private plannedLoop: { key: string; plan: ReturnType<World["planLoop"]> } | null = null;
   private pan: { x: number; y: number } | null = null;
@@ -315,9 +316,11 @@ export class Controller {
           break;
         }
         const rail = this.rail();
-        hint = `Drag from one end to the other: the track takes the cheapest way. Track with ${rail} rails ${formatMoney(world.connectionPrice("track", rail))} a tile, +${formatMoney(world.price(COSTS.clearing))} to clear woods, more over hills, rock and marsh; ${world.bridgeMetal()} bridges ${formatMoney(world.connectionPrice("bridge", rail))} a span across water, tunnels ${formatMoney(world.price(COSTS.tunnel))} a tile through mountains`;
+        const climb = `${Math.round(HILL_SPEED * 100)}%`;
+        hint = `Drag from one end to the other: the track takes the cheapest way. Track with ${rail} rails ${formatMoney(world.connectionPrice("track", rail))} a tile, +${formatMoney(world.price(COSTS.clearing))} to clear woods, more over hills, rock and marsh; ${world.bridgeMetal()} bridges ${formatMoney(world.connectionPrice("bridge", rail))} a span across water, tunnels ${formatMoney(world.price(COSTS.tunnel))} a tile through mountains; trains climb hills at ${climb}: Level track (${LEVEL_KEY.toUpperCase()}) goes round them`;
         if (!hover) break;
         const start = trackStart ?? hover;
+        const plans = this.dragPlans(start, hover);
         const path = this.dragPath(start, hover);
         preview = path.map(([x, y]) => world.index(x, y)).filter((t) => t >= 0);
         // A single tile before dragging is just a cursor, not an error.
@@ -327,13 +330,10 @@ export class Controller {
         const cost = quote.cost;
         previewValid = reason === null;
         previewPath = path;
-        previewLabel = reason ?? (cost === 0 ? "Already built" : this.priceTag(cost, quote.upkeep, "a day to keep", [
-          quote.bridge > 0 ? `bridge ${formatMoney(quote.bridge)}` : "",
-          quote.tunnel > 0 ? `tunnel ${formatMoney(quote.tunnel)}` : "",
-        ]));
+        const note = levelNote(world, plans, this.ui.trackMode === "level", rail);
+        previewLabel = reason ?? (cost === 0 ? "Already built" : trackTag(world, quote, note.extra, note.still));
         const bridge = preview.some((t) => world.terrain[t] === "water");
         const tunnel = preview.some((t) => world.terrain[t] === "mountain");
-        const rough = preview.filter((t) => ROUGH_GROUND[world.terrain[t]!] !== undefined).length;
         let names = "";
         if (reason === null && cost > 0) {
           const joined = new Set<string>();
@@ -349,7 +349,7 @@ export class Controller {
             ? "Already built"
             : `${path.length} tiles of ${rail} rail: ${formatMoney(cost)}${bridge ? `, bridging the water in ${world.bridgeMetal()} at ${formatMoney(world.connectionPrice("bridge", rail))} a span` : ""}${
                 tunnel ? `, tunnelling through the mountain at ${formatMoney(world.price(COSTS.tunnel))} a tile` : ""
-              }${rough > 0 ? `, with ${rough} tile${rough > 1 ? "s" : ""} of hill, rock or marsh costing extra` : ""}${names}`);
+              }${quote.hillTiles > 0 ? `, ${quote.hillTiles} hill tile${quote.hillTiles > 1 ? "s" : ""} (trains climb at ${climb})` : ""}${names}`);
         break;
       }
       case "station": {
@@ -404,12 +404,20 @@ export class Controller {
         const reason = world.checkPlot(hover.x, hover.y);
         previewValid = reason === null;
         hint = reason ?? `Land ${price} by ${world.businessStation([tile])!.name}`;
-        // While dragging, the tag keeps the tally of what this drag has bought so far.
+        // While dragging, the tag keeps the tally of what this drag has bought so far, and what money another plot leaves;
+        // pink once there isn't enough for one more.
         const upkeep = world.upkeepPrice(UPKEEP_PER_PLOT);
+        const one = world.price(LAND_PRICE);
         if (this.buying && this.boughtCount > 0) {
-          previewLabel = this.priceTag(this.boughtCost, upkeep * this.boughtCount, "a day to keep", [`${this.boughtCount} plot${this.boughtCount === 1 ? "" : "s"}`]);
-          previewValid = true;
-        } else previewLabel = this.priceTag(world.price(LAND_PRICE), upkeep, "a day to keep");
+          const plots = `${this.boughtCount} plot${this.boughtCount === 1 ? "" : "s"}`;
+          const left = world.money === null ? "" : ` · ${formatMoney(world.money - one)} left`;
+          previewLabel = world.money === null ? null : `${plots} ${formatMoney(this.boughtCost)}${left}\n+${formatMoney(upkeep * this.boughtCount)} a day to keep`;
+          previewValid = world.money === null || world.money >= one;
+        } else {
+          const quote = world.plotQuote(hover.x, hover.y);
+          const resale = quote && reason === null ? `\nsells for ${formatMoney(quote.resale)} today, more as ${quote.townName} grows` : "";
+          previewLabel = world.money === null ? null : `${formatMoney(one)}${resale}\n+${formatMoney(upkeep)} a day to keep`;
+        }
         break;
       }
       case "business": {
@@ -440,7 +448,7 @@ export class Controller {
       preview = pending.path.map(([x, y]) => world.index(x, y));
       const reason = world.checkTrack(pending.path, this.rail());
       previewValid = reason === null;
-      previewLabel = reason ?? this.priceTag(pending.cost, world.trackQuote(pending.path, this.rail()).upkeep, "a day to keep") ?? "Passing loop";
+      previewLabel = reason ?? trackTag(world, world.trackQuote(pending.path, this.rail())) ?? "Passing loop";
     }
     this.ui.hint = hint;
     // Track that is all there already has nothing to build.
@@ -664,7 +672,7 @@ export class Controller {
     return {
       preview: plan.path.map(([x, y]) => world.index(x, y)),
       previewPath: plan.path,
-      previewLabel: reason ?? this.priceTag(quote.cost, quote.upkeep, "a day to keep", [quote.bridge > 0 ? `bridge ${formatMoney(quote.bridge)}` : ""]),
+      previewLabel: reason ?? trackTag(world, quote),
       previewValid: reason === null,
       hint: reason ?? `Passing loop beside ${plan.path.length - 2} tiles of track: ${formatMoney(quote.cost)}`,
     };
@@ -693,15 +701,32 @@ export class Controller {
    * than stopping one tile short.
    */
   private dragPath(start: { x: number; y: number }, end: { x: number; y: number }): Array<[number, number]> {
-    const key = `${start.x},${start.y},${end.x},${end.y},${this.world.version},${this.world.buildingsVersion}`;
+    const plans = this.dragPlans(start, end);
+    return this.ui.trackMode === "level" ? (plans.level ?? plans.cheapest) : plans.cheapest;
+  }
+
+  /**
+   * The cheapest route for a drag and, where that climbs onto new hill or Level track is picked, the level one: null when it
+   * would be the same, or go over no fewer hills. Both are kept while the drag, the mode and the map stay as they are.
+   */
+  private dragPlans(start: { x: number; y: number }, end: { x: number; y: number }): TrackPlans {
+    const level = this.ui.trackMode === "level";
+    const key = `${level ? "level" : "track"},${start.x},${start.y},${end.x},${end.y},${this.world.version},${this.world.buildingsVersion}`;
     if (this.planned?.key !== key) {
-      const a = this.world.platformEndNear(start.x, start.y) ?? start;
-      const b = this.world.platformEndNear(end.x, end.y) ?? end;
-      const snapped = a.x !== b.x || a.y !== b.y ? this.world.planTrack(a.x, a.y, b.x, b.y) : null;
-      const path = snapped ?? this.world.planTrack(start.x, start.y, end.x, end.y) ?? World.trackPath(start.x, start.y, end.x, end.y);
-      this.planned = { key, path };
+      const plan = (opts: { level?: boolean }) => {
+        const a = this.world.platformEndNear(start.x, start.y) ?? start;
+        const b = this.world.platformEndNear(end.x, end.y) ?? end;
+        const snapped = a.x !== b.x || a.y !== b.y ? this.world.planTrack(a.x, a.y, b.x, b.y, opts) : null;
+        return snapped ?? this.world.planTrack(start.x, start.y, end.x, end.y, opts) ?? World.trackPath(start.x, start.y, end.x, end.y);
+      };
+      const cheapest = plan({});
+      const climbs = this.world.trackQuote(cheapest).newHillTiles > 0;
+      let round = level || climbs ? plan({ level: true }) : null;
+      const same = round !== null && round.length === cheapest.length && round.every(([x, y], i) => x === cheapest[i]![0] && y === cheapest[i]![1]);
+      if (round && (same || this.world.trackQuote(round).hillTiles >= this.world.trackQuote(cheapest).hillTiles)) round = null;
+      this.planned = { key, plans: { cheapest, level: round } };
     }
-    return this.planned.path;
+    return this.planned.plans;
   }
 
   private finishTrack(end: { x: number; y: number } | null): void {
@@ -1039,6 +1064,8 @@ export class Controller {
       this.sound.setMuted(!this.sound.muted);
     } else if (key === "r") {
       this.ui.stationTurn = (this.ui.stationTurn + 1) % STATION_TURNS.length;
+    } else if (key === LEVEL_KEY && this.ui.tool === "track") {
+      this.ui.trackMode = this.ui.trackMode === "level" ? "track" : "level";
     } else if (key === " ") {
       this.ui.paused = !this.ui.paused;
       e.preventDefault();

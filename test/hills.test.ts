@@ -5,7 +5,8 @@ import { DEFAULT_SCENARIO, buildReferenceNetwork, createScenario } from "../src/
 import type { Terrain } from "../src/sim/terrain";
 import { type Train, createTrainAt, stepTrain } from "../src/sim/train";
 import { HILL_SPEED, ROUTE_MARGIN, World } from "../src/sim/world";
-import { formatShortMoney } from "../src/ui/format";
+import { formatMoney, formatShortMoney } from "../src/ui/format";
+import { levelNote, trackTag } from "../src/ui/tracktag";
 
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
   if (!result.ok) throw new Error(result.reason);
@@ -234,5 +235,39 @@ describe("calibration", () => {
     console.log(`hill share ${shares.map((s) => `${(s * 100).toFixed(1)}%`).join(", ")}; mean slowdown ${(mean * 100).toFixed(1)}%`);
     expect(mean).toBeGreaterThanOrEqual(0.03);
     expect(mean).toBeLessThanOrEqual(0.12);
+  });
+});
+
+describe("the track price tag", () => {
+  it("leads with the whole price, then the parts in short money, then upkeep and the hills", () => {
+    const extra = hills(6, 9);
+    const terrain = Array.from({ length: 20 * 5 }, (_, i): Terrain => (Math.floor(i / 20) === 2 ? (extra[i % 20] ?? "grass") : "grass"));
+    const world = new World(20, 5, terrain);
+    world.money = 50_000_000;
+    const quote = world.trackQuote(World.trackPath(0, 2, 19, 2));
+    const lines = trackTag(world, quote, "level way +$38k")!.split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toBe(formatMoney(quote.cost));
+    expect(lines[1]).toBe(`hills ×4 ${formatShortMoney(quote.hills)} · track ${formatShortMoney(quote.track)}`);
+    expect(lines[2]).toMatch(/^\+\$[\d,]+ a day to keep · 4 hills: \+\d+(\.5)? min each way · level way \+\$38k$/);
+    expect(lines.join("")).not.toContain("▲");
+    // Plain track is one figure and its upkeep; nothing where money doesn't count.
+    const plain = new World(20, 5);
+    plain.money = 50_000_000;
+    expect(trackTag(plain, plain.trackQuote(World.trackPath(0, 2, 19, 2)))!.split("\n")).toHaveLength(2);
+    plain.money = null;
+    expect(trackTag(plain, plain.trackQuote(World.trackPath(0, 2, 19, 2)))).toBeNull();
+  });
+
+  it("prices the level way as what Level track would then cost more", () => {
+    const terrain = Array.from({ length: 30 * 12 }, (_, i): Terrain => (i % 30 === 10 && Math.floor(i / 30) <= 8 ? "hill" : "grass"));
+    const world = new World(30, 12, terrain);
+    world.money = 50_000_000;
+    const plans = { cheapest: world.planTrack(5, 7, 15, 7)!, level: world.planTrack(5, 7, 15, 7, { level: true }) };
+    const more = world.trackQuote(plans.level!).cost - world.trackQuote(plans.cheapest).cost;
+    expect(levelNote(world, plans, false, world.defaultRail())).toEqual({ extra: `level way +${formatShortMoney(more)}`, still: false });
+    expect(levelNote(world, plans, true, world.defaultRail())).toEqual({ extra: "", still: false });
+    // With no way round, Level track says the hill is still there.
+    expect(levelNote(world, { cheapest: plans.cheapest, level: null }, true, world.defaultRail()).still).toBe(true);
   });
 });
