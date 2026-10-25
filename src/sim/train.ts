@@ -96,6 +96,8 @@ export interface TrainWorld extends TrackView {
   readonly time: number;
   /** What trains' speeds are multiplied by for the technology of the day. */
   speedFactor(): number;
+  /** What `train`'s speed is multiplied by while its head is on `tile`: below 1 up a hill. */
+  gradeFactor(train: Train, tile: number): number;
   /** Another train on `tile`, if any. */
   occupant(train: Train, tile: number): Train | undefined;
   /** Called each time a train berths at a timetabled stop; may send it off the map. */
@@ -236,15 +238,17 @@ export function planRoute(world: TrainWorld, train: Train): void {
 }
 
 function move(world: TrainWorld, train: Train, dt: number): void {
-  let remaining = MODELS[train.model].speed * world.speedFactor() * dt;
-  while (remaining > EPS) {
+  // Spends time rather than distance: the speed is worked out afresh for each tile the head is on.
+  let time = dt;
+  while (time > EPS) {
+    const rate = MODELS[train.model].speed * world.speedFactor() * world.gradeFactor(train, train.path[0]!.tile);
     const room = 1 - train.progress;
-    if (remaining < room) {
-      train.progress += remaining;
+    if (time * rate < room) {
+      train.progress += time * rate;
       return;
     }
+    time -= room / rate;
     train.progress = 1;
-    remaining -= room;
 
     const stop = currentStop(train);
     if (!stop) {

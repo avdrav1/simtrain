@@ -134,9 +134,17 @@ describe("the campaign", () => {
     expect(two.goal!.quota!.done).toBeLessThan(two.goal!.quota!.target * 0.75);
     const three = createCampaignLevel(6);
     const trains = ringTrains(three, ringLine(three).stations, 3, 1);
-    playOut(three);
+    // Up the ring's hills they hold each other up a good part of the day rather than lock solid at the end.
+    let steps = 0;
+    let held = 0;
+    const end = three.goal!.deadlineDay * MINUTES_PER_DAY;
+    while (three.goal!.status === "playing" && three.time < end) {
+      three.step(0.25);
+      steps++;
+      if (trains.some((t) => t.status === "blocked")) held++;
+    }
     expect(three.goal!.status).toBe("lost");
-    expect(trains.some((t) => t.status === "blocked")).toBe(true);
+    expect(held / steps).toBeGreaterThan(0.25);
   });
 
   it("map 6 asks for less steel than the works' yard holds, so feeding the works is enough", () => {

@@ -44,7 +44,7 @@ describe("bridges", () => {
     const after = world.upkeepDue();
     expect(quote.upkeep).toBe(Math.round((after.track - before.track) * after.modifier * after.level));
     // Track already laid costs nothing more, to build or to keep.
-    expect(world.trackQuote(path)).toEqual({ cost: 0, bridge: 0, tunnel: 0, upkeep: 0 });
+    expect(world.trackQuote(path)).toEqual({ cost: 0, bridge: 0, tunnel: 0, upkeep: 0, track: 0, hills: 0, ground: 0, bridgeSpans: 0, tunnelTiles: 0, hillTiles: 0, newHillTiles: 0 });
   });
 
   it("must run straight from land to land, and carry nothing else", () => {
