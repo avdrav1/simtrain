@@ -121,7 +121,7 @@ import { type TownRequest, acceptRequest, offerRequest, recordDelivery, settleRe
 import { type Milestone, checkMilestones, seedMilestones } from "./milestones";
 import type { GrowthDay } from "./growthlog";
 import { type Arrivals, BUSINESSES, BUSINESS_REACH, type BusinessKind, LAND_PRICE, hourlyIncome, landValue, saleValue } from "./business";
-import { type RouteStep, findClearing, findRoute, flip } from "./route";
+import { type RouteStep, type Seg, findClearing, findRoute, flip } from "./route";
 import type { Terrain } from "./terrain";
 import { DEFAULT_START_YEAR, MINUTES_PER_DAY, YEAR_DAYS, calendarYear, dayName, dayOfDate, formatDateTime, minuteOfDay, nextDeparture, yearOf } from "./time";
 import {
@@ -154,6 +154,8 @@ import {
 
 /** Steps along its route a train looks, through junctions and crossings, for single track it must wait to enter. */
 const LINE_LOOK_AHEAD = 3;
+/** How long trains must have been held up, each by the next round a ring, before they count as jammed. */
+const JAM_MINUTES = 3;
 
 /**
  * A freight station with a platform tile within this many tiles of a depot's platform takes its
@@ -527,6 +529,12 @@ function formatDollars(amount: number): string {
   return `${amount < 0 ? "-" : ""}$${Math.abs(amount).toLocaleString("en-US")}`;
 }
 
+/** Trains by name, as a reader would list them: "Train 3", "Train 3 and Train 6", "Train 3, Train 6 and Train 7". */
+export function listNames(trains: readonly { name: string }[]): string {
+  const names = trains.map((t) => t.name);
+  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
 function ok<T>(value: T): Result<T> {
   return { ok: true, value };
 }
@@ -582,10 +590,16 @@ export class World implements TrainWorld {
   private blockCache: { version: number; of: Int32Array; guarded: Set<number> } | null = null;
   /** Single-track sections, worked out again whenever the network changes (see sections()). */
   private sectionCache: { version: number; of: Int32Array; signalled: ReadonlySet<number> } | null = null;
-  /** Sections trains have been let into and not yet entered, by section: their ids. Not saved; a loaded game hands them out afresh. */
+  /** Sections trains have been let into and not yet entered, by section: their ids, until their heads are in. Not saved; a loaded game hands them out afresh. */
   private readonly sectionClaims = new Map<number, Set<number>>();
-  /** Where a train standing at a platform will go next, kept while nothing changes (see willEnter). */
+  /** Where a train will go after its next stop, kept while nothing changes (see nextLeg). */
   private readonly nextRoutes = new Map<number, { key: string; route: RouteStep[] | null }>();
+  /** Sections on a ring of track (see ringedSections), worked out again whenever the network changes. */
+  private ringCache: { version: number; sections: ReadonlySet<number> } | null = null;
+  /** When each train now held up was first held, by train id. Not saved: a loaded game starts counting afresh. */
+  private readonly heldSince = new Map<number, number>();
+  /** Each train's sections ahead (see sectionsAhead), kept while it stands where it was when they were worked out. */
+  private readonly aheadCache = new Map<number, { key: string; route: readonly RouteStep[]; ahead: { sections: number[]; forks: Set<number> } }>();
   time = 6 * 60;
   /** The calendar year day 1 falls in: dates, prices and technology follow history from there. */
   startYear: number = DEFAULT_START_YEAR;
@@ -2172,10 +2186,11 @@ export class World implements TrainWorld {
 
   /**
    * Single-track working. The player's plain track split into sections: runs between platforms,
-   * junctions and buffer stops, where two trains can't pass. Crossings are see-through, like the
-   * signal blocks', so a line keeps one section across another. `of` gives each tile's section, -1
-   * for platforms, junctions, crossings, the main line and bare ground; `signalled` the sections
-   * with a signal along them.
+   * junctions and buffer stops, where two trains can't pass. Each platform is a section of its own,
+   * since two trains can't pass on one either, whether they stop there or run through. Crossings are
+   * see-through, like the signal blocks', so a line keeps one section across another. `of` gives
+   * each tile's section, -1 for junctions, crossings, the main line and bare ground; `signalled` the
+   * sections with a signal along them.
    */
   sections(): { of: Int32Array; signalled: ReadonlySet<number> } {
     if (this.sectionCache?.version === this.version) return this.sectionCache;
@@ -2183,6 +2198,11 @@ export class World implements TrainWorld {
     const crossing = (t: number) => this.track[t] === 0b1111;
     const plain = (t: number) => this.track[t] !== 0 && this.stationOf[t] === -1 && !this.mainLine.has(t) && edgesOf(this.track[t]!).length <= 2;
     let next = 0;
+    for (const station of this.stations.values()) {
+      if (station.tiles.some((t) => this.mainLine.has(t) || this.track[t] === 0)) continue;
+      for (const t of station.tiles) of[t] = next;
+      next++;
+    }
     for (let start = 0; start < of.length; start++) {
       if (of[start]! >= 0 || !plain(start)) continue;
       const stack = [start];
@@ -2223,14 +2243,40 @@ export class World implements TrainWorld {
 
   /**
    * Single-track working: before a train enters a section of single track, the train it must wait
-   * for, if any. Looking through junctions, crossings and platforms it won't stop at, it finds the
-   * next section along `route` the train isn't in yet, and holds it back while another train is in
-   * that section or has been let into it; or while a train standing just past the section's far end
-   * will have to come through it. So trains never meet on single track. Where the player has put a
-   * signal along a section, trains going the same way may follow each other in, the signals keeping
-   * them apart. A train let in claims the section until it has gone through.
+   * for, if any. Looking through junctions and crossings, it finds the next section along `route`
+   * the train isn't in yet, and holds it back while another train is in that section or has been
+   * let into it; while a train standing just past the section's far end will have to come through
+   * it; or while a train coming the other way is already on the single track further along its way
+   * (see oncoming). So trains never meet on single track. Where the player has put a signal along a
+   * section, trains going the same way may follow each other in, the signals keeping them apart. A
+   * train let in claims the section until it has gone through.
    */
   lineHold(train: Train, route: readonly RouteStep[]): { by: Train; section: number } | undefined {
+    const check = this.lineCheck(train, route);
+    if (!check || check.by) return check as { by: Train; section: number } | undefined;
+    let mine = this.sectionClaims.get(check.section);
+    if (!mine) this.sectionClaims.set(check.section, (mine = new Set()));
+    mine.add(train.id);
+    return undefined;
+  }
+
+  /**
+   * The train `train` would be held up for were it to take `route`: before the next section along it,
+   * as lineHold does, without letting it in; or coming the other way further along (see oncoming).
+   */
+  wouldHold(train: Train, route: readonly RouteStep[]): Train | undefined {
+    if (train.railway) return undefined;
+    const others = this.trains.filter((t) => t !== train && t.status !== "away");
+    // The first section along it the train isn't in: one another train is on is no way round.
+    const { of } = this.sections();
+    const step = route.find((s) => s !== "reverse" && of[s.tile]! >= 0 && !train.path.some((p) => of[p.tile] === of[s.tile]));
+    const next = step && step !== "reverse" ? of[step.tile]! : -1;
+    const there = next >= 0 ? others.find((t) => t.path.some((s) => of[s.tile] === next)) : undefined;
+    return there ?? this.lineCheck(train, route)?.by ?? this.oncoming(train, route, others);
+  }
+
+  /** The next section along `route` that lineHold decides on, and the train holding `train` back from it, if any. */
+  private lineCheck(train: Train, route: readonly RouteStep[]): { by?: Train; section: number } | undefined {
     if (train.railway) return undefined;
     const { of, signalled } = this.sections();
     for (let i = 0; i < LINE_LOOK_AHEAD + STATION_LENGTH; i++) {
@@ -2270,12 +2316,8 @@ export class World implements TrainWorld {
         }
       }
       const waiting = others.find((t) => t.path.some((s) => beyond.has(s.tile)) && this.willEnter(t, section));
-      const by = inside ?? claimant ?? waiting;
-      if (by) return { by, section };
-      let mine = claims;
-      if (!mine) this.sectionClaims.set(section, (mine = new Set()));
-      mine.add(train.id);
-      return undefined;
+      const by = inside ?? claimant ?? waiting ?? this.oncoming(train, route, others);
+      return by ? { by, section } : { section };
     }
     return undefined;
   }
@@ -2295,10 +2337,19 @@ export class World implements TrainWorld {
     if (into(route)) return true;
     if (route.length > reach) return false;
     // It stops here: where it goes after that.
+    if (!train.stops[(train.stopIndex + 1) % train.stops.length]) return true;
+    return into(this.nextLeg(train));
+  }
+
+  /** The way a train will take from its next stop to the one after, or null if it has none. */
+  private nextLeg(train: Train): RouteStep[] | null {
     const stop = train.stops[(train.stopIndex + 1) % train.stops.length];
-    if (!stop) return true;
+    if (!stop) return null;
+    const route = train.status === "dwelling" ? [] : train.route;
     const head = train.path[0]!;
-    const key = `${this.version}:${train.stopIndex}:${head.tile}:${head.exit}:${route.length}`;
+    const last = route.at(-1);
+    const end = last === undefined ? `${head.tile}:${head.exit}` : last === "reverse" ? `r${route.length}` : `${last.tile}:${last.exit}`;
+    const key = `${this.version}:${train.stopIndex}:${end}`;
     let cached = this.nextRoutes.get(train.id);
     if (cached?.key !== key) {
       let body = trainBody(train);
@@ -2306,7 +2357,145 @@ export class World implements TrainWorld {
       cached = { key, route: findRoute(this, body, stop.stationId, true, train.railway) };
       this.nextRoutes.set(train.id, cached);
     }
-    return into(cached.route);
+    return cached.route;
+  }
+
+  /**
+   * The sections of single track a train will run through, in order: the one its head is in, then
+   * those along `route` to its stop, then those on its way from there to the stop after. `forks`
+   * holds the places in that list reached through a junction from the section before.
+   */
+  private sectionsAhead(train: Train, route: readonly RouteStep[] = train.status === "dwelling" ? [] : train.route): { sections: number[]; forks: Set<number> } {
+    const head = train.path[0]!;
+    const key = `${this.version}:${train.stopIndex}:${train.status}:${head.tile}:${head.exit}:${route.length}`;
+    const cached = this.aheadCache.get(train.id);
+    if (cached?.key === key && cached.route === route) return cached.ahead;
+    const { of } = this.sections();
+    const ahead = { sections: [] as number[], forks: new Set<number>() };
+    let junction = false;
+    const add = (tile: number) => {
+      const s = of[tile]!;
+      if (s < 0) junction ||= this.track[tile] !== 0b1111 && !this.mainLine.has(tile);
+      else if (ahead.sections.at(-1) !== s) {
+        if (junction && ahead.sections.length > 0) ahead.forks.add(ahead.sections.length);
+        ahead.sections.push(s);
+      }
+      if (s >= 0) junction = false;
+    };
+    add(head.tile);
+    for (const step of route) if (step !== "reverse") add(step.tile);
+    for (const step of this.nextLeg(train) ?? []) if (step !== "reverse") add(step.tile);
+    this.aheadCache.set(train.id, { key, route, ahead });
+    return ahead;
+  }
+
+  /**
+   * A train coming the other way along the single track `train` is about to take: one already in a
+   * section further along its way (to its stop and on to the next), or let into one, whose own way
+   * runs straight back from there along each section between, with no passing place in between. Were
+   * `train` let in too, the two would meet on that stretch, each waiting for the section the other
+   * is in. So it waits where it is until the other has come through. A train the other way that
+   * turns off before reaching it, or takes the other side of a loop, doesn't hold it up.
+   */
+  private oncoming(train: Train, route: readonly RouteStep[], others: readonly Train[]): Train | undefined {
+    const { of } = this.sections();
+    const { sections: mine, forks } = this.sectionsAhead(train, route);
+    // From the first section it isn't in yet: c[0] is the next one, the one it is about to enter.
+    const from = mine.findIndex((s) => !train.path.some((step) => of[step.tile] === s));
+    if (from < 0) return undefined;
+    const c = mine.slice(from);
+    const ringed = this.ringedSections();
+    // Where the two could pass: a junction between c[k - 1] and c[k] with a ring of track through it, as at the end of a passing loop.
+    const passing = (k: number) => forks.has(from + k) && (ringed.has(c[k - 1]!) || ringed.has(c[k]!));
+    // One already in the next section is held up for by lineHold's own check.
+    if (c.length < 2) return undefined;
+    return others.find((t) => {
+      if (t.railway) return false;
+      let theirs: number[] | undefined;
+      for (let j = 1; j < c.length; j++) {
+        const claimed = this.sectionClaims.get(c[j]!)?.has(t.id) && t.route.slice(0, LINE_LOOK_AHEAD + STATION_LENGTH).some((step) => step !== "reverse" && of[step.tile] === c[j]);
+        if (!claimed && !t.path.some((step) => of[step.tile] === c[j])) continue;
+        theirs ??= this.sectionsAhead(t).sections;
+        // A loop, or any other way round, between the two: they can pass there.
+        if (Array.from({ length: j }, (_, k) => k + 1).some(passing)) break;
+        // Their way from c[j] back along c[j - 1], …, c[0], at any point along it.
+        for (let p = theirs.indexOf(c[j]!); p >= 0; p = theirs.indexOf(c[j]!, p + 1)) {
+          let k = 1;
+          while (k <= j && theirs[p + k] === c[j - k]) k++;
+          if (k > j) return true;
+        }
+      }
+      return false;
+    });
+  }
+
+  /**
+   * Sections of single track on a ring of track, such as either side of a passing loop: where trains
+   * coming opposite ways can get by each other. Worked out over sections and the junctions between
+   * them, so two lines that only cross make no ring, as a train can't turn at a crossing.
+   */
+  private ringedSections(): ReadonlySet<number> {
+    if (this.ringCache?.version === this.version) return this.ringCache.sections;
+    const { of } = this.sections();
+    const count = Math.max(-1, ...of) + 1;
+    // Nodes: each section, then each junction tile. Links: track joining two of them.
+    const node = new Map<number, number>();
+    const nodeOf = (t: number): number => {
+      if (of[t]! >= 0) return of[t]!;
+      let n = node.get(t);
+      if (n === undefined) node.set(t, (n = count + node.size));
+      return n;
+    };
+    const links: [number, number][] = [];
+    for (let t = 0; t < this.track.length; t++) {
+      if (this.track[t] === 0 || this.track[t] === 0b1111 || this.mainLine.has(t)) continue;
+      for (const d of edgesOf(this.track[t]!)) {
+        let n = this.neighbor(t, d);
+        while (n >= 0 && this.track[n] === 0b1111) n = this.neighbor(n, d);
+        if (n <= t || this.mainLine.has(n) || (this.track[n]! & bit(opposite(d))) === 0) continue;
+        const a = nodeOf(t);
+        const b = nodeOf(n);
+        if (a !== b) links.push([a, b]);
+      }
+    }
+    // Links on a cycle: depth-first, without recursion; a link that is not a bridge lies on a ring.
+    const adjacent = new Map<number, { to: number; link: number }[]>();
+    for (const [i, [a, b]] of links.entries()) {
+      adjacent.set(a, [...(adjacent.get(a) ?? []), { to: b, link: i }]);
+      adjacent.set(b, [...(adjacent.get(b) ?? []), { to: a, link: i }]);
+    }
+    const found = new Map<number, number>();
+    const low = new Map<number, number>();
+    const sections = new Set<number>();
+    let clock = 0;
+    for (const root of adjacent.keys()) {
+      if (found.has(root)) continue;
+      found.set(root, clock);
+      low.set(root, clock++);
+      const stack = [{ at: root, via: -1, next: 0 }];
+      while (stack.length > 0) {
+        const top = stack[stack.length - 1]!;
+        const out = adjacent.get(top.at)!;
+        if (top.next < out.length) {
+          const { to, link } = out[top.next++]!;
+          if (link === top.via) continue;
+          if (!found.has(to)) {
+            found.set(to, clock);
+            low.set(to, clock++);
+            stack.push({ at: to, via: link, next: 0 });
+          } else low.set(top.at, Math.min(low.get(top.at)!, found.get(to)!));
+          continue;
+        }
+        stack.pop();
+        const up = stack[stack.length - 1];
+        if (!up) continue;
+        low.set(up.at, Math.min(low.get(up.at)!, low.get(top.at)!));
+        // The link up to here is on a ring unless nothing below reaches back above it.
+        if (low.get(top.at)! <= found.get(up.at)!) for (const n of [up.at, top.at]) if (n < count) sections.add(n);
+      }
+    }
+    this.ringCache = { version: this.version, sections };
+    return sections;
   }
 
   /** Whether a signal shows red: a train is in a block it guards. For drawing. */
@@ -2534,34 +2723,77 @@ export class World implements TrainWorld {
     return this.setTimetable(trainId, World.reversedStops(train.stops));
   }
 
-  /** The train this one is stuck nose to nose with, each waiting for the other, if any. */
-  deadlockedWith(train: Train): Train | undefined {
-    if (train.status !== "blocked") return undefined;
-    const other = this.trains.find((t) => t.id === train.blockedBy);
-    return other?.status === "blocked" && other.blockedBy === train.id ? other : undefined;
+  /**
+   * The jam a train is caught in, if any: trains round a ring, each held up for a while by the next
+   * (two nose to nose, or three or more each waiting for the one ahead), so none of them can move
+   * until one backs up. `ring` is those trains, starting from this one if it is one of them;
+   * `queued` says it isn't, but is waiting in a queue behind them.
+   */
+  jam(train: Train): { ring: Train[]; queued: boolean } | undefined {
+    const chain: Train[] = [];
+    for (let t: Train | undefined = train; t; t = this.trains.find((o) => o.id === t!.blockedBy)) {
+      if (t.status !== "blocked" || this.time - (this.heldSince.get(t.id) ?? this.time) < JAM_MINUTES) return undefined;
+      const i = chain.indexOf(t);
+      if (i >= 0) return { ring: chain.slice(i), queued: i > 0 };
+      chain.push(t);
+    }
+    return undefined;
   }
 
   /**
-   * Backs a deadlocked train out of the way: it turns round where it stands and runs back to the
-   * nearest place clear of the other train's way, such as a siding or the other side of a loop, then
-   * on towards its stop once the line is clear. Refused when there is no such place behind it.
+   * Backs a jammed train out of the way: it turns round where it stands and runs back to the nearest
+   * place clear of the way of the train waiting for it, such as a siding or the other side of a loop,
+   * then on towards its stop once the line is clear. Trains queued behind it back up too, each far
+   * enough to make room for the one in front. None runs onto track another train stands on. Refused
+   * when there is no such place behind them.
    */
   backUp(trainId: number): Result {
     const train = this.trains.find((t) => t.id === trainId);
     if (!train || train.railway) return fail("No such train");
-    const other = this.deadlockedWith(train);
-    if (!other) return fail(`${train.name} isn't stuck`);
-    const needed = new Set([...other.path, ...other.route].flatMap((s) => (s === "reverse" ? [] : [s.tile])));
-    const turned = reversed(train);
-    const body = trainBody({ ...train, path: turned.path });
-    // A train standing at the end of a tile still holds the one just behind its tail, so that must be clear too.
-    const route = findClearing(this, body, (tile) => needed.has(tile), body.length + 1);
-    if (!route) return fail(`${train.name} has nowhere to back up to that would let ${other.name} by: a passing loop or a siding behind it would`);
-    train.path = turned.path;
-    train.progress = turned.progress;
-    train.route = route;
-    train.status = "running";
-    train.blockedBy = null;
+    const jam = this.jam(train);
+    if (!jam) return fail(`${train.name} isn't stuck`);
+    if (jam.queued) return fail(`${train.name} is waiting behind ${listNames(jam.ring)}: back one of those up`);
+    const waiting = jam.ring.filter((t) => t.blockedBy === train.id);
+    // The trains queued behind it, nearest first: each held up by the one in front.
+    const queue: Train[] = [];
+    for (let i = -1; i < queue.length; i++) {
+      const front = i < 0 ? train : queue[i]!;
+      for (const t of this.trains) if (t.blockedBy === front.id && t.status === "blocked" && !t.railway && !jam.ring.includes(t) && !queue.includes(t)) queue.push(t);
+    }
+    const tiles = (steps: readonly (RouteStep | Seg)[]) => steps.flatMap((s) => (s === "reverse" ? [] : [s.tile]));
+    const { of } = this.sections();
+    // Off the way of the trains waiting for it: the track they run along, and every section of
+    // single track they will run through, to their stop and on to the next.
+    const theirs = new Set(waiting.flatMap((t) => this.sectionsAhead(t).sections));
+    const needed = new Set(waiting.flatMap((t) => tiles([...t.path, ...t.route])));
+    for (let t = 0; t < of.length; t++) if (theirs.has(of[t]!)) needed.add(t);
+    const plans: { train: Train; path: Seg[]; progress: number; route: RouteStep[] }[] = [];
+    for (const mover of [train, ...queue]) {
+      const turned = reversed(mover);
+      const body = trainBody({ ...mover, path: turned.path });
+      const standing = new Set(this.trains.filter((t) => t !== mover && t.status !== "away" && !queue.includes(t)).flatMap((t) => tiles(t.path)));
+      // A train standing at the end of a tile still holds the one just behind its tail, so that must be clear too.
+      const route = findClearing(this, body, (tile) => needed.has(tile), body.length + 1, false, (tile) => standing.has(tile));
+      if (!route) {
+        const by = mover === train ? listNames(waiting) : `${train.name} back`;
+        return fail(`${mover.name} has nowhere to back up to that would let ${by} by: a passing loop or a siding behind it would`);
+      }
+      plans.push({ train: mover, ...turned, route });
+      // The one behind must make room for this one's way back: off the sections of single track it
+      // runs back into, too, or it would turn and meet it there.
+      const back = new Set(tiles([...turned.path, ...route]));
+      const into = new Set([...back].map((t) => of[t]!).filter((s) => s >= 0));
+      for (const tile of back) needed.add(tile);
+      for (let t = 0; t < of.length; t++) if (into.has(of[t]!)) needed.add(t);
+    }
+    for (const plan of plans) {
+      plan.train.path = plan.path;
+      plan.train.progress = plan.progress;
+      plan.train.route = plan.route;
+      plan.train.status = "running";
+      plan.train.blockedBy = null;
+      this.heldSince.delete(plan.train.id);
+    }
     this.version++;
     return ok(undefined);
   }
@@ -2861,6 +3093,11 @@ export class World implements TrainWorld {
       const stopIndex = train.stopIndex;
       stepTrain(this, train, dt);
       if (train.stopIndex !== stopIndex) this.recordDeparture(train, stopIndex);
+      if (train.status !== "blocked") this.heldSince.delete(train.id);
+      else if (!this.heldSince.has(train.id)) this.heldSince.set(train.id, this.time);
+      // In the section it was let into, it holds it by being there: the claim is used up.
+      const section = this.sections().of[train.path[0]!.tile]!;
+      if (section >= 0) this.sectionClaims.get(section)?.delete(train.id);
     }
     const goal = this.goal;
     if (goal?.status === "playing" && this.time >= this.deadline!) {

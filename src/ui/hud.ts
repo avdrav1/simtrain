@@ -22,6 +22,7 @@ import {
   IRON_RAIL_LIFE_DAYS,
   type GoalStatus,
   INTERCHANGE_REACH,
+  listNames,
   NAME_MAX,
   ROUGH_GROUND,
   type RailKind,
@@ -166,8 +167,10 @@ export function describeTrain(world: World, train: Train): string {
       return `Running to ${name}`;
     case "blocked": {
       const other = world.trains.find((t) => t.id === train.blockedBy);
-      const stuck = world.deadlockedWith(train);
-      if (stuck) return `Stuck: it and ${stuck.name} are each waiting for the other. Back it up, or add a passing loop`;
+      const jam = world.jam(train);
+      if (jam?.queued) return `Stuck behind ${listNames(jam.ring)}, who are each waiting for the other. Back one of them up`;
+      if (jam?.ring.length === 2) return `Stuck: it and ${jam.ring[1]!.name} are each waiting for the other. Back it up, or add a passing loop`;
+      if (jam) return `Stuck: it, ${listNames(jam.ring.slice(1))} are each waiting for the next. Back it up, or add a passing loop`;
       return `Waiting for ${other?.name ?? "the line ahead"} (to ${name})`;
     }
     case "dwelling": {
@@ -1519,33 +1522,33 @@ export class Hud {
     this.coach.startTour([tip], () => {});
   }
 
-  /** Two of the player's trains stuck nose to nose, each waiting for the other, if any. */
-  private stuckPair(): [Train, Train] | null {
+  /** Trains in a jam, each waiting for the next round a ring, starting from one of the player's, if any. */
+  private stuckRing(): Train[] | null {
     for (const train of this.world.trains) {
-      const other = train.railway ? undefined : this.world.deadlockedWith(train);
-      if (other) return [train, other];
+      const jam = train.railway ? undefined : this.world.jam(train);
+      if (jam && !jam.queued) return jam.ring;
     }
     return null;
   }
 
   /**
-   * Two trains stuck nose to nose come before anything else the pointer would show, on any map: it
-   * points at one of them, then, with its panel open, at Overview and Back up.
+   * Trains in a jam come before anything else the pointer would show, on any map: it points at one
+   * of them, then, with its panel open, at Overview and Back up.
    */
   private stuckPointer(): { target: Target; text: string } | null {
-    const pair = this.stuckPair();
-    if (!pair) return null;
+    const ring = this.stuckRing();
+    if (!ring) return null;
     const sel = this.ui.selection;
-    const open = sel?.kind === "train" ? pair.find((t) => t.id === sel.id) : undefined;
+    const open = sel?.kind === "train" ? ring.find((t) => t.id === sel.id && !t.railway) : undefined;
     if (open) {
-      const other = pair.find((t) => t !== open)!;
-      if (this.backUpButton?.isConnected && this.backUpButton.offsetParent !== null) return { target: [this.backUpButton], text: `Back up to let ${other.name} by` };
+      const waiting = ring.filter((t) => t.blockedBy === open.id);
+      if (this.backUpButton?.isConnected && this.backUpButton.offsetParent !== null) return { target: [this.backUpButton], text: `Back up to let ${listNames(waiting)} by` };
       if (this.overviewTab?.isConnected) return { target: [this.overviewTab], text: "Open Overview to back it up" };
     }
-    const head = pair[0].path[0]!.tile;
+    const head = ring[0]!.path[0]!.tile;
     return {
       target: this.controller.screenPoint((head % this.world.width) + 0.5, Math.floor(head / this.world.width) + 0.5),
-      text: `${pair[0].name} and ${pair[1].name} are stuck waiting for each other: ${TOUCH ? "tap" : "click"} one, then Back up`,
+      text: `${listNames(ring)} are stuck waiting for each other: ${TOUCH ? "tap" : "click"} one, then Back up`,
     };
   }
 
@@ -2570,12 +2573,12 @@ export class Hud {
       if (news.tone === "good") this.controller.sound.play("step");
     }
     // A jam is said once, with the way out, when no dialog is open; the pointer then leads there (stuckPointer).
-    const pair = this.stuckPair();
-    const stuck = pair ? pair.map((t) => t.id).sort((a, b) => a - b).join(":") : "";
+    const ring = this.stuckRing();
+    const stuck = ring ? ring.map((t) => t.id).sort((a, b) => a - b).join(":") : "";
     if (stuck !== this.seenStuck && this.modal.hidden) {
       this.seenStuck = stuck;
-      if (pair) {
-        this.toast(`${pair[0].name} and ${pair[1].name} are stuck, each waiting for the other on single track. Open one and press Back up; a passing loop stops it happening again.`, "error");
+      if (ring) {
+        this.toast(`${listNames(ring)} are stuck, each waiting for ${ring.length === 2 ? "the other" : "the next"} on single track. Open one and press Back up; a passing loop stops it happening again.`, "error");
         this.controller.sound.play("error");
       }
     }
@@ -2728,10 +2731,10 @@ export class Hud {
     const backUp = el("button", {
       title: "Turn round where it stands and run back to where it can wait, then on once the line is clear",
       onclick: () => {
-        const other = this.world.deadlockedWith(train);
+        const waiting = this.world.jam(train)?.ring.filter((t) => t.blockedBy === train.id) ?? [];
         const result = this.world.backUp(train.id);
         if (!result.ok) this.controller.refuse(result.reason);
-        else this.controller.say(`${train.name} backs up to let ${other?.name ?? "the other train"} by`);
+        else this.controller.say(`${train.name} backs up to let ${waiting.length > 0 ? listNames(waiting) : "the other train"} by`);
       },
     }, ["⇦ Back up"]);
     const stuck = el("div", { className: "actions" }, [backUp]);
@@ -2739,7 +2742,8 @@ export class Hud {
     this.live = () => {
       performance.refresh();
       status.textContent = describeTrain(this.world, train);
-      stuck.hidden = train.railway || !this.world.deadlockedWith(train);
+      const jam = this.world.jam(train);
+      stuck.hidden = train.railway || !jam || jam.queued;
       condition.textContent = trainCondition(this.world, train);
       cargo.textContent = freight
         ? train.cargo > 0 && train.cargoKind
@@ -3020,7 +3024,7 @@ export class Hud {
       { id: "overview", label: "Overview", content: overview },
       { id: "timetable", label: `Timetable (${train.stops.length})`, content: timetable },
       { id: "tools", label: "Tools", content: tools },
-    ], this.world.deadlockedWith(train) ? "overview" : fresh ? "timetable" : undefined);
+    ], this.world.jam(train) ? "overview" : fresh ? "timetable" : undefined);
     this.overviewTab = tabbed[0]!.firstElementChild as HTMLButtonElement;
     this.panel.append(
       el("button", { className: "link", onclick: () => this.controller.select({ kind: "trains", id: 0 }) }, ["← All trains"]),

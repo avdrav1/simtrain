@@ -93,7 +93,7 @@ describe("single-track working", () => {
     for (let t = 0; t < 12 * 60; t += 0.25) {
       world.step(0.25);
       if (onMiddle(a) && onMiddle(b)) both = true;
-      expect(world.deadlockedWith(a)).toBeUndefined();
+      expect(world.jam(a)).toBeUndefined();
     }
     expect(both).toBe(false);
     expect(a.stats.today.trips).toBeGreaterThan(4);
@@ -116,9 +116,9 @@ describe("copying a train", () => {
 describe("backing up", () => {
   it("turns a stuck train round so the other gets by, and is refused with no track behind it", () => {
     const { world, a, b, west } = plainLine();
-    for (let t = 0; t < 10 && !world.deadlockedWith(a); t += 0.25) world.step(0.25);
-    expect(world.deadlockedWith(a)).toBe(b);
-    expect(world.deadlockedWith(b)).toBe(a);
+    for (let t = 0; t < 30 && !world.jam(a); t += 0.25) world.step(0.25);
+    expect(world.jam(a)?.ring).toEqual([a, b]);
+    expect(world.jam(b)?.ring).toEqual([b, a]);
     // The terminus is the end of the track: nowhere to go.
     const refused = world.backUp(b.id);
     expect(refused.ok).toBe(false);

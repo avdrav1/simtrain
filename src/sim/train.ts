@@ -116,6 +116,8 @@ export interface TrainWorld extends TrackView {
   lineHold(train: Train, route: readonly RouteStep[]): { by: Train; section: number } | undefined;
   /** Whether `tile` is in single-track section `section`. */
   inSection(tile: number, section: number): boolean;
+  /** The train this one would be held up for before the next stretch of single track were it to take `route`, without letting it in. */
+  wouldHold(train: Train, route: readonly RouteStep[]): Train | undefined;
   /**
    * Another train standing on, or running through, the platform of `stationId` that this one is about
    * to run onto at `tile` to stop there: it waits short of the platform until that train is off it.
@@ -125,6 +127,8 @@ export interface TrainWorld extends TrackView {
 
 /** A held-up train looks for a way round this often, in game minutes. */
 const REROUTE_EVERY = 1;
+/** How many steps longer than the way it was taking a way round may be: the other side of a passing loop, not the long way round the network. */
+const REROUTE_SLACK = 6;
 
 const EPS = 1e-9;
 
@@ -281,14 +285,15 @@ function move(world: TrainWorld, train: Train, dt: number): void {
       train.status = "blocked";
       train.blockedBy = occupant.id;
       // Held at a signal or before single track: every so often, look for another way to the stop
-      // that keeps clear of the track it is waiting for, such as the free side of a passing loop. A
-      // train held up by another just in front of it waits, as it always has.
+      // that keeps clear of the track it is waiting for, such as the free side of a passing loop: one
+      // hardly longer, that doesn't run into a train coming the other way. A train held up by another
+      // just in front of it waits, as it always has.
       if ((hold || line) && world.time >= train.retryAt) {
         train.retryAt = world.time + REROUTE_EVERY;
         const avoid = hold ? (tile: number) => world.inBlock(tile, hold.block) : (tile: number) => world.inSection(tile, line!.section);
         const around = findRoute(world, trainBody(train), stop.stationId, false, train.railway, avoid);
         const first = around?.[0];
-        if (around && first && first !== "reverse" && (first.tile !== next.tile || first.exit !== next.exit)) train.route = around;
+        if (around && first && first !== "reverse" && (first.tile !== next.tile || first.exit !== next.exit) && around.length <= train.route.length + REROUTE_SLACK && !world.wouldHold(train, around)) train.route = around;
       }
       return;
     }
