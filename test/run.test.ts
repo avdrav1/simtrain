@@ -134,6 +134,20 @@ describe("a run", () => {
     expect(world.run!.reason).toBe("bankrupt");
     expect(world.run!.offer).toBeNull();
   });
+
+  it("brings no panics, new-engine offers or steel rails cards, start to finish", () => {
+    for (const world of [runUnderWay(), createRun(9, { daily: "2026-10-07" })]) {
+      world.goal!.status = "won";
+      while (world.run!.status === "playing") {
+        if (world.run!.offer) unwrap(world.pickCard(world.run!.offer[0]!));
+        world.yearTargets = { year: Math.floor(world.time / MINUTES_PER_DAY / YEAR_DAYS) + 1, ...EASY };
+        world.step(60);
+      }
+      expect(world.run!.status).toBe("won");
+      expect(world.era.beats).toEqual([]);
+      expect(world.era.since).toBeNull();
+    }
+  });
 });
 
 describe("cards in play", () => {

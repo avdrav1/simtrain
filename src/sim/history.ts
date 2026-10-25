@@ -142,3 +142,13 @@ export const STEEL_CAR_CAPACITY = 1.25;
 export const SAFETY_BREAKDOWN = 0.7;
 /** Iron mines dig this much more once Mesabi ore ships. */
 export const MESABI_OUTPUT = 1.5;
+
+/** The financial panics, each with the month it broke and what set it off (see era.ts). */
+export const PANICS: ReadonlyArray<readonly [year: number, month: number, flavour: string]> = [
+  [1837, 5, "New York banks stop paying out in gold and silver."],
+  [1857, 8, "The Ohio Life Insurance and Trust Company fails."],
+  [1873, 9, "Jay Cooke & Company fails and the New York exchange closes for ten days."],
+  [1884, 5, "Grant & Ward collapses on Wall Street."],
+  [1893, 5, "The Philadelphia and Reading Railroad goes bankrupt."],
+  [1907, 10, "The Knickerbocker Trust Company fails."],
+];
