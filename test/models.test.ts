@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { N } from "../src/sim/dir";
+import { ENGINE_LOOKS, wheelGroups } from "../src/render/engines";
 import { runningCost } from "../src/sim/economy";
 import { MODELS, type ModelId } from "../src/sim/models";
 import { deserializeWorld, serializeWorld } from "../src/sim/save";
@@ -39,6 +40,13 @@ function runTime(model: ModelId): number {
 }
 
 describe("train models", () => {
+  it("each have a look for their engine, and a wheel arrangement it can be drawn from", () => {
+    for (const id of Object.keys(MODELS) as ModelId[]) {
+      expect(wheelGroups(MODELS[id].wheels), id).not.toBeNull();
+      expect(ENGINE_LOOKS[id], id).toBeDefined();
+    }
+  });
+
   it("run at their own speed: an Atlantic gets there well before an American", () => {
     const american = runTime("american");
     const atlantic = runTime("atlantic");
