@@ -448,7 +448,7 @@ export function buildRivalLayer(world: World): void {
   world.rivalLayer = layer;
 }
 
-/** Puts a line's train at its from-town platform, about to leave for the other: when the line opens, and again on load. */
+/** Puts a line's train at its from-town platform, about to leave for the other: when the line opens, and on loading a save from before its trains were kept. */
 export function placeRivalTrain(world: World, line: RivalLine): Train {
   const id = RIVAL_TRAIN_ID_BASE + line.id;
   const [far, mid, outer] = line.path as [number, number, number];

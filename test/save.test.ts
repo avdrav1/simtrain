@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { emptyStock } from "../src/sim/industry";
 import { E, N, S } from "../src/sim/dir";
 import { SAVE_VERSION, deserializeWorld, serializeWorld } from "../src/sim/save";
-import { RIVAL_TRAIN_ID_BASE, type Rival, buildRivalLayer, newRival } from "../src/sim/rival";
+import { RIVAL_TRAIN_ID_BASE, type Rival, buildRivalLayer, newRival, rivalTick } from "../src/sim/rival";
+import { DEFAULT_SCENARIO, buildFirstLine, createScenario } from "../src/sim/scenario";
+import { MINUTES_PER_DAY } from "../src/sim/time";
 import { generateTerrain } from "../src/sim/terrain";
 import { World } from "../src/sim/world";
 
@@ -215,12 +217,51 @@ describe("saving the rival railroad", () => {
     }
   });
 
-  it("saves a train of yours held up by a rival train as waiting for nothing", () => {
+  it("a loaded Sandbox game with a rival line carries on exactly as the original would have", () => {
+    const original = createScenario(1, { ...DEFAULT_SCENARIO, rival: true });
+    unwrap(buildFirstLine(original));
+    original.goal!.status = "won";
+    original.goal!.endedAt = original.time;
+    const day = Math.floor(original.time / MINUTES_PER_DAY) + 1;
+    rivalTick(original, day + 1);
+    rivalTick(original, day + 2);
+    expect(original.rival!.lines).toHaveLength(1);
+    // Partway along its line, away from its platforms.
+    run(original, 7 * 60 + 13.5);
+    expect(original.rivalTrains[0]!.status).toBe("running");
+    const restored = reload(original);
+    run(original, 3 * MINUTES_PER_DAY);
+    run(restored, 3 * MINUTES_PER_DAY);
+    expect(serializeWorld(restored)).toEqual(serializeWorld(original));
+    expect(restored.rivalTrains).toEqual(original.rivalTrains);
+  });
+
+  it("puts the rival's trains back at their first platforms when the save has none of them", () => {
+    const { world, rival } = rivalWorld();
+    const data = savedWith(world, rival);
+    delete data.rivalTrains;
+    const loaded = unwrap(deserializeWorld(data));
+    expect(loaded.rivalTrains).toHaveLength(1);
+    expect(loaded.rivalTrains[0]!.path[0]!.tile).toBe(rival.lines[0]!.path[0]);
+    expect(loaded.rivalTrains[0]!.status).toBe("dwelling");
+  });
+
+  it("refuses a rival train for a line it doesn't have", () => {
+    const { world, rival } = rivalWorld();
+    const data = savedWith(world, rival);
+    const saved = serializeWorld(unwrap(deserializeWorld(data)));
+    data.rivalTrains = saved.rivalTrains!.map((t) => ({ ...t, id: RIVAL_TRAIN_ID_BASE + 7 }));
+    expect(deserializeWorld(data)).toEqual({ ok: false, reason: "Save file is damaged: the rival's train is mixed up" });
+  });
+
+  it("loads a train of yours held up by a rival train saved without it as waiting for nothing", () => {
     const { world, rival } = rivalWorld();
     world.rival = rival;
     const train = world.trains.find((t) => !t.railway)!;
     train.status = "blocked";
     train.blockedBy = RIVAL_TRAIN_ID_BASE + 1;
-    expect(serializeWorld(world).trains.find((t) => t.id === train.id)!.blockedBy).toBeNull();
+    const data = savedWith(world, rival);
+    delete data.rivalTrains;
+    expect(unwrap(deserializeWorld(data)).trains.find((t) => t.id === train.id)!.blockedBy).toBeNull();
   });
 });

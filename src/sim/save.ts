@@ -214,7 +214,7 @@ const saveSchema = z.object({
   bankruptAt: minutes.nullable(),
   // Missing from games saved before the cheat: off.
   unlimitedMoney: z.boolean().default(false),
-  // Missing from games saved before the rival railroad: none comes. Its track and trains are worked out again on load.
+  // Missing from games saved before the rival railroad: none comes. Its track is worked out again on load.
   rival: z
     .object({
       name: z.string().max(80).nullable(),
@@ -235,6 +235,25 @@ const saveSchema = z.object({
     })
     .nullable()
     .default(null),
+  // Where each of its trains is on its line; missing from games saved before they were kept, whose
+  // trains start again at their first platforms.
+  rivalTrains: z
+    .array(
+      z.object({
+        id: z.number().int().positive(),
+        path: z.array(seg).min(1),
+        progress: z.number().min(0).max(1),
+        stopIndex: z.number().int().min(0).max(1),
+        status: z.enum(["idle", "running", "dwelling", "blocked", "noRoute", "away"]),
+        route: z.array(z.union([seg, z.literal("reverse")])),
+        departAt: minutes,
+        retryAt: minutes,
+        blockedBy: z.number().int().positive().nullable(),
+        lastTownId: z.number().int().positive().nullable(),
+        builtAt: minutes,
+      }),
+    )
+    .optional(),
   towns: z.array(
     z.object({
       id: z.number().int().positive(),
@@ -424,6 +443,19 @@ export function serializeWorld(world: World): SaveData {
     bankruptAt: world.bankruptAt,
     unlimitedMoney: world.unlimitedMoney,
     rival: world.rival ? structuredClone(world.rival) : null,
+    rivalTrains: world.rivalTrains.map((t) => ({
+      id: t.id,
+      path: t.path.map(segToTuple),
+      progress: t.progress,
+      stopIndex: t.stopIndex,
+      status: t.status,
+      route: t.route.map((step) => (step === "reverse" ? step : segToTuple(step))),
+      departAt: t.departAt,
+      retryAt: t.retryAt,
+      blockedBy: t.blockedBy,
+      lastTownId: t.lastTownId,
+      builtAt: t.builtAt,
+    })),
     towns: world.towns.map((t) => ({
       id: t.id,
       name: t.name,
@@ -500,8 +532,7 @@ export function serializeWorld(world: World): SaveData {
       route: t.route.map((step) => (step === "reverse" ? step : segToTuple(step))),
       departAt: t.departAt,
       retryAt: t.retryAt,
-      // The rival's trains aren't saved: one held by one of them waits for nothing on load.
-      blockedBy: t.blockedBy !== null && t.blockedBy >= RIVAL_TRAIN_ID_BASE ? null : t.blockedBy,
+      blockedBy: t.blockedBy,
       lastTownId: t.lastTownId,
       railway: t.railway,
       builtAt: t.builtAt,
@@ -757,7 +788,30 @@ export function deserializeWorld(json: unknown): Result<World> {
     world.rival = rival;
     buildRivalLayer(world);
     for (const line of rival.lines) placeRivalTrain(world, line);
+    // Each saved train back where it was on its line; a save without them leaves them at their first platforms.
+    const layer = world.rivalLayer!;
+    for (const t of data.rivalTrains ?? []) {
+      const train = world.rivalTrainById(t.id);
+      const segs = [...t.path, ...t.route.filter((r) => r !== "reverse")];
+      if (!train || !segs.every(([tl]) => inMap(tl) && layer.tiles.has(tl)) || !townExists(t.lastTownId)) return damaged("the rival's train is mixed up");
+      Object.assign(train, {
+        path: t.path.map(tupleToSeg),
+        progress: t.progress,
+        stopIndex: t.stopIndex,
+        status: t.status,
+        route: t.route.map((r): RouteStep => (r === "reverse" ? r : tupleToSeg(r))),
+        departAt: t.departAt,
+        retryAt: t.retryAt,
+        blockedBy: t.blockedBy,
+        lastTownId: t.lastTownId,
+        builtAt: t.builtAt,
+      });
+    }
+  } else if (data.rivalTrains?.length) {
+    return damaged("the rival's train is mixed up");
   }
+  // Saved without the rival's trains: one of yours held by one of them waits for nothing.
+  if (!data.rivalTrains) for (const t of world.trains) if (t.blockedBy !== null && t.blockedBy >= RIVAL_TRAIN_ID_BASE) t.blockedBy = null;
   world.money = data.money;
   world.loan = data.loan;
   world.ledger = { today: { ...data.ledger.today }, yesterday: { ...data.ledger.yesterday } };
