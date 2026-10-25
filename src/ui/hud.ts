@@ -37,6 +37,8 @@ import { COACH_RIDERS, eventTitle, eventUntil, factoryOutput } from "../sim/even
 import { CONTRACT_FORFEIT, inBusiness, requestProgress, requestTerms, requestTitle } from "../sim/requests";
 import { type Controller, STATION_TURNS, type UiState } from "./controller";
 import { formatMoney } from "./format";
+import { HILL_SPEED } from "../sim/world";
+import { LEVEL_KEY, trainHillsText } from "./tracktag";
 import {
   FREIGHT_BASE,
   FREIGHT_PER_TILE,
@@ -426,7 +428,11 @@ export class Hud {
     this.trackModeSelect = el(
       "select",
       { title: "What a drag lays", onchange: () => (ui.trackMode = this.trackModeSelect.value as UiState["trackMode"]) },
-      [el("option", { value: "track" }, ["Track"]), el("option", { value: "loop" }, ["Passing loop"])],
+      [
+        el("option", { value: "track" }, ["Track"]),
+        el("option", { value: "level", title: `Goes round hills to keep trains fast; costs more${TOUCH ? "" : ` (${LEVEL_KEY.toUpperCase()})`}` }, ["Level track"]),
+        el("option", { value: "loop" }, ["Passing loop"]),
+      ],
     );
     this.trackModeSelect.value = ui.trackMode;
     this.businessSelect = el(
@@ -1436,6 +1442,7 @@ export class Hud {
           `Track crosses water on a bridge, straight from bank to bank, at ${formatMoney(this.world.connectionPrice("bridge", this.world.defaultRail()))} a span this year. It can't turn or branch on the water. A drag across water bridges it unless going round nearby costs less. Some maps have a town on an island; Island town in New game… asks for one.`,
           `Mountains take a tunnel, straight through from open ground to open ground, at ${price(COSTS.tunnel)} a tile this year; a drag through a mountain tunnels unless going round nearby costs less. Nothing else can be built on a mountain.`,
           `Hills (light green mounds), rocky ground (grey stones) and marsh (dark, with reeds) cost extra to lay track over: ${price(ROUGH_GROUND.hill!)}, ${price(ROUGH_GROUND.rock!)} and ${price(ROUGH_GROUND.marsh!)} a tile this year. Marsh also costs more to keep, and towns won't build on it.`,
+          `Hills slow trains to ${Math.round(HILL_SPEED * 100)}%; platforms, bridges and tunnels don't. Level track (${TOUCH ? "" : `${LEVEL_KEY.toUpperCase()}, `}in the Track tool's choices) goes round hills for a price. While you drag, the price tag shows the bill in parts, the hills marked ▲ on the line, and what a level way would cost.`,
         ]),
         more("Years and tax", [
           `Each game day counts as a month, and the calendar is history's: this game began in January ${this.world.startYear}. At the end of December the year's books close: a report shows how you did, and 30% of a profitable year's running profit goes in tax. Finances shows the year so far and past years.`,
@@ -3102,10 +3109,20 @@ export class Hud {
     swatch.style.background = `#${train.color.toString(16).padStart(6, "0")}`;
     const chip = el("span", { className: "chip" });
     const tiles = this.trainTiles(train);
+    // The hills its line climbs, worked out again only when the track or the timetable changes.
+    const hills = el("div", { className: "meta" });
+    hills.hidden = true;
+    let hillsKey = "";
     const liveBefore = this.live;
     this.live = () => {
       liveBefore?.();
       tiles.refresh();
+      const key = `${this.world.version},${train.stops.map((s) => s.stationId).join(",")}`;
+      if (key !== hillsKey) {
+        hillsKey = key;
+        hills.textContent = trainHillsText(this.world, train);
+        hills.hidden = hills.textContent === "";
+      }
       for (const refresh of stopNotes) refresh();
       const health = lineReport(this.world, train, "today").health;
       chip.textContent = health.label;
@@ -3119,6 +3136,7 @@ export class Hud {
           ? ""
           : `, ${formatMoney(this.world.trainRunning(train))} an hour to run`,
       ]),
+      hills,
       condition,
       status,
       stuck,

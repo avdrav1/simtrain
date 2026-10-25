@@ -242,6 +242,25 @@ export const IRON_RAIL_LIFE_DAYS = 36;
 export const IRON_BRIDGE_UPKEEP = 2;
 /** What the Track tool's route search weighs each new connection at: the old fixed prices, so routes come out as they always did. */
 export const ROUTE_WEIGHT = { track: 5_000, bridge: 40_000 } as const;
+/** What Level track weighs a new step onto a hill at, on top of its price, so the route goes round where it can: a weight only, never charged. */
+export const HILL_LEVEL_WEIGHT = 25_000;
+/** What a train's speed is multiplied by on a hill, off the platforms: every kind of train, loaded or not. 0.75 rather than 0.7 keeps the reference networks' trips under 12% slower (see test/hills.test.ts). */
+export const HILL_SPEED = 0.75;
+
+/** What laying a stretch of track costs and what it runs over (see World.trackQuote). */
+export interface TrackQuote {
+  cost: number;
+  bridge: number;
+  tunnel: number;
+  upkeep: number;
+  track: number;
+  hills: number;
+  ground: number;
+  bridgeSpans: number;
+  tunnelTiles: number;
+  hillTiles: number;
+  newHillTiles: number;
+}
 
 /** What rails are made of: wrought iron, or Bessemer steel from 1867. */
 export type RailKind = "iron" | "steel";
@@ -739,6 +758,37 @@ export class World implements TrainWorld {
   /** How much faster trains run for the technology of the day: the air brake from April 1869. */
   speedFactor(): number {
     return this.reached(techDate("airBrake")) ? AIR_BRAKE_SPEED : 1;
+  }
+
+  /** What `train`'s speed is multiplied by on `tile`: slower up a hill, but platforms are level and the railway keeps its timings. */
+  gradeFactor(train: Train, tile: number): number {
+    return this.terrain[tile] === "hill" && this.stationOf[tile] === -1 && !train.railway ? HILL_SPEED : 1;
+  }
+
+  /** Game minutes `hillTiles` tiles of hill add to a run by a `model` train, against the same run on the flat. */
+  hillDelay(hillTiles: number, model: ModelId = this.defaultModel("passenger")): number {
+    return (hillTiles * (1 / HILL_SPEED - 1)) / (MODELS[model].speed * this.speedFactor());
+  }
+
+  /**
+   * The hill tiles off the platforms on the way between each of a train's stops and the next, a leg at a
+   * time (so an out-and-back line counts its hills twice), and what they add to a round of its timetable;
+   * `length` is all the tiles of those legs, hill or not.
+   */
+  lineHills(train: Train): { tiles: number; minutes: number; length: number } {
+    const stations = train.stops.map((s) => this.stations.get(s.stationId)).filter((s): s is Station => s !== undefined);
+    if (train.railway || new Set(stations).size < 2) return { tiles: 0, minutes: 0, length: 0 };
+    let tiles = 0;
+    let length = 0;
+    for (const [i, from] of stations.entries()) {
+      const to = stations[(i + 1) % stations.length]!;
+      if (to === from) continue;
+      for (const t of this.trackPath(from.tiles, to.tiles)) {
+        length++;
+        if (this.terrain[t] === "hill" && this.stationOf[t] === -1) tiles++;
+      }
+    }
+    return { tiles, minutes: this.hillDelay(tiles, train.model), length };
   }
 
   /** How much more a freight car carries: pressed-steel cars from 1897. */
@@ -1269,7 +1319,7 @@ export class World implements TrainWorld {
     const reason = this.checkPlot(x, y);
     if (reason) return fail(reason);
     const tile = this.index(x, y);
-    const town = this.towns.find((t) => t.id === this.businessStation([tile])!.townId)!;
+    const town = this.plotTown(tile)!;
     const price = this.price(LAND_PRICE);
     const plot: Plot = {
       id: this.nextPlotId++,
@@ -1293,6 +1343,26 @@ export class World implements TrainWorld {
       },
     });
     return ok(plot);
+  }
+
+  /** The town a plot on `tile` would belong to: the one its nearest passenger station serves. */
+  private plotTown(tile: number): Town | undefined {
+    const townId = this.businessStation([tile])?.townId;
+    return this.towns.find((t) => t.id === townId);
+  }
+
+  /** What the plot at (x, y) costs now, what it would sell for straight after, what it adds to the upkeep, and its town; null where no town would have it. */
+  plotQuote(x: number, y: number): { price: number; resale: number; upkeep: number; townName: string } | null {
+    const tile = this.index(x, y);
+    const town = tile < 0 ? undefined : this.plotTown(tile);
+    if (!town) return null;
+    const pop = this.population(town);
+    return {
+      price: this.price(LAND_PRICE),
+      resale: this.price(landValue(LAND_PRICE, pop, pop, serviceOf(town.rating))),
+      upkeep: this.upkeepPrice(UPKEEP_PER_PLOT),
+      townName: town.name,
+    };
   }
 
   /** What a plot would sell for now: the land price at this year's prices, by how its town has grown and is served since. */
@@ -1410,8 +1480,10 @@ export class World implements TrainWorld {
    * cost the same takes the one with the fewest turns. It joins other track only where the drag
    * starts and ends: on the way it only runs straight over straight pieces and crossings, so it
    * never makes a junction nobody dragged to. Whatever it gives passes checkTrack, money aside.
+   * With `level`, a new step onto a hill off the platforms weighs HILL_LEVEL_WEIGHT more, so it goes
+   * round hills where it can, at a price, and over them only where there is no way round nearby.
    */
-  planTrack(ax: number, ay: number, bx: number, by: number): Array<[number, number]> | null {
+  planTrack(ax: number, ay: number, bx: number, by: number, opts: { level?: boolean } = {}): Array<[number, number]> | null {
     const from = this.index(ax, ay);
     const to = this.index(bx, by);
     if (from < 0 || to < 0 || !this.trackGround(from) || !this.trackGround(to)) return null;
@@ -1501,6 +1573,7 @@ export class World implements TrainWorld {
         if (!enters(land, d)) continue;
         // A new connection onto land clears its woods or works its rough ground.
         if ((this.track[land]! & bit(opposite(d))) === 0) step += this.terrain[land] === "forest" ? COSTS.clearing : (ROUGH_GROUND[this.terrain[land]!] ?? 0);
+        if (opts.level && this.terrain[land] === "hill" && this.stationOf[land] === -1 && this.track[land] === 0) step += HILL_LEVEL_WEIGHT;
         const next = land * 4 + d;
         const c = cost + step + (t !== from && d !== heading ? TURN_WEIGHT : 0);
         if (c >= best[next]!) continue;
@@ -1570,14 +1643,20 @@ export class World implements TrainWorld {
 
   /**
    * What laying `path` with `rail` rails costs this year (see trackCost), how much of that is bridges and tunnels, and what
-   * the tiles it newly takes add to the upkeep each midnight.
+   * the tiles it newly takes add to the upkeep each midnight. The bill in parts: `cost` is `track` (plain connections) +
+   * `bridge` + `tunnel` + `hills` (working hill ground off the platforms) + `ground` (clearing woods, rock, marsh and hill under a platform). With them, how many new
+   * bridge spans and tunnel tiles it takes, and the hill tiles off the platforms the whole path runs over (`hillTiles`, laid
+   * already or not, since trains climb both) and how many of those it newly lays onto (`newHillTiles`).
    */
-  trackQuote(path: ReadonlyArray<readonly [number, number]>, rail: RailKind = this.defaultRail()): { cost: number; bridge: number; tunnel: number; upkeep: number } {
+  trackQuote(path: ReadonlyArray<readonly [number, number]>, rail: RailKind = this.defaultRail()): TrackQuote {
     let cost = 0;
     let bridge = 0;
     let tunnel = 0;
     const cleared = new Set<number>();
     const added = new Set<number>();
+    const spans = new Set<number>();
+    const bores = new Set<number>();
+    const newHills = new Set<number>();
     for (let i = 0; i + 1 < path.length; i++) {
       const [ax, ay] = path[i]!;
       const [bx, by] = path[i + 1]!;
@@ -1593,11 +1672,26 @@ export class World implements TrainWorld {
       for (const t of [a, b]) {
         if (this.terrain[t] !== "grass") cleared.add(t);
         if (this.track[t] === 0) added.add(t);
+        if (this.terrain[t] === "water") spans.add(t);
+        else if (this.terrain[t] === "mountain") bores.add(t);
+        else if (this.terrain[t] === "hill" && this.stationOf[t] === -1) newHills.add(t);
       }
     }
     // Each tile of forest cleared or rough ground worked once, however many connections it gets.
-    let extra = 0;
-    for (const t of cleared) extra += this.price(this.terrain[t] === "forest" ? COSTS.clearing : (ROUGH_GROUND[this.terrain[t]!] ?? 0));
+    let hills = 0;
+    let ground = 0;
+    for (const t of cleared) {
+      const price = this.price(this.terrain[t] === "forest" ? COSTS.clearing : (ROUGH_GROUND[this.terrain[t]!] ?? 0));
+      // Hill under a platform is level, so trains don't climb it: its working is ground, not one of the hills.
+      if (this.terrain[t] === "hill" && this.stationOf[t] === -1) hills += price;
+      else ground += price;
+    }
+    const extra = hills + ground;
+    const hillTiles = new Set<number>();
+    for (const [x, y] of path) {
+      const t = this.index(x, y);
+      if (t >= 0 && this.terrain[t] === "hill" && this.stationOf[t] === -1) hillTiles.add(t);
+    }
     // Kept as upkeepDue keeps it: bridges and tunnels by the tile, marsh dearer.
     let upkeep = 0;
     for (const t of added) {
@@ -1609,7 +1703,19 @@ export class World implements TrainWorld {
             ? UPKEEP_PER_TUNNEL_TILE
             : UPKEEP_PER_TRACK_TILE + (terrain === "marsh" ? UPKEEP_MARSH_EXTRA : 0);
     }
-    return { cost: cost + extra, bridge, tunnel, upkeep: this.upkeepPrice(upkeep) };
+    return {
+      cost: cost + extra,
+      bridge,
+      tunnel,
+      upkeep: this.upkeepPrice(upkeep),
+      track: cost - bridge - tunnel,
+      hills,
+      ground,
+      bridgeSpans: spans.size,
+      tunnelTiles: bores.size,
+      hillTiles: hillTiles.size,
+      newHillTiles: newHills.size,
+    };
   }
 
   /** A list upkeep a day at this year's price level, with the run's cards. */

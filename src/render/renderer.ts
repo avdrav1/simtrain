@@ -42,6 +42,11 @@ type Pt = { x: number; y: number };
 
 /** Screen pixels a price goes up above what it would build while a finger is down, clear of the fingertip. */
 const LABEL_LIFT = 64;
+/** Screen pixels the price tag keeps from the edges of the screen, and the widest it gets before its lines wrap. */
+const LABEL_MARGIN = 8;
+const LABEL_WRAP = 340;
+/** Screen pixels tall of the ▲ marking each hill a track drag climbs. */
+const HILL_MARK = 7;
 
 /** Zoomed out beyond this, town names stop shrinking; beyond the second, station names are hidden. */
 const LABEL_ZOOM = 0.6;
@@ -1258,6 +1263,17 @@ export class Renderer {
     for (const p of [points[0]!, points.at(-1)!]) {
       g.circle(p.x, p.y, 5).fill(overlay.previewValid ? PREVIEW_OK : PREVIEW_BAD).stroke({ width: 2, color: 0x1b1f24 });
     }
+    // Each hill it climbs gets a small ▲, a readable size at any zoom; platforms are level.
+    const zoom = this.camera.scale.x || 1;
+    const h = HILL_MARK / zoom;
+    path.forEach(([x, y], i) => {
+      const t = this.world.index(x, y);
+      if (t < 0 || this.world.terrain[t] !== "hill" || this.world.stationOf[t] !== -1) return;
+      const p = points[i]!;
+      g.poly([p.x, p.y - h / 2, p.x + h * 0.6, p.y + h / 2, p.x - h * 0.6, p.y + h / 2])
+        .fill(0xffd9a0)
+        .stroke({ width: 1.5 / zoom, color: 0x1b1f24 });
+    });
     this.placePreviewLabel(overlay, points.at(-1)!);
   }
 
@@ -1280,9 +1296,23 @@ export class Renderer {
     const fill = overlay.previewValid ? 0xffffff : 0xffb4b4;
     if (label.style.fill !== fill) label.style.fill = fill;
     const zoom = this.camera.scale.x || 1;
+    // Long tags wrap to fit the screen.
+    const wrap = Math.min(LABEL_WRAP, window.innerWidth - 4 * LABEL_MARGIN);
+    if (!label.style.wordWrap || label.style.wordWrapWidth !== wrap) {
+      label.style.wordWrap = true;
+      label.style.wordWrapWidth = wrap;
+    }
     label.scale.set(1 / zoom);
     const lift = overlay.liftLabel ? LABEL_LIFT : 0;
     label.position.set(at!.x + 10 / zoom, at!.y - (8 + lift) / zoom);
+    // Kept on screen: to the left of the point when it would run off the right, and down from the top edge.
+    const box = label.getBounds();
+    if (box.right > window.innerWidth - LABEL_MARGIN) {
+      label.x = at!.x - 10 / zoom - label.width;
+      const left = label.getBounds().left;
+      if (left < LABEL_MARGIN) label.x += (LABEL_MARGIN - left) / zoom;
+    }
+    if (box.top < LABEL_MARGIN) label.y += (LABEL_MARGIN - box.top) / zoom;
   }
 
   private drawTrains(selectedId: number | null, zoom: number): void {
