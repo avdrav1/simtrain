@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <script>
+      // The game lives at carnegiegame.com: the old address and www send players there, keeping the rest of the link.
+      if (location.hostname === "simtrain.pages.dev" || location.hostname === "www.carnegiegame.com") {
+        location.replace("https://carnegiegame.com" + location.pathname + location.search + location.hash);
+      }
+    </script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Carnegie: trailer</title>
+    <meta name="description" content="Carnegie is an isometric railway and city-growth game you play in your browser. Lay track, run trains, and grow towns and industry from 1830 to 1910." />
+    <meta name="theme-color" content="#11171c" />
+    <link rel="canonical" href="https://carnegiegame.com/trailer/" />
+    <!-- How the link looks when shared. -->
+    <meta property="og:type" content="video.other" />
+    <meta property="og:site_name" content="Carnegie" />
+    <meta property="og:title" content="Carnegie: build the railroad that builds the towns" />
+    <meta property="og:description" content="An isometric railway and city-growth game. Play it free in your browser at carnegiegame.com." />
+    <meta property="og:url" content="https://carnegiegame.com/trailer/" />
+    <meta property="og:image" content="https://carnegiegame.com/trailer/share.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Carnegie: play it in your browser at carnegiegame.com" />
+    <meta property="og:video" content="https://carnegiegame.com/media/trailer-2026-10-24.mp4" />
+    <meta property="og:video:secure_url" content="https://carnegiegame.com/media/trailer-2026-10-24.mp4" />
+    <meta property="og:video:type" content="video/mp4" />
+    <meta property="og:video:width" content="1920" />
+    <meta property="og:video:height" content="1080" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Carnegie: build the railroad that builds the towns" />
+    <meta name="twitter:description" content="An isometric railway and city-growth game. Play it free in your browser." />
+    <meta name="twitter:image" content="https://carnegiegame.com/trailer/share.jpg" />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: #11171c;
+        color: #e8ecef;
+        font: 16px/1.6 system-ui, sans-serif;
+      }
+
+      main {
+        max-width: 1040px;
+        margin: 0 auto;
+        padding: 28px 16px 56px;
+      }
+
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+        margin-bottom: 20px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 28px;
+        letter-spacing: 0.06em;
+      }
+
+      h1 a {
+        color: inherit;
+        text-decoration: none;
+      }
+
+      a {
+        color: #8cc4ff;
+      }
+
+      .play {
+        display: inline-block;
+        padding: 10px 20px;
+        border-radius: 8px;
+        background: #3d6ea8;
+        color: #fff;
+        font-weight: 600;
+        text-decoration: none;
+      }
+
+      .play:hover {
+        background: #4a80c0;
+      }
+
+      .play.big {
+        padding: 14px 28px;
+        font-size: 19px;
+      }
+
+      video {
+        display: block;
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        border-radius: 10px;
+        background: #000;
+      }
+
+      .cta {
+        margin-top: 28px;
+        text-align: center;
+      }
+
+      .cta p {
+        margin: 0 0 18px;
+        font-size: 18px;
+        opacity: 0.85;
+      }
+
+      footer {
+        margin-top: 36px;
+        text-align: center;
+        font-size: 14px;
+        opacity: 0.7;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1><a href="/">CARNEGIE</a></h1>
+        <a class="play" href="/">Play now</a>
+      </header>
+      <video controls playsinline preload="metadata" poster="/trailer/poster.jpg">
+        <source src="/media/trailer-2026-10-24.mp4" type="video/mp4" />
+        Your browser can't play this video. <a href="/media/trailer-2026-10-24.mp4">Download the trailer</a>.
+      </video>
+      <section class="cta">
+        <p>Lay track, run trains, and grow towns and industry from 1830 to 1910. Free, in your browser, nothing to install.</p>
+        <a class="play big" href="/">Play Carnegie</a>
+      </section>
+      <footer><a href="/notes/">What's new</a></footer>
+    </main>
+  </body>
+</html>

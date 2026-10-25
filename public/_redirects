@@ -1,2 +1,3 @@
-# Cloudflare Pages serves the release notes at /notes/ only; send the bare address there too.
+# Cloudflare Pages serves the release notes and the trailer at /notes/ and /trailer/ only; send the bare addresses there too.
 /notes /notes/ 301
+/trailer /trailer/ 301

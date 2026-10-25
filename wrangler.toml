@@ -9,3 +9,8 @@ binding = "DB"
 database_name = "simtrain-telemetry"
 database_id = "5d4712f6-0f5a-4c42-bfd0-4e76b474d3d6"
 migrations_dir = "migrations"
+
+# Files too big for Pages (over 25 MiB), such as the trailer, served at /media/* (functions/media/[[path]].ts).
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "carnegie-media"

@@ -3,8 +3,8 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   build: {
     rolldownOptions: {
-      // The game, and the release notes served at /notes.
-      input: { main: "index.html", notes: "notes/index.html" },
+      // The game, the release notes served at /notes and the trailer at /trailer.
+      input: { main: "index.html", notes: "notes/index.html", trailer: "trailer/index.html" },
     },
   },
   test: {

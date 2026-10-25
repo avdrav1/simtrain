@@ -1,6 +1,6 @@
 # Carnegie
 
-Isometric railway and city-growth sim. TypeScript + PixiJS, runs in the browser. Inspired by Artdink's *A-Train* series; not affiliated with it. Formerly called SimTrain: the Cloudflare project (`simtrain`, so its own address is still simtrain.pages.dev) and database, the save format and the browser storage keys keep the old name. The game's address is **carnegiegame.com** (DNS on Cloudflare, registered at GoDaddy, attached to the Pages project as a custom domain along with www). A script at the top of `index.html` and `notes/index.html` sends visitors on simtrain.pages.dev or www.carnegiegame.com to the same path on carnegiegame.com; preview deployments (`<hash>.simtrain.pages.dev`, `<branch>.simtrain.pages.dev`) are left alone. Browsers keep saves, campaign stars, best scores and settings per address, so they don't follow a player from the old address, and a preview never sees a player's saves on carnegiegame.com.
+Isometric railway and city-growth sim. TypeScript + PixiJS, runs in the browser. Inspired by Artdink's *A-Train* series; not affiliated with it. Formerly called SimTrain: the Cloudflare project (`simtrain`, so its own address is still simtrain.pages.dev) and database, the save format and the browser storage keys keep the old name. The game's address is **carnegiegame.com** (DNS on Cloudflare, registered at GoDaddy, attached to the Pages project as a custom domain along with www). A script at the top of `index.html`, `notes/index.html` and `trailer/index.html` sends visitors on simtrain.pages.dev or www.carnegiegame.com to the same path on carnegiegame.com; preview deployments (`<hash>.simtrain.pages.dev`, `<branch>.simtrain.pages.dev`) are left alone. Browsers keep saves, campaign stars, best scores and settings per address, so they don't follow a player from the old address, and a preview never sees a player's saves on carnegiegame.com.
 
 ```bash
 pnpm install
@@ -24,6 +24,8 @@ pnpm deploy:preview   # tests, builds, uploads dist/ as the current branch's pre
 ```
 
 Release notes for players live at **https://carnegiegame.com/notes/**, built from `notes/index.html`. Every release that players will notice gets an entry at the top: a plain-language title, the date, what changed in the game, and whether saved games carry over (they don't when the save version changes). The full release checklist is in `CLAUDE.md`.
+
+The trailer, for sharing on social media, is at **https://carnegiegame.com/trailer/**, built from `trailer/index.html`, with the poster and share picture in `public/trailer/`. Its link preview comes from the page's Open Graph tags. The video itself is too big for Pages (25 MiB a file), so it lives in the `carnegie-media` R2 bucket and `functions/media/[[path]].ts` serves it at `/media/<key>` with byte ranges (binding `MEDIA` in `wrangler.toml`; previews read the same bucket). To replace it, upload under a new dated key (`pnpm exec wrangler r2 object put carnegie-media/trailer-YYYY-MM-DD.mp4 --file <mp4> --content-type video/mp4 --remote`) and point the page at it. A new key means no cached copy of the old video gets served.
 
 ## The goal: connect the towns
 
