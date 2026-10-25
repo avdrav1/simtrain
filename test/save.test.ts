@@ -163,6 +163,7 @@ function rivalWorld(extra: (world: World) => void = () => {}): { world: World; r
     takenYesterday: { 1: 30, 2: 25 },
     takenYear: 400,
     takenLastYear: 3_000,
+    owed: { 1: 0.45 },
   };
   return { world, rival };
 }
@@ -186,6 +187,15 @@ describe("saving the rival railroad", () => {
       expect(w.rivalTrains[0]!.path[0]!.tile).toBe(rival.lines[0]!.path[0]);
       expect(w.rivalAt(w.index(15, 10))).toBe(true);
     }
+  });
+
+  it("loads a rival saved before it carried part-riders over with nothing owed", () => {
+    const { world, rival } = rivalWorld();
+    const data = savedWith(world, rival);
+    delete data.rival.owed;
+    const loaded = unwrap(deserializeWorld(data));
+    expect(loaded.rival!.owed).toEqual({});
+    expect(loaded.rival!.takenYear).toBe(400);
   });
 
   it("loads a game saved before the rival with none", () => {

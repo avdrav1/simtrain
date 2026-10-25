@@ -17,9 +17,12 @@ import {
   planLine,
   rivalMaxLines,
   rivalShare,
+  rivalTake,
   rivalTick,
   rivalTowns,
+  rivalWalk,
 } from "../src/sim/rival";
+import { rivalNextText, rivalShareText } from "../src/ui/rival";
 import { createRun } from "../src/sim/run";
 import { DEFAULT_SCENARIO, MAP_SIZES, SHOWCASE_FUNDS, createMap, createScenario, createShowcase } from "../src/sim/scenario";
 import { MINUTES_PER_DAY } from "../src/sim/time";
@@ -437,5 +440,126 @@ describe("the rival railroad", () => {
       }
     }
     expect(heldByRival).toBe(true);
+  });
+
+  it("takes its full share of a town's riders when only one or two set out an hour", () => {
+    for (const [rating, share] of [[0.8, RIVAL_SHARE.good], [0.5, RIVAL_SHARE.fair], [0.2, RIVAL_SHARE.poor]] as const) {
+      const { world, towns } = handWorld();
+      const [a, k] = [towns[0]!, towns[1]!];
+      openNow(world, a, k);
+      a.rating = rating;
+      let taken = 0;
+      let sent = 0;
+      // A day of the trickle a generated map's towns send: 1 or 2 riders an hour.
+      for (let hour = 0; hour < 288; hour++) {
+        const count = 1 + (hour % 3 === 0 ? 1 : 0);
+        sent += count;
+        const take = rivalTake(world, a.id, k.id, count);
+        expect(take).toBeGreaterThanOrEqual(0);
+        expect(take).toBeLessThanOrEqual(count);
+        taken += take;
+      }
+      expect(Math.abs(taken - share * sent)).toBeLessThanOrEqual(1);
+      expect(world.rival!.takenToday[a.id]).toBe(taken);
+      expect(world.rival!.owed[a.id]).toBeLessThan(1);
+      // None from a town it has no line from to there.
+      expect(rivalTake(world, a.id, towns[2]!.id, 2)).toBe(0);
+    }
+  });
+
+  it("takes its share across the hours on a world whose towns send riders a few at a time", () => {
+    const make = (withRival: boolean) => {
+      const world = new World(80, 40);
+      // Two hamlets: one single-storey home each, so an hour sends a rider or two.
+      const towns = [world.addTown("Ashford", 10, 10, [world.index(10, 10)]), world.addTown("Kingsbury", 40, 10, [world.index(40, 10)])];
+      for (const t of towns) t.residents = Math.round(world.capacity(t) * 0.82);
+      world.money = 50_000_000;
+      world.goal = { deadlineDay: 99, startingFunds: 50_000_000, status: "won", connected: [], endedAt: 0, bankrupt: false };
+      unwrap(world.layTrack(World.trackPath(6, 14, 44, 14)));
+      const stations = [unwrap(world.placeStation(10, 14, "x")), unwrap(world.placeStation(40, 14, "x"))];
+      const train = unwrap(world.addTrain(stations[0]!.id, 2));
+      unwrap(world.setTimetable(train.id, stations.map((s) => ({ stationId: s.id, dwell: 5, departures: [] }))));
+      train.status = "idle";
+      world.rival = newRival();
+      if (withRival) {
+        openNow(world, towns[0]!, towns[1]!);
+        for (const t of world.rivalTrains) t.status = "idle";
+      } else world.rival = null;
+      for (const t of towns) t.rating = 0.5;
+      return { world, towns, stations };
+    };
+    const plain = make(false);
+    const rivalled = make(true);
+    run(plain.world, 20 * 60, 1);
+    run(rivalled.world, 20 * 60, 1);
+    const bound = (s: Station, to: Town) => s.waiting.filter((g) => g.to === to.id).reduce((n, g) => n + g.count, 0);
+    const before = bound(plain.stations[0]!, plain.towns[1]!);
+    const after = bound(rivalled.stations[0]!, rivalled.towns[1]!);
+    expect(before).toBeGreaterThan(5);
+    expect(before).toBeLessThan(60);
+    expect(Math.abs(after - (1 - RIVAL_SHARE.fair) * before)).toBeLessThanOrEqual(1.5);
+  });
+
+  it("names the share from each town when their service differs", () => {
+    const { world, towns } = handWorld();
+    const [a, k] = [towns[0]!, towns[1]!];
+    const line = openNow(world, a, k);
+    a.rating = 0.9;
+    k.rating = 0.1;
+    expect(rivalShareText(world, line)).toBe("Takes 25% from Ashford (Good), 60% from Kingsbury (Poor)");
+    k.rating = 0.8;
+    expect(rivalShareText(world, line)).toBe("Takes 25% of riders between them · your service Good");
+  });
+
+  it("doesn't move in on a town where a coach company runs", () => {
+    const { world, towns } = handWorld();
+    for (const t of towns) t.rating = 0.5;
+    expect(choosePair(world)).toMatchObject({ fromTownId: towns[0]!.id, toTownId: towns[1]!.id });
+    world.events.push({ id: world.nextEventId++, kind: "coaches", townId: towns[0]!.id, factoryId: null, until: 99 * MINUTES_PER_DAY });
+    const plan = choosePair(world);
+    expect(plan).not.toBeNull();
+    expect([plan!.fromTownId, plan!.toTownId]).not.toContain(towns[0]!.id);
+    // Nor does a coach company come to a town it is surveying.
+    world.events = [];
+    world.rival!.survey = { fromTownId: towns[0]!.id, toTownId: towns[1]!.id, buildDay: 99, path: [] };
+    for (let day = 1; day <= 200; day++) {
+      world.events = [];
+      rollEvent(world, day * MINUTES_PER_DAY);
+      for (const e of world.events) if (e.kind === "coaches") expect([towns[0]!.id, towns[1]!.id]).not.toContain(e.townId);
+    }
+  });
+
+  it("keeps crossings as far from the platform it leaves as from the one it reaches", () => {
+    const world = new World(60, 30);
+    world.addTown("Ashford", 4, 4, [world.index(4, 4)]);
+    world.addTown("Kingsbury", 50, 4, [world.index(50, 4)]);
+    unwrap(world.layTrack(World.trackPath(10, 0, 10, 29)));
+    unwrap(world.layTrack(World.trackPath(36, 0, 36, 29)));
+    const t = (x: number, y: number) => world.index(x, y);
+    const from = { tiles: [t(5, 10), t(6, 10), t(7, 10)], beyond: t(8, 10), out: E };
+    const to = { tiles: [t(42, 10), t(41, 10), t(40, 10)], beyond: t(39, 10), out: W };
+    // Your line at x = 10 is just 2 tiles past the platform it leaves: the way must bend to keep clear.
+    for (const [a, b] of [[from, to], [to, from]] as const) {
+      const walk = rivalWalk(world, a, b)!;
+      expect(walk).not.toBeNull();
+      const path = [...a.tiles, ...walk, ...[...b.tiles].reverse()];
+      const crossings = path.map((tile, i) => (world.track[tile] !== 0 ? i : -1)).filter((i) => i >= 0);
+      expect(crossings).toHaveLength(2);
+      expect(crossings[0]! - 2).toBeGreaterThan(3);
+      expect(path.length - 3 - crossings.at(-1)!).toBeGreaterThan(3);
+    }
+  });
+
+  it("says it is still looking for room rather than giving a date that never comes", () => {
+    const { world, towns } = handWorld();
+    const line = openNow(world, towns[0]!, towns[1]!);
+    const rival = world.rival!;
+    rival.nextSurveyDay = line.openedDay + RIVAL_LINE_EVERY_DAYS;
+    expect(rivalNextText(world)).toMatch(/^Plans another line about /);
+    // Its survey found no room: it tries again in a couple of months, with no date to promise.
+    rival.nextSurveyDay = line.openedDay + RIVAL_LINE_EVERY_DAYS + RIVAL_RETRY_DAYS;
+    expect(rivalNextText(world)).toBe("Looking for room for another line: none found yet");
+    openNow(world, towns[2]!, towns[3]!);
+    expect(rivalNextText(world)).toBe("No more lines planned");
   });
 });

@@ -1,4 +1,4 @@
-import { RIVAL_SHARE, rivalContested, rivalMaxLines, rivalService, rivalShare } from "../sim/rival";
+import { RIVAL_LINE_EVERY_DAYS, RIVAL_SHARE, type RivalLine, rivalContested, rivalMaxLines, rivalService, rivalShare } from "../sim/rival";
 import type { Town, World } from "../sim/world";
 import type { Selection } from "./controller";
 import { icon } from "./icons";
@@ -42,6 +42,35 @@ function takenYesterday(world: World): number {
 }
 
 /**
+ * What a line takes of the riders between its towns, by the service in each: "Takes 25% of riders
+ * between them · your service Good", or, where the two towns' service differs, the share from each.
+ */
+export function rivalShareText(world: World, line: Pick<RivalLine, "fromTownId" | "toTownId">): string {
+  const rating = (id: number) => world.towns.find((t) => t.id === id)?.rating ?? null;
+  const [from, to] = [rivalService(rating(line.fromTownId)), rivalService(rating(line.toTownId))];
+  if (from === to) return `Takes ${percent(rivalShare(world, line.fromTownId, line.toTownId))} of riders between them · your service ${SERVICE_NAME[from]}`;
+  const part = (id: number, service: keyof typeof SERVICE_NAME, other: number) =>
+    `${percent(rivalShare(world, id, other))} from ${townName(world, id)} (${SERVICE_NAME[service]})`;
+  return `Takes ${part(line.fromTownId, from, line.toTownId)}, ${part(line.toTownId, to, line.fromTownId)}`;
+}
+
+/**
+ * What it is up to next: the line it is surveying, when it plans its next, that it is still looking
+ * for room for one (when its last try found none, so there is no date to give), or nothing more.
+ */
+export function rivalNextText(world: World): string {
+  const rival = world.rival;
+  if (!rival) return "No more lines planned";
+  const survey = rival.survey;
+  if (survey) return `Surveying ${between(world, survey.fromTownId, survey.toTownId)} · opens ${world.dayName(survey.buildDay, true)}`;
+  if (rival.lines.length >= rivalMaxLines(world) || rival.nextSurveyDay === null) return "No more lines planned";
+  // Its next survey is half a year after its last opening; any other date is a retry after a try that found no room.
+  const last = rival.lines.at(-1);
+  if (!last || rival.nextSurveyDay !== last.openedDay + RIVAL_LINE_EVERY_DAYS) return "Looking for room for another line: none found yet";
+  return `Plans another line about ${world.dayName(rival.nextSurveyDay, true)}`;
+}
+
+/**
  * The Rival panel: its name by its flag, what it has taken, each line with how much it takes there
  * and why, and what it is up to next. `look` centres the map on a town and opens it.
  */
@@ -70,18 +99,10 @@ export function rivalPanel(world: World, look: (town: Town) => void): { nodes: H
     tiles.forEach((t, i) => (t.value.textContent = values[i]!.toLocaleString("en-US")));
     const routes = world.routes();
     rival.lines.forEach((line, i) => {
-      const from = world.towns.find((t) => t.id === line.fromTownId);
-      const text = rivalContested(world, line, routes)
-        ? `Takes ${percent(rivalShare(world, line.fromTownId, line.toTownId))} of riders between them · your service ${SERVICE_NAME[rivalService(from?.rating ?? null)]}`
-        : "You don't run this route: it takes none of your riders";
+      const text = rivalContested(world, line, routes) ? rivalShareText(world, line) : "You don't run this route: it takes none of your riders";
       if (shares[i]!.textContent !== text) shares[i]!.textContent = text;
     });
-    const survey = rival.survey;
-    next.textContent = survey
-      ? `Surveying ${between(world, survey.fromTownId, survey.toTownId)} · opens ${world.dayName(survey.buildDay, true)}`
-      : rival.lines.length < rivalMaxLines(world) && rival.nextSurveyDay !== null
-        ? `Plans another line about ${world.dayName(rival.nextSurveyDay, true)}`
-        : "No more lines planned";
+    next.textContent = rivalNextText(world);
   };
   live();
   return {

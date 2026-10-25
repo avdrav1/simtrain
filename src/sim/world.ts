@@ -123,7 +123,7 @@ import type { GrowthDay } from "./growthlog";
 import { type Arrivals, BUSINESSES, BUSINESS_REACH, type BusinessKind, LAND_PRICE, hourlyIncome, landValue, saleValue } from "./business";
 import { type RouteStep, type Seg, findClearing, findRoute, flip } from "./route";
 import { MinHeap } from "./heap";
-import { type Rival, type RivalLayer, rivalShare, rivalTick, rivalView } from "./rival";
+import { type Rival, type RivalLayer, rivalTake, rivalTick, rivalView } from "./rival";
 import type { Terrain } from "./terrain";
 import { DEFAULT_START_YEAR, MINUTES_PER_DAY, YEAR_DAYS, calendarYear, dayName, dayOfDate, formatDateTime, minuteOfDay, nextDeparture, yearOf } from "./time";
 import {
@@ -3392,11 +3392,7 @@ export class World implements TrainWorld {
       const riders = Math.ceil(travellers(this.population(town)) * RIDERS_PER_PERSON_HOUR * factor * townRiderFactor(this, town.id) * this.mods().riders);
       for (const [to, via, count] of this.destinations(town, routes.get(town.id), riders)) {
         // The rival railroad takes its share of the riders between its two towns.
-        const take = to === null ? 0 : Math.floor(count * rivalShare(this, town.id, to));
-        if (take > 0) {
-          this.rival!.takenToday[town.id] = (this.rival!.takenToday[town.id] ?? 0) + take;
-          this.rival!.takenYear += take;
-        }
+        const take = rivalTake(this, town.id, to, count);
         this.queueRiders(town, stations, at, to, via, count - take);
       }
     }

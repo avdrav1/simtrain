@@ -231,6 +231,7 @@ const saveSchema = z.object({
       takenYesterday: z.record(z.string(), count).default({}),
       takenYear: count.default(0),
       takenLastYear: count.default(0),
+      owed: z.record(z.string(), z.number().min(0).max(1)).default({}),
     })
     .nullable()
     .default(null),
@@ -749,6 +750,7 @@ export function deserializeWorld(json: unknown): Result<World> {
       lines: data.rival.lines.map((l) => ({ ...l, path: [...l.path] })),
       takenToday: Object.fromEntries(Object.entries(data.rival.takenToday).map(([k, v]) => [Number(k), v])),
       takenYesterday: Object.fromEntries(Object.entries(data.rival.takenYesterday).map(([k, v]) => [Number(k), v])),
+      owed: Object.fromEntries(Object.entries(data.rival.owed).map(([k, v]) => [Number(k), v])),
     };
     const why = rivalProblem(world, rival);
     if (why) return damaged(why);

@@ -156,6 +156,8 @@ function happenings(world: World, at: number, rng: () => number): Happening[] {
   }
   // A rival only moves in where the railway leaves room for one, and not where the rival railroad already competes.
   const railroaded = rivalTowns(world);
+  const survey = world.rival?.survey;
+  if (survey) railroaded.add(survey.fromTownId).add(survey.toTownId);
   const coachTowns = world.towns.filter((t) => t.rating !== null && serviceOf(t.rating) !== "good" && !busy.has(t.id) && !railroaded.has(t.id));
   if (coachTowns.length > 0) {
     out.push({

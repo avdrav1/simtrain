@@ -96,6 +96,11 @@ export interface Rival {
   /** Riders it took this year, and last year. */
   takenYear: number;
   takenLastYear: number;
+  /**
+   * The part of a rider it is owed from each town (by id), under 1: its share of each hour's handful of
+   * riders adds up across hours, so it takes its full share however few set out at a time.
+   */
+  owed: Record<number, number>;
 }
 
 /**
@@ -110,7 +115,7 @@ export interface RivalLayer {
 }
 
 export function newRival(): Rival {
-  return { name: null, short: null, nextSurveyDay: null, survey: null, lines: [], nextLineId: 1, takenToday: {}, takenYesterday: {}, takenYear: 0, takenLastYear: 0 };
+  return { name: null, short: null, nextSurveyDay: null, survey: null, lines: [], nextLineId: 1, takenToday: {}, takenYesterday: {}, takenYear: 0, takenLastYear: 0, owed: {} };
 }
 
 /** Lines it builds at most on a map: one for every two towns, up to 3 (Small 1, Normal 2, Large and Huge 3). */
@@ -143,6 +148,31 @@ export function rivalService(rating: number | null): keyof typeof RIVAL_SHARE {
 export function rivalShare(world: World, from: number, to: number): number {
   if (!rivalLineBetween(world, from, to)) return 0;
   return RIVAL_SHARE[rivalService(world.towns.find((t) => t.id === from)?.rating ?? null)];
+}
+
+/**
+ * How many of `count` riders from town `from` bound for town `to` it takes this hour: its share, with
+ * the fraction of a rider left over carried to the next hour (in rival.owed), so small hourly batches
+ * still lose their full share over a day. Counts what it takes in the day's and year's tallies.
+ */
+export function rivalTake(world: World, from: number, to: number | null, count: number): number {
+  const rival = world.rival;
+  if (!rival || to === null || count <= 0) return 0;
+  const share = rivalShare(world, from, to);
+  if (share === 0) return 0;
+  const due = (rival.owed[from] ?? 0) + count * share;
+  const take = Math.min(count, Math.floor(due));
+  rival.owed[from] = Math.min(0.999, due - take);
+  if (take > 0) {
+    rival.takenToday[from] = (rival.takenToday[from] ?? 0) + take;
+    rival.takenYear += take;
+  }
+  return take;
+}
+
+/** Whether a coach company is running in a town: the rival railroad doesn't move in on top of one. */
+function hasCoaches(world: World, townId: number): boolean {
+  return world.events.some((e) => e.kind === "coaches" && e.townId === townId);
 }
 
 function townById(world: World, id: number): Town | undefined {
@@ -219,6 +249,8 @@ function openLine(world: World, plan: { fromTownId: number; toTownId: number; pa
  */
 export function choosePair(world: World): { fromTownId: number; toTownId: number; path: number[] } | null {
   const taken = rivalTowns(world);
+  // Nor where a coach company is competing already, so the two never stack.
+  for (const town of world.towns) if (hasCoaches(world, town.id)) taken.add(town.id);
   const routes = world.routes();
   const served = new Set([...world.stations.values()].filter((s) => s.kind === "passenger" && s.townId !== null && !world.onMainLine(s)).map((s) => s.townId!));
   const pairs: Array<{ a: Town; b: Town; tier: number; score: number }> = [];
@@ -334,8 +366,9 @@ export function rivalWalk(world: World, from: RivalSite, to: RivalSite): number[
   const over = new Map<number, number>();
   const done = new Uint8Array(size * 4 * SINCE);
   const heap = new MinHeap();
-  // Counted from the beyond tile, a tile out from the platform: the first crossing can come PLATFORM_CLEAR tiles on.
-  const start = key(from.beyond, from.out, RIVAL_CROSSING_GAP - PLATFORM_CLEAR + 1);
+  // Counted so that, as at the far end (where the beyond tile must be PLATFORM_CLEAR steps past the last
+  // crossing), PLATFORM_CLEAR open tiles, the beyond tile among them, lie between the platform and a crossing.
+  const start = key(from.beyond, from.out, RIVAL_CROSSING_GAP - PLATFORM_CLEAR);
   best[start] = 0;
   heap.push(remaining(from.beyond), start);
   let found = -1;
@@ -473,7 +506,7 @@ export function rivalProblem(world: World, rival: Rival): string | null {
   }
   const survey = rival.survey;
   if (survey && (!town(survey.fromTownId) || !town(survey.toTownId) || !joined(survey.path))) return "the rival's line is mixed up";
-  if (![...Object.keys(rival.takenToday), ...Object.keys(rival.takenYesterday)].every((id) => town(Number(id)))) return "the rival's line is mixed up";
+  if (![...Object.keys(rival.takenToday), ...Object.keys(rival.takenYesterday), ...Object.keys(rival.owed)].every((id) => town(Number(id)))) return "the rival's line is mixed up";
   return null;
 }
 
