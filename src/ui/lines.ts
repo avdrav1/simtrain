@@ -42,25 +42,33 @@ export function lineReport(world: World, train: Train, which: "today" | "yesterd
   const wait = passenger && day.boarded > 0 ? day.waited / day.boarded : null;
   const profit = world.money === null ? null : day.earned - day.running;
   const report = { day, carried: passenger ? day.riders : day.delivered, unit: passenger ? "riders" : "t", load, wait, profit } as const;
-  return { ...report, health: judge(train, report, world.time, world.deadlockedWith(train) !== undefined) };
+  const jam = world.jam(train);
+  return { ...report, health: judge(train, report, world.time, jam ? (jam.queued ? "queued" : "ring") : null) };
 }
 
 /** Trains this many years old are wearing out: dearer to run and prone to breaking down. */
 const WORN_YEARS = 3;
 
-function judge(train: Train, r: Omit<LineReport, "health">, time: number, stuck: boolean): Health {
+function judge(train: Train, r: Omit<LineReport, "health">, time: number, stuck: "ring" | "queued" | null): Health {
   const passenger = train.kind === "passenger";
   if (train.stops.length === 0) return { tone: "idle", label: "No timetable", advice: "Give it stops, or sell it: it costs nothing while idle." };
   if (train.status === "noRoute") return { tone: "bad", label: "No route", advice: "Track doesn't join its stops: lay the missing track." };
   if (train.brokenUntil !== null && time < train.brokenUntil) {
     return { tone: "bad", label: "Broken down", advice: "It stands where it broke down until it is repaired. Older trains break down more: an overhaul (Tools) makes it as good as new." };
   }
-  if (stuck) {
+  if (stuck === "ring") {
     return {
       tone: "bad",
       label: "Stuck",
       advice:
         "It and another train are each waiting for the other on single track, with nowhere to pass. Back it up (Overview), and add a passing loop, longer than the trains, so they can get by.",
+    };
+  }
+  if (stuck === "queued") {
+    return {
+      tone: "bad",
+      label: "Stuck",
+      advice: "It is queued behind trains each waiting for the other on single track. Back one of those up (its Overview), and add a passing loop, longer than the trains, so they can get by.",
     };
   }
   if (r.day.departures === 0) return { tone: "idle", label: "No runs yet", advice: "" };

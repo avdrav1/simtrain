@@ -18,7 +18,7 @@ export function trainState(world: World, train: Train): { label: string; tone: T
     case "noRoute":
       return { label: "No route", tone: "bad", where: to };
     case "blocked":
-      return world.deadlockedWith(train) ? { label: "Stuck", tone: "bad", where: to } : { label: "Waiting", tone: "warn", where: to };
+      return world.jam(train) ? { label: "Stuck", tone: "bad", where: to } : { label: "Waiting", tone: "warn", where: to };
     case "dwelling":
       return { label: "At a stop", tone: "good", where: `at ${name}` };
     case "running":
