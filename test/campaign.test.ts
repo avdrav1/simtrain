@@ -8,7 +8,7 @@ import { MINUTES_PER_DAY } from "../src/sim/time";
 import { MAX_CARS } from "../src/sim/train";
 import type { World } from "../src/sim/world";
 import { lessonFor } from "../src/ui/lesson";
-import { lineThroughEveryTown, passengerLine, passengerTrain, playAcrossTheWater, playBuildingMaterials, playSharingTheLine } from "./campaign-play";
+import { lineThroughEveryTown, passengerLine, passengerTrain, playAcrossTheWater, playBuildingMaterials, playEveryHalfHour, playSharingTheLine, ringLine, ringTrains } from "./campaign-play";
 import { feedWorks } from "./steel-play";
 
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
@@ -58,6 +58,7 @@ const PLAYS: Array<{ play: (world: World) => void; uses: Feature[] }> = [
   { play: playBuildingMaterials, uses: [...PASSENGER_TOOLS, "freight"] },
   { play: playSharingTheLine, uses: PASSENGER_TOOLS },
   { play: feedWorks, uses: [...PASSENGER_TOOLS, "freight"] },
+  { play: playEveryHalfHour, uses: [...PASSENGER_TOOLS, "signal"] },
 ];
 
 describe("the campaign", () => {
@@ -125,6 +126,19 @@ describe("the campaign", () => {
     expect(two.goal!.status).toBe("lost");
   });
 
+  it("map 7 isn't won without signals: the ring holds two trains, and a third gets them stuck", () => {
+    const two = createCampaignLevel(6);
+    ringTrains(two, ringLine(two).stations, 2, 1);
+    playOut(two);
+    expect(two.goal!.status).toBe("lost");
+    expect(two.goal!.quota!.done).toBeLessThan(two.goal!.quota!.target * 0.75);
+    const three = createCampaignLevel(6);
+    const trains = ringTrains(three, ringLine(three).stations, 3, 1);
+    playOut(three);
+    expect(three.goal!.status).toBe("lost");
+    expect(trains.some((t) => t.status === "blocked")).toBe(true);
+  });
+
   it("map 6 asks for less steel than the works' yard holds, so feeding the works is enough", () => {
     const goal = CAMPAIGN[5]!.goal;
     expect(goal.kind).toBe("steel");
@@ -137,13 +151,13 @@ describe("the campaign", () => {
     expect(years.at(-1)!).toBeLessThan(MISSIONS.steel.config.startYear);
   });
 
-  it("offers more map by map: borrowing from map 3, freight from map 4, and never signals, business or land", () => {
+  it("offers more map by map: borrowing from map 3, freight from map 4, signals from map 7, and never business or land", () => {
     CAMPAIGN.forEach((level, i) => {
       if (i > 0) expect(level.features).toEqual(expect.arrayContaining([...CAMPAIGN[i - 1]!.features]));
-      for (const never of ["signal", "business", "land"] as const) expect(level.features).not.toContain(never);
+      for (const never of ["business", "land"] as const) expect(level.features).not.toContain(never);
     });
     const first = (feature: Feature) => CAMPAIGN.findIndex((level) => level.features.includes(feature));
-    expect([first("loan"), first("freight")]).toEqual([2, 3]);
+    expect([first("loan"), first("freight"), first("signal")]).toEqual([2, 3, 6]);
   });
 
   it("gives a star for winning, one for a month to spare, and one for keeping a quarter of the money", () => {

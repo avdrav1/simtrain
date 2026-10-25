@@ -1,6 +1,6 @@
 /**
  * Missions: one map, one goal, on a fixed seed so every player gets the same map. The steel mission
- * is the campaign's last step, after its six maps (campaign.ts), and puts what they taught together.
+ * is the campaign's last step, after its seven maps (campaign.ts), and puts what they taught together.
  * A mission's map offers only the tools it uses (see `offers` in
  * campaign.ts); its goal lives on World.goal, its definition here, so a save names only which mission
  * it is. campaign.ts builds the map (this module stays free of the generator, which save.ts needs it to be).

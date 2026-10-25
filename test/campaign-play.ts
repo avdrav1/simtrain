@@ -134,3 +134,51 @@ export function playSharingTheLine(world: World): void {
   passengerTrain(world, stations, 1);
   passengerTrain(world, [...stations].reverse(), 1);
 }
+
+/** A passenger station in each town, in order round their middle, joined in a ring: the stations, and each stretch of track between them. */
+export function ringLine(world: World): { stations: Station[]; stretches: number[][] } {
+  const mx = world.towns.reduce((sum, t) => sum + t.x, 0) / world.towns.length;
+  const my = world.towns.reduce((sum, t) => sum + t.y, 0) / world.towns.length;
+  const round = [...world.towns].sort((a, b) => Math.atan2(a.y - my, a.x - mx) - Math.atan2(b.y - my, b.x - mx));
+  const { stations, stretches } = passengerLine(world, round);
+  stretches.push(drag(world, stations.at(-1)!, stations[0]!));
+  return { stations, stretches };
+}
+
+/** Signals along each stretch of `stretches`, about every `every` tiles, on the plain straight track nearest each spot. */
+export function signalsAlong(world: World, stretches: readonly number[][], every: number): void {
+  for (const stretch of stretches) {
+    for (let i = every; i < stretch.length - every / 2; i += every) {
+      const near = [0, 1, -1, 2, -2].map((d) => stretch[i + d]).filter((t): t is number => t !== undefined);
+      const spot = near.find((t) => world.checkSignal(xy(world, t).x, xy(world, t).y) === null);
+      if (spot !== undefined) unwrap(world.placeSignal(xy(world, spot).x, xy(world, spot).y));
+    }
+  }
+}
+
+/**
+ * `count` passenger trains of `cars` cars round the ring of `stations`, each calling at every station in
+ * turn the same way round, set off from the stations in turn as their platforms come free.
+ */
+export function ringTrains(world: World, stations: readonly Station[], count: number, cars: number): Train[] {
+  const trains: Train[] = [];
+  for (let k = 0; k < count; k++) {
+    const first = k % stations.length;
+    let bought = world.addTrain(stations[first]!.id, cars);
+    for (let wait = 0; !bought.ok && wait < 24 * 60; wait += 0.25) {
+      world.step(0.25);
+      bought = world.addTrain(stations[first]!.id, cars);
+    }
+    const train = unwrap(bought);
+    unwrap(world.setTimetable(train.id, stations.map((_, j) => ({ stationId: stations[(first + j) % stations.length]!.id, dwell: 0, departures: [] }))));
+    trains.push(train);
+  }
+  return trains;
+}
+
+/** Map 7: a ring through the three towns, signals along it, and six 1-car trains following each other round. */
+export function playEveryHalfHour(world: World): void {
+  const { stations, stretches } = ringLine(world);
+  signalsAlong(world, stretches, 10);
+  ringTrains(world, stations, 6, 1);
+}

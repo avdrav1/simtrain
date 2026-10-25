@@ -1,5 +1,5 @@
 /**
- * The campaign: six goal maps on fixed seeds, each teaching one thing, then the steel mission. Each map
+ * The campaign: seven goal maps on fixed seeds, each teaching one thing, then the steel mission. Each map
  * offers only the tools taught so far (`features`), and its goal can't be met without what it teaches.
  * Each win earns up to three stars (campaignStars); progress is kept by the HUD. Missions (mission.ts)
  * are built here too, and so is what a map lets the player use (offers).
@@ -66,6 +66,11 @@ export const CAMPAIGN: Level[] = [
   level("Sharing the line", "Two towns far apart: one train comes round too seldom, and riders give up waiting.", "Passing loops", 94, { size: 160, towns: 2, startYear: 1880 }, { kind: "riders", target: 550, funds: 900_000 }, FREIGHT),
   // A works with a colliery and an iron mine each about 20 tiles off: one train fetching both makes 150 t in under two months.
   level("Coal and ore", "Feed the steel works coal and iron ore from the mines and the Main Line depot.", "The steel works", 19, { size: 70, towns: 4, factories: 1, deadlineDay: 3, startYear: 1882 }, { kind: "steel", target: 150, funds: 400_000 }, FREIGHT),
+  // Three towns about 60 to 85 tiles apart, joined in a ring that takes a train about two hours to go
+  // round. Without signals each stretch between stations holds one train, so the ring runs two (a third
+  // jams it), and only about a third of riders get a train within the half hour. Signals along each
+  // stretch let five or six follow each other round, and nearly all do.
+  level("Every half hour", "Three towns on a ring. Riders here won't wait: they count only if a train comes within half an hour.", "Signals", 60, { size: 100, towns: 3, factories: 0, steel: { works: 0, coal: 0, ore: 0 }, deadlineDay: 5, startYear: 1883 }, { kind: "prompt", target: 600, funds: 1_800_000 }, [...FREIGHT, "signal"]),
 ];
 
 /** Starting funds still in hand, as a share of the starting funds, for the third star. */

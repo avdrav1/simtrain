@@ -9,7 +9,7 @@ import { factoryCargo } from "../sim/industry";
 import type { Train } from "../sim/train";
 import type { Station, World } from "../sim/world";
 
-export type TipId = "stations" | "train" | "sell" | "stops" | "cars" | "borrow" | "bridge" | "freightStations" | "freightTrain" | "second" | "loop";
+export type TipId = "stations" | "train" | "sell" | "stops" | "cars" | "borrow" | "bridge" | "freightStations" | "freightTrain" | "second" | "loop" | "ring" | "more" | "signals";
 
 export interface Tip {
   id: TipId;
@@ -156,19 +156,14 @@ function freightTips(world: World): Tip[] {
 
 /** Sharing the line: more trains on one line, passing at a loop. */
 function loopTips(world: World): Tip[] {
-  const lines = new Map<string, Train[]>();
-  for (const t of playerTrains(world, "passenger")) {
-    if (t.stops.length < 2) continue;
-    const key = [...new Set(t.stops.map((s) => s.stationId))].sort((a, b) => a - b).join(",");
-    lines.set(key, [...(lines.get(key) ?? []), t]);
-  }
-  const shared = [...lines.values()].filter((trains) => trains.length >= 2);
+  const lines = trainsByLine(world);
+  const shared = lines.filter((trains) => trains.length >= 2);
   return [
     {
       id: "second",
       title: "A second train on the line",
       text: "One train comes round too seldom, and riders give up waiting. Open your train and press Copy, other way: a second train runs the same stops from the far end.",
-      relevant: lines.size > 0,
+      relevant: lines.length > 0,
       done: shared.length > 0,
     },
     {
@@ -182,8 +177,51 @@ function loopTips(world: World): Tip[] {
   ];
 }
 
+/** Passenger trains on the same round of stations, keyed by that round. */
+function trainsByLine(world: World): Train[][] {
+  const lines = new Map<string, Train[]>();
+  for (const t of playerTrains(world, "passenger")) {
+    if (t.stops.length < 2) continue;
+    const key = [...new Set(t.stops.map((s) => s.stationId))].sort((a, b) => a - b).join(",");
+    lines.set(key, [...(lines.get(key) ?? []), t]);
+  }
+  return [...lines.values()];
+}
+
+/** Every half hour: a ring through every town, more trains round it, and signals so they can follow each other. */
+function ringTips(world: World): Tip[] {
+  const everyTown = (t: Train) => new Set(t.stops.map((s) => world.stations.get(s.stationId)?.townId).filter((id) => id != null)).size >= world.towns.length;
+  const ring = playerTrains(world, "passenger").some(everyTown);
+  const lines = trainsByLine(world).filter((trains) => trains.some(everyTown));
+  const most = Math.max(0, ...lines.map((trains) => trains.length));
+  return [
+    {
+      id: "ring",
+      title: "A ring line",
+      text: "Put a station in each town, then lay track from one to the next and on round to the first again. A train calling at each town in turn goes the same way round, so it never meets another head-on.",
+      relevant: true,
+      done: ring,
+    },
+    {
+      id: "more",
+      title: "A train every half hour",
+      text: "One train takes about two hours to go round, and only riders who get a train within half an hour count. Open your train and press Copy train to put more trains on the ring.",
+      relevant: ring,
+      done: most >= 3,
+    },
+    {
+      id: "signals",
+      title: "Signals",
+      text: "Without signals, a stretch between two stations holds one train, so a third train on the ring gets them stuck. Pick Signal and click straight track along each stretch, every 10 tiles or so: trains going the same way then follow each other, a signal apart.",
+      relevant: most >= 2,
+      // Passed: three or more trains round the ring with signals, every one of them carrying riders.
+      done: world.signals.size > 0 && lines.some((trains) => trains.length >= 3 && trains.every((t) => t.carried > 0)),
+    },
+  ];
+}
+
 /** The campaign's lessons, map by map; the first map teaches with the checklist. Kept in step with CAMPAIGN. */
-const CAMPAIGN_LESSONS: ReadonlyArray<((world: World) => Tip[]) | null> = [null, ridersTips, bridgeTips, freightTips, loopTips, (world) => worksTips(world, false)];
+const CAMPAIGN_LESSONS: ReadonlyArray<((world: World) => Tip[]) | null> = [null, ridersTips, bridgeTips, freightTips, loopTips, (world) => worksTips(world, false), ringTips];
 
 /** The lesson for the map being played, or null where there is none (games, runs, the first campaign map). */
 export function lessonFor(world: World): Lesson | null {

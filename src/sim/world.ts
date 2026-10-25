@@ -474,8 +474,13 @@ const RAILWAY_COLOR = 0x8a96a3;
 
 export type GoalStatus = "playing" | "won" | "lost";
 
-/** What a counted goal counts: riders carried to their town, or tonnes of timber and stone delivered to towns. */
-export const QUOTA_KINDS = ["riders", "materials"] as const;
+/**
+ * What a counted goal counts: riders carried to their town, tonnes of timber and stone delivered to
+ * towns, or riders who got a train soon after reaching the platform (within PROMPT_WAIT).
+ */
+export const QUOTA_KINDS = ["riders", "materials", "prompt"] as const;
+/** Minutes a rider may wait on the platform and still count towards a "prompt" goal. */
+export const PROMPT_WAIT = 30;
 export type QuotaKind = (typeof QUOTA_KINDS)[number];
 /** Cargoes that count as building materials for a materials goal. */
 export const QUOTA_MATERIALS: readonly Cargo[] = ["timber", "stone"];
@@ -3166,7 +3171,7 @@ export class World implements TrainWorld {
     this.version++;
   }
 
-  /** Counts riders carried or materials delivered towards a counted goal of that kind, and wins it once there are enough. */
+  /** Counts riders carried, materials delivered or riders boarding promptly towards a counted goal of that kind, and wins it once there are enough. */
   private countQuota(kind: QuotaKind, amount: number): void {
     const quota = this.goal?.quota;
     if (!quota || quota.kind !== kind || this.goal!.status !== "playing" || amount <= 0) return;
@@ -3611,6 +3616,7 @@ export class World implements TrainWorld {
         town.served += boarding;
         town.servedToday += boarding;
         town.waited += boarding * (this.time - group.since);
+        if (!train.railway && this.time - group.since <= PROMPT_WAIT) this.countQuota("prompt", boarding);
         train.stats.today.boarded += boarding;
         train.stats.today.waited += boarding * (this.time - group.since);
         tally(train.stats.today, station.id).on += boarding;
