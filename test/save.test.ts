@@ -261,6 +261,20 @@ describe("refusing bad saves", () => {
     townless.requests[0].townId = null;
     expect(deserializeWorld(townless).ok).toBe(false);
   });
+
+  it("refuses a haul or a delivery that names no cargo", () => {
+    const data = JSON.parse(JSON.stringify(good()));
+    const factory = data.factories[0].id;
+    const base = { progress: 0, accepted: true, dueAt: data.time + 1440, toTownId: null, amount: 300, reward: 75_000, rate: 250 };
+    data.nextRequestId = 3;
+    for (const r of [
+      { id: 1, kind: "haul", townId: null, factoryId: factory, cargo: null, ...base },
+      { id: 2, kind: "deliver", townId: data.towns[0].id, factoryId: null, cargo: null, ...base },
+    ]) {
+      expect(deserializeWorld({ ...data, requests: [r] })).toEqual({ ok: false, reason: "Save file is damaged: a contract names something missing" });
+      expect(deserializeWorld({ ...data, requests: [{ ...r, cargo: "stone" }] }).ok).toBe(true);
+    }
+  });
 });
 
 describe("saving the era", () => {

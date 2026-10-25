@@ -844,9 +844,10 @@ export function deserializeWorld(json: unknown): Result<World> {
   world.mission = data.mission;
   world.run = data.run ? { ...data.run, cards: [...data.run.cards], offer: data.run.offer ? [...data.run.offer] : null } : null;
   if (data.requests.some((r) => !townExists(r.townId) || !townExists(r.toTownId) || r.id >= data.nextRequestId)) return damaged("a town request is mixed up");
-  // A haul names a factory there is, and no town; every other kind names a town.
+  // A haul names a factory there is and its cargo, and no town; a delivery names its cargo; every other kind names a town.
   const offerMixedUp = (r: (typeof data.requests)[number]) =>
-    r.kind === "haul" ? r.townId !== null || !world.factories.some((f) => f.id === r.factoryId) : r.townId === null;
+    (r.kind === "haul" ? r.townId !== null || !world.factories.some((f) => f.id === r.factoryId) : r.townId === null) ||
+    ((r.kind === "haul" || r.kind === "deliver") && r.cargo === null);
   if (data.requests.some(offerMixedUp)) return damaged("a contract names something missing");
   const factoryMissing = data.events.some((e) => e.factoryId !== null && !world.factories.some((f) => f.id === e.factoryId));
   if (factoryMissing || data.events.some((e) => !townExists(e.townId) || e.id >= data.nextEventId)) return damaged("a happening names something missing");

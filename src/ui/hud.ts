@@ -880,19 +880,17 @@ export class Hud {
    * `offersFirst` (a sandbox map, where they go above the year's targets) the heading counts new
    * offers and a phone shows the offers without Show more.
    */
-  private businessLists(offersFirst = false): { nodes: HTMLElement[]; contracts: HTMLElement[]; happenings: HTMLElement[]; live: () => void } {
+  private businessLists(offersFirst = false): { nodes: HTMLElement[]; contracts: HTMLElement[]; head: HTMLElement | null; happenings: HTMLElement[]; live: () => void } {
     const world = this.world;
-    if (!inBusiness(world)) return { nodes: [], contracts: [], happenings: [], live: () => {} };
+    if (!inBusiness(world)) return { nodes: [], contracts: [], head: null, happenings: [], live: () => {} };
     const era = eraSection(world, this.controller);
     const fresh = world.requests.filter((r) => !r.accepted).length;
     const brief = offersFirst && fresh > 0 ? " brief" : "";
-    const nodes: HTMLElement[] = [
-      ...era.nodes,
-      el("div", { className: `guide-head sub${brief}` }, [
-        el("strong", {}, ["Contracts"]),
-        ...(offersFirst && fresh > 0 ? [el("span", { className: "offer-count" }, [`✉ ${fresh} new`])] : []),
-      ]),
-    ];
+    const head = el("div", { className: `guide-head sub${brief}` }, [
+      el("strong", {}, ["Contracts"]),
+      ...(offersFirst && fresh > 0 ? [el("span", { className: "offer-count" }, [`✉ ${fresh} new`])] : []),
+    ]);
+    const nodes: HTMLElement[] = [...era.nodes, head];
     const rows: Array<() => void> = [era.live];
     if (world.requests.length === 0) {
       nodes.push(
@@ -933,7 +931,7 @@ export class Hud {
       for (const row of rows) row();
     };
     live();
-    return { nodes: [...nodes, ...happenings], contracts: nodes, happenings, live };
+    return { nodes: [...nodes, ...happenings], contracts: nodes, head, happenings, live };
   }
 
   /** Says so when a step is ticked off in play (not when the game is first loaded). */
@@ -1062,9 +1060,10 @@ export class Hud {
       }
     }
     this.guide.append(...(offersFirst ? business.happenings : business.nodes), el("div", { className: "guide-foot" }, [help, ...restart]));
-    // Opened from a pill that named a new offer: the contracts are what it should show first.
-    if (this.guideToOffers && offersFirst && first[0]) {
-      const head = first[0];
+    // Opened from a pill that named a new offer: the contracts are what it should show first. Their
+    // heading, not whatever is placed ahead of it.
+    const head = business.head;
+    if (this.guideToOffers && offersFirst && head) {
       requestAnimationFrame(() => {
         this.guide.scrollTop += head.getBoundingClientRect().top - this.guide.getBoundingClientRect().top;
       });
