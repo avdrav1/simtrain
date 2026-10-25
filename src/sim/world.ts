@@ -2295,9 +2295,17 @@ export class World implements TrainWorld {
     return this.sections().of[tile] === section;
   }
 
-  /** Where a train leaves `section` along its route: the first tile past it, or -1 if it turns back first or never gets out. */
+  /** Where a train leaves `section`: the first tile past it, under the train or along its route, or -1 if it turns back first or never gets out. */
   private exitOf(train: Train, section: number): number {
     const { of } = this.sections();
+    // Its head already out, its tail still in: the first tile past the section under it.
+    const body = train.path;
+    for (let i = body.length - 1; i > 0; i--) {
+      if (of[body[i]!.tile] !== section) continue;
+      let j = i - 1;
+      while (j > 0 && this.track[body[j]!.tile] === 0b1111) j--;
+      if (of[body[j]!.tile] !== section && this.track[body[j]!.tile] !== 0b1111) return body[j]!.tile;
+    }
     let entered = train.path.some((s) => of[s.tile] === section);
     for (const step of train.route) {
       if (step === "reverse") return -1;

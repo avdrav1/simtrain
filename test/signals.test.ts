@@ -112,3 +112,49 @@ describe("showcase passing loops", () => {
   });
 });
 
+
+describe("signals round a ring", () => {
+  /**
+   * A ring of track, a rectangle from (2, 2) to (41, 21), with stations on its top, right and bottom
+   * sides and a 3-car train at each, running round the same way: each train is longer than a
+   * platform, so one standing at a station has its tail on the stretch behind. `signalled` puts
+   * signals along each stretch.
+   */
+  function ring(signalled: boolean) {
+    const world = new World(44, 24);
+    unwrap(world.layTrack([...World.trackPath(2, 2, 41, 2), ...World.trackPath(41, 3, 41, 21), ...World.trackPath(40, 21, 2, 21), ...World.trackPath(2, 20, 2, 2)]));
+    const stations = [unwrap(world.placeStation(12, 2, "x")), unwrap(world.placeStation(41, 12, "y")), unwrap(world.placeStation(20, 21, "x"))];
+    if (signalled) for (const [x, y] of [[20, 2], [28, 2], [36, 2], [41, 5], [41, 18], [34, 21], [10, 21], [2, 14], [2, 6]] as const) unwrap(world.placeSignal(x, y));
+    const trains = stations.map((station, k) => {
+      const train = unwrap(world.addTrain(station.id, 3));
+      unwrap(world.setTimetable(train.id, stations.map((_, j) => ({ stationId: stations[(k + j) % 3]!.id, dwell: 0, departures: [] }))));
+      return train;
+    });
+    return { world, trains };
+  }
+
+  /** The longest any train stood blocked in a game day. */
+  function longestWait(world: World, trains: ReadonlyArray<{ id: number; status: string }>): number {
+    const since = new Map<number, number>();
+    let longest = 0;
+    for (let t = 0; t < 24 * 60; t += 0.25) {
+      world.step(0.25);
+      for (const train of trains) {
+        if (train.status !== "blocked") since.delete(train.id);
+        else since.set(train.id, since.get(train.id) ?? world.time);
+        longest = Math.max(longest, world.time - (since.get(train.id) ?? world.time));
+      }
+    }
+    return longest;
+  }
+
+  it("let a train follow one whose head is already out of the stretch, so a train at every station keeps going", () => {
+    const { world, trains } = ring(true);
+    expect(longestWait(world, trains)).toBeLessThan(60);
+  });
+
+  it("without them, a train at every station ends up waiting for good: one per stretch is all the ring holds", () => {
+    const { world, trains } = ring(false);
+    expect(longestWait(world, trains)).toBeGreaterThan(6 * 60);
+  });
+});
