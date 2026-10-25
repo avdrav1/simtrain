@@ -34,7 +34,8 @@ import {
   type World,
 } from "../sim/world";
 import { COACH_RIDERS, eventTitle, eventUntil, factoryOutput } from "../sim/events";
-import { CONTRACT_FORFEIT, inBusiness, requestProgress, requestTerms, requestTitle } from "../sim/requests";
+import { CONTRACT_FORFEIT, type TownRequest, inBusiness, sandboxOffers } from "../sim/requests";
+import { OfferWatch, contractRow } from "./offers";
 import { type Controller, STATION_TURNS, type UiState } from "./controller";
 import { formatMoney } from "./format";
 import { HILL_SPEED } from "../sim/world";
@@ -144,6 +145,8 @@ const SPEED_TIP_IDLE_MS = 20_000;
 /** How long the day's summary shows after midnight. */
 const DAY_SUMMARY_MS = 6_000;
 /** True on a device driven by fingers rather than a mouse. */
+/** What the folded checklist's pill says while an offer waits, once the goal is decided. */
+const OFFER_NEXT = "✉ New offer";
 const TOUCH = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 /** The narrowest stretch of map, between the checklist and the panel, a tool hint gets: the panel narrows to leave it. */
 const MAP_GAP_MIN = 300;
@@ -284,6 +287,8 @@ export class Hud {
   private sheetTall = false;
   /** The step the folded pill last named, so it pulses only when that changes. */
   private guideNext: string | null = null;
+  /** The checklist was just opened from a pill naming a new offer, so it opens scrolled to the contracts. */
+  private guideToOffers = false;
   /** On a phone, whether the checklist shows everything rather than just what to do now (`.brief` parts). */
   private guideFull = false;
   /** The goal checklist under the toolbar. */
@@ -349,6 +354,8 @@ export class Hud {
   private seenYears: number;
   /** The last piece of news shown, so each new one gets a toast. */
   private seenNews: number;
+  /** Offers and contracts last seen, for the play statistics. */
+  private readonly offerWatch = new OfferWatch();
   /** Goal status last seen, so the end screen shows once, when it changes. */
   private seenGoalStatus: GoalStatus | null;
   /** Run status last seen, so the run's end shows once, when it changes. */
@@ -719,6 +726,7 @@ export class Hud {
   }
 
   private foldGuide(folded: boolean): void {
+    this.guideToOffers = !folded && this.guideFolded && this.guideNext === OFFER_NEXT;
     this.guideFolded = folded;
     this.guideKey = "";
     try {
@@ -857,57 +865,42 @@ export class Hud {
     return { list, live };
   }
 
-  /** Towns' contracts and what is going on on the map, once the company is in business. */
-  private businessLists(): { nodes: HTMLElement[]; live: () => void } {
+  /**
+   * Towns' contracts and what is going on on the map, once the company is in business. With
+   * `offersFirst` (a sandbox map, where they go above the year's targets) the heading counts new
+   * offers and a phone shows the offers without Show more.
+   */
+  private businessLists(offersFirst = false): { nodes: HTMLElement[]; contracts: HTMLElement[]; happenings: HTMLElement[]; live: () => void } {
     const world = this.world;
-    if (!inBusiness(world)) return { nodes: [], live: () => {} };
-    const nodes: HTMLElement[] = [el("div", { className: "guide-head sub" }, [el("strong", {}, ["Contracts"])])];
+    if (!inBusiness(world)) return { nodes: [], contracts: [], happenings: [], live: () => {} };
+    const fresh = world.requests.filter((r) => !r.accepted).length;
+    const brief = offersFirst && fresh > 0 ? " brief" : "";
+    const nodes: HTMLElement[] = [
+      el("div", { className: `guide-head sub${brief}` }, [
+        el("strong", {}, ["Contracts"]),
+        ...(offersFirst && fresh > 0 ? [el("span", { className: "offer-count" }, [`✉ ${fresh} new`])] : []),
+      ]),
+    ];
     const rows: Array<() => void> = [];
     if (world.requests.length === 0) {
-      nodes.push(el("p", { className: "guide-note" }, ["None on offer. Now and then a town offers a contract, with a bonus for doing it in time."]));
+      nodes.push(
+        el("p", { className: "guide-note" }, [
+          offersFirst ? "None right now. Towns and factories send offers every few months." : "None on offer. Now and then a town offers a contract, with a bonus for doing it in time.",
+        ]),
+      );
     } else {
-      const list = el("ol", { className: "steps" });
+      const list = el("ol", { className: `steps${brief}` });
       for (const r of world.requests) {
-        const town = world.towns.find((t) => t.id === r.townId);
-        const item = el("li", { className: "request" }, [
-          el("button", {
-            className: "link title",
-            title: "Look at this town",
-            onclick: () => {
-              if (!town) return;
-              this.controller.centerOn(town.x + 0.5, town.y + 0.5);
-              this.controller.select({ kind: "town", id: town.id });
-            },
-          }, [requestTitle(world, r)]),
-        ]);
-        if (r.accepted) {
-          const progress = el("p", {});
-          item.append(progress);
-          rows.push(() => {
-            const text = requestProgress(world, r);
-            if (progress.textContent !== text) progress.textContent = text;
-          });
-        }
-        item.append(el("p", { className: "request-terms" }, [requestTerms(this.world, r)]));
-        if (!r.accepted) {
-          item.append(
-            el("button", {
-              className: "primary accept",
-              onclick: () => {
-                const result = world.acceptRequest(r.id);
-                if (result.ok) this.controller.say(`✓ Contract accepted: ${requestTitle(world, r)}`);
-                else this.controller.refuse(result.reason);
-              },
-            }, ["Accept"]),
-          );
-        }
-        list.append(item);
+        const row = contractRow(world, this.controller, r, { link: true, brief: offersFirst });
+        rows.push(row.live);
+        list.append(row.node);
       }
       nodes.push(list);
     }
+    const happenings: HTMLElement[] = [];
     if (world.events.length > 0) {
-      nodes.push(el("div", { className: "guide-head sub" }, [el("strong", {}, ["Happening now"])]));
-      nodes.push(
+      happenings.push(el("div", { className: "guide-head sub" }, [el("strong", {}, ["Happening now"])]));
+      happenings.push(
         el(
           "ol",
           { className: "steps" },
@@ -924,7 +917,7 @@ export class Hud {
       for (const row of rows) row();
     };
     live();
-    return { nodes, live };
+    return { nodes: [...nodes, ...happenings], contracts: nodes, happenings, live };
   }
 
   /** Says so when a step is ticked off in play (not when the game is first loaded). */
@@ -951,7 +944,13 @@ export class Hud {
   private buildGuide(obj: Objectives): void {
     const goal = this.world.goal!;
     const townsDone = () => `${goal.connected.length} of ${this.world.towns.length} towns`;
-    const next = goal.status === "playing" ? ([...obj.steps, ...(obj.profit ? [obj.profit] : []), obj.service].find((s) => !s.done)?.title ?? null) : null;
+    const offer = this.world.requests.some((r) => !r.accepted);
+    const next =
+      goal.status === "playing"
+        ? ([...obj.steps, ...(obj.profit ? [obj.profit] : []), obj.service].find((s) => !s.done)?.title ?? null)
+        : offer
+          ? OFFER_NEXT
+          : null;
     this.guide.replaceChildren(this.guideHeader(this.mapName() ?? (this.world.run ? "Run: connect the towns" : "Goal: connect the towns"), townsDone, next));
     this.stepButton = null;
     this.guide.classList.toggle("folded", this.guideFolded);
@@ -1008,12 +1007,17 @@ export class Hud {
         : [];
     const year = this.world.yearTargets;
     let targetsLive: (() => void) | null = null;
+    // On a sandbox map the world's offers come before the year's targets.
+    const offersFirst = sandboxOffers(this.world);
+    const business = this.businessLists(offersFirst);
+    // Only the contracts: what is happening on the map stays below the targets.
+    const first = offersFirst ? business.contracts : [];
     if (year && goal.status !== "playing") {
       const { list: targets, live } = this.targetsList();
       targetsLive = live;
-      this.guide.append(list, el("div", { className: "guide-head sub" }, [el("strong", {}, [`${this.world.startYear + year.year - 1} targets`])]), targets);
+      this.guide.append(list, ...first, el("div", { className: "guide-head sub" }, [el("strong", {}, [`${this.world.startYear + year.year - 1} targets`])]), targets);
     } else {
-      this.guide.append(list);
+      this.guide.append(list, ...first);
     }
     if (run) {
       const line =
@@ -1041,8 +1045,15 @@ export class Hud {
         );
       }
     }
-    const business = this.businessLists();
-    this.guide.append(...business.nodes, el("div", { className: "guide-foot" }, [help, ...restart]));
+    this.guide.append(...(offersFirst ? business.happenings : business.nodes), el("div", { className: "guide-foot" }, [help, ...restart]));
+    // Opened from a pill that named a new offer: the contracts are what it should show first.
+    if (this.guideToOffers && offersFirst && first[0]) {
+      const head = first[0];
+      requestAnimationFrame(() => {
+        this.guide.scrollTop += head.getBoundingClientRect().top - this.guide.getBoundingClientRect().top;
+      });
+    }
+    this.guideToOffers = false;
     this.guideLive = () => {
       for (const f of liveTrains) f();
       targetsLive?.();
@@ -2032,7 +2043,7 @@ export class Hud {
         row("Fares", l.fares),
         row("Freight delivered", l.freight),
         row("Businesses", l.business),
-        row("Town requests", l.requests),
+        row("Contracts", l.requests),
         row("Running trains", -l.running),
         row("Upkeep", -l.upkeep),
         row("Loan interest", -l.interest),
@@ -2711,8 +2722,10 @@ export class Hud {
       this.seenNews = news.id;
       this.toast(news.text, news.tone === "bad" ? "error" : news.tone);
       if (news.cue) this.controller.sound.play(news.cue === "payoff" ? "payoff" : "connected");
+      else if (news.text.startsWith("✉")) this.controller.sound.play("tick");
       else if (news.tone === "good" || news.tone === "great") this.controller.sound.play("step");
     }
+    this.offerWatch.check(this.world);
     // A jam is said once, with the way out, when no dialog is open; the pointer then leads there (stuckPointer).
     const ring = this.stuckRing();
     const stuck = ring ? ring.map((t) => t.id).sort((a, b) => a - b).join(":") : "";
@@ -3520,7 +3533,7 @@ export class Hud {
       ["Fares", (l) => l.fares],
       ["Freight delivered", (l) => l.freight],
       ["Businesses", (l) => l.business],
-      ["Town requests", (l) => l.requests],
+      ["Contracts", (l) => l.requests],
       ["Running trains", (l) => -l.running],
       ["Upkeep", (l) => -l.upkeep],
       ["Loan interest", (l) => -l.interest],
@@ -4498,9 +4511,7 @@ export class Hud {
       built.element,
       moving,
       commuting,
-      ...world.requests
-        .filter((r) => r.townId === id)
-        .map((r) => el("p", { className: "status" }, [`✉ ${requestTitle(world, r)}: ${requestTerms(world, r)}`])),
+      ...this.contractRows(world.requests.filter((r) => r.townId === id)),
       ...world.events.filter((e) => e.townId === id).map((e) => el("p", { className: "status" }, [`★ ${eventTitle(world, e)}, ${eventUntil(world, e)}.`])),
       ...(owned.length === 0
         ? []
@@ -4624,6 +4635,18 @@ export class Hud {
     );
   }
 
+  /** A panel's contracts and offers, with Accept and Not now, kept up to date with the panel. */
+  private contractRows(requests: TownRequest[]): HTMLElement[] {
+    if (requests.length === 0) return [];
+    const rows = requests.map((r) => contractRow(this.world, this.controller, r, { link: false, brief: false }));
+    const before = this.live;
+    this.live = () => {
+      before?.();
+      for (const row of rows) row.live();
+    };
+    return [el("ol", { className: "offers" }, rows.map((row) => row.node))];
+  }
+
   private buildFactoryPanel(id: number): void {
     const factory = this.world.factories.find((f) => f.id === id);
     if (!factory) return;
@@ -4708,6 +4731,7 @@ export class Hud {
       el("h2", {}, [factory.name]),
       status,
       recipe,
+      ...this.contractRows(this.world.requests.filter((r) => r.kind === "haul" && r.factoryId === id)),
       today,
       size,
       outlook,

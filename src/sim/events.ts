@@ -9,7 +9,7 @@ import { serviceOf } from "./economy";
 import { CARGO_INFO, type Cargo, FACTORY_KINDS, FACTORY_OUTPUT, FACTORY_SIZE, FACTORY_SPACING, type Factory, type FactoryKind, distanceToFactory, factoryCargo } from "./industry";
 import { MESABI, MESABI_OUTPUT, worksEra } from "./history";
 import { createRng } from "./rng";
-import { inBusiness, mapSalt } from "./requests";
+import { inBusiness, mapSalt, sandboxOffers } from "./requests";
 import { MINUTES_PER_DAY, YEAR_DAYS } from "./time";
 import { roll } from "./wear";
 import { FACTORY_TOWN_GAP, type World } from "./world";
@@ -194,6 +194,8 @@ function happenings(world: World, at: number, rng: () => number): Happening[] {
       run() {
         const factory = openFactory(world, rng);
         if (factory) world.announce(`A new factory has opened: ${factory.name}, making ${CARGO_INFO[factoryCargo(factory, world)].name}`, "good");
+        // On a sandbox map a new factory asks for haulage first.
+        if (factory && sandboxOffers(world)) world.offerLog[`owed:${factory.id}`] = Math.round(at / MINUTES_PER_DAY);
       },
     });
   }

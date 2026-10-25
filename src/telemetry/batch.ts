@@ -33,6 +33,8 @@ export const EVENT_NAMES = [
   "speed_change",
   /** The first fare or freight pay of a game came in. */
   "first_fare",
+  /** A contract or the world's offer: made (shown), accepted, declined (Not now), met, or ended unmet. */
+  "offer",
   /** The trailer page (/trailer) was opened: where from. */
   "trailer_view",
   /** The trailer started playing, the first time on that page. */

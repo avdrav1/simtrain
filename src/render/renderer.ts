@@ -17,6 +17,7 @@ import { Effects, LABEL_FONT } from "./effects";
 import { BRASS, ENGINE_LOOKS, ENGINE_SLOT, type BoxFill, type EngineDetail, engineBoxes, engineFrame, engineWheels } from "./engines";
 import { CARGO_COLORS, CUBE_COLORS } from "./colors";
 import { CROWD_CALM, CROWD_LEAVING, CROWD_RESTLESS, drawFigure } from "./figures";
+import { drawPetitions } from "./offers";
 
 export interface Overlay {
   hover: number | null;
@@ -409,6 +410,7 @@ export class Renderer {
     this.drawSignals();
     this.drawOverlay(overlay);
     const zoom = this.camera.scale.x || 1;
+    drawPetitions(this.overlayLayer, this.world, zoom);
     this.drawTrains(overlay.selectedTrainId, zoom);
     this.effects.update(performance.now(), zoom);
     const grow = zoom < LABEL_ZOOM ? LABEL_ZOOM / zoom : 1;

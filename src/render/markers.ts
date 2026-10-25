@@ -33,6 +33,8 @@ const ICON_SCALE = 0.6;
 const BADGE_RADIUS = 17;
 /** A town with Good service and nothing wrong keeps the plain dot it always had. */
 const DOT_RADIUS = 10;
+/** An offer's tag and a contract's ring: the gold of the checklist's envelope. */
+const OFFER_GOLD = 0xffd479;
 /** Real milliseconds between fresh looks at what is wrong, between changes to the map. */
 const REFRESH_MS = 1000;
 
@@ -73,6 +75,8 @@ export class Markers {
   private readonly tipText = new Text({ text: "", style: { fontFamily: LABEL_FONT, fontSize: 13, fontWeight: "600", fill: 0xffffff } });
   private readonly contexts = new Map<string, GraphicsContext>();
   private markers: Marker[] = [];
+  /** Gold tags on towns and factories with an offer open, rings on those with a contract taken on; drawn with the markers but not tapped. */
+  private offerTags: Array<{ spot: MarkerSpot; graphics: Graphics }> = [];
   private issues: Issues | null = null;
   private checkedVersion = -1;
   private checkedAt = 0;
@@ -106,7 +110,7 @@ export class Markers {
       this.checkedAt = now;
       this.placedAt = placed;
     }
-    for (const m of this.markers) {
+    for (const m of [...this.markers, ...this.offerTags]) {
       const g = m.spot.grows ? grow : 1;
       m.graphics.visible = m.spot.grows || names;
       m.graphics.scale.set(ICON_SCALE * g);
@@ -155,9 +159,10 @@ export class Markers {
   }
 
   private rebuild(issues: Issues, spots: ReadonlyMap<string, MarkerSpot>): void {
-    for (const m of this.markers) m.graphics.destroy();
+    for (const m of [...this.markers, ...this.offerTags]) m.graphics.destroy();
     this.layer.removeChildren();
     this.markers = [];
+    this.offerTags = [];
     const add = (target: MarkerTarget, issue: Issue | null, context: GraphicsContext) => {
       const spot = spots.get(`${target.kind}:${target.id}`);
       if (!spot) return;
@@ -177,8 +182,37 @@ export class Markers {
       const fill = issue.kind === "strike" ? IDLE : issue.kind === "needsCoal" || issue.kind === "needsCoalOre" ? COAL : issue.kind === "needsOre" ? ORE : WARN;
       add({ kind: "factory", id }, issue, this.badge(issue.kind, fill));
     }
+    // Over the markers: an offer's envelope at the top right, or a ring round one taken on.
+    for (const r of this.world.requests) {
+      const spot = spots.get(r.kind === "haul" ? `factory:${r.factoryId}` : `town:${r.townId}`);
+      if (!spot || (r.accepted && r.kind !== "haul" && r.kind !== "petition")) continue;
+      const graphics = new Graphics(r.accepted ? this.ring() : this.offerTag());
+      graphics.pivot.set(12, 12);
+      this.layer.addChild(graphics);
+      this.offerTags.push({ spot, graphics });
+    }
     this.tip.visible = false;
     this.layer.addChild(this.tip);
+  }
+
+  /** A gold tag half a badge across with an envelope on it, at the badge's top right. */
+  private offerTag(): GraphicsContext {
+    return this.cached("offer", () => {
+      const r = BADGE_RADIUS * 0.5;
+      const [x, y] = [12 + BADGE_RADIUS * 0.75, 12 - BADGE_RADIUS * 0.75];
+      const c = new GraphicsContext().circle(x, y, r).fill(OFFER_GOLD).stroke({ width: 2.4, color: INK });
+      const scale = 0.5;
+      c.save();
+      c.scale(scale).translate(x - 12 * scale, y - 12 * scale);
+      for (const d of PATHS.offer) c.path(new GraphicsPath(d)).stroke({ width: 2.6, color: INK, cap: "round", join: "round" });
+      c.restore();
+      return c;
+    });
+  }
+
+  /** A thin gold ring round the badge: a petition or haul taken on. */
+  private ring(): GraphicsContext {
+    return this.cached("contract", () => new GraphicsContext().circle(12, 12, BADGE_RADIUS + 3.5).stroke({ width: 2.2, color: OFFER_GOLD }));
   }
 
   private dot(fill: number): GraphicsContext {
