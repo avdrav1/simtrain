@@ -1330,6 +1330,189 @@ button.locked {
   }
 }
 
+/* ---- phones (`.phone` on the HUD, set from PHONE in hud.ts): the tools in a dock along the bottom, the panel a sheet ---- */
+
+#hud.phone {
+  gap: 6px;
+  padding-bottom: max(6px, env(safe-area-inset-bottom));
+}
+
+#hud.phone .toolbar .group {
+  padding: 4px;
+}
+
+/* Pause and the Game menu show just their icons, so time and money share a row on a phone on its side. */
+#hud.phone .toolbar .pause .label,
+#hud.phone .menu-button .label {
+  display: none;
+}
+
+#hud.phone .toolbar .clock {
+  padding: 0 8px 0 4px;
+}
+
+/* The dock: the tool's choices on a row of their own, then the tools, which scroll sideways when they don't all fit. */
+#hud.phone .dock {
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+#hud.phone .dock .tool-options {
+  margin: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+#hud.phone .dock .group.build {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+#hud.phone .dock .tools {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  scroll-snap-type: x proximity;
+}
+
+#hud.phone .dock .tools::-webkit-scrollbar,
+#hud.phone .dock .tool-options::-webkit-scrollbar {
+  display: none;
+}
+
+#hud.phone .dock .tools .tool {
+  flex-direction: column;
+  gap: 1px;
+  min-width: 54px;
+  padding: 4px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  scroll-snap-align: start;
+}
+
+#hud.phone .dock .tools .tool .icon {
+  width: 20px;
+  height: 20px;
+}
+
+#hud.phone .dock kbd {
+  display: none;
+}
+
+#hud.phone .dock .undo .label {
+  display: none;
+}
+
+/* Upright: the checklist small at the top, the panel a sheet at the bottom that its grip pulls up to the top. */
+#hud.phone .guide {
+  max-height: 30%;
+}
+
+#hud.phone .panel {
+  max-height: 55%;
+  padding-top: 6px;
+}
+
+#hud.phone.sheet-tall .panel,
+#hud.phone .panel.wide {
+  max-height: 100%;
+}
+
+.panel .grip {
+  display: none;
+}
+
+#hud.phone .panel .grip {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  height: 18px;
+  margin: 0 0 4px;
+  padding: 0;
+  background: none;
+  border: none;
+}
+
+#hud.phone .panel .grip::before {
+  content: "";
+  display: block;
+  width: 40px;
+  height: 4px;
+  margin: 0 auto;
+  border-radius: 2px;
+  background: var(--border-strong);
+}
+
+/* The hint over the map, kept to three lines; the turn buttons under it; messages at the top of the map. */
+#hud.phone .hint-bar {
+  bottom: var(--map-bottom, 56px);
+  font-size: 12px;
+  /* The space round the text is a clear border rather than padding, so a fourth line can't show in it. */
+  padding: 0;
+  border: 6px solid transparent;
+  border-inline-width: 12px;
+  outline: 1px solid var(--border);
+  outline-offset: -1px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+
+#hud.phone .map-corner {
+  bottom: var(--map-floor, 16px);
+  right: var(--map-right, 16px);
+}
+
+#hud.phone .toasts {
+  top: var(--map-top, 64px);
+  bottom: auto;
+  left: 8px;
+  max-width: calc(100% - 16px);
+}
+
+/* On its side: the checklist on the left and the panel on the right, each the map's full height. */
+@media (orientation: landscape) {
+  #hud.phone .main {
+    flex-direction: row;
+    align-items: flex-start;
+  }
+
+  #hud.phone .guide {
+    width: 240px;
+    max-height: 100%;
+  }
+
+  #hud.phone .panel {
+    width: min(400px, 55%);
+    max-height: 100%;
+    padding-top: 12px;
+  }
+
+  #hud.phone .panel .grip {
+    display: none;
+  }
+
+  /* The tools and their choices share one row along the bottom. */
+  #hud.phone .dock {
+    flex-wrap: nowrap;
+  }
+
+  #hud.phone .dock .group.build {
+    flex: 0 1 auto;
+  }
+
+  #hud.phone .dock .tool-options {
+    order: 1;
+    flex-shrink: 0;
+    max-width: 40%;
+  }
+}
+
 /* Short screens (a Chromebook): the Game menu's rows closer together, so it fits without scrolling; touch keeps its 40px rows. */
 @media (max-height: 720px) {
   .menu button {

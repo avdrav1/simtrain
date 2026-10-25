@@ -146,6 +146,13 @@ const MAP_GAP_MIN = 300;
 const PANEL_MIN_WIDTH = 380;
 /** How high the tool hint sits off the bottom of the screen, clear of the turn buttons, unless a panel below it pushes it up. */
 const HINT_BOTTOM = 56;
+/**
+ * A phone, upright or on its side (or a browser window as small): the tools go in a dock along the
+ * bottom and the panel opens as a sheet (`.phone` on the HUD). Tablets and laptops keep the top bar.
+ */
+const PHONE = "(max-width: 600px), (max-height: 500px)";
+/** On a phone, how far the tool hint sits above the bottom of the map, to clear the turn buttons. */
+const TURN_ROW = 48;
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -257,6 +264,8 @@ export class Hud {
   private readonly panel: HTMLDivElement;
   private readonly modal: HTMLDivElement;
   private readonly root: HTMLElement;
+  /** On a phone, whether the panel's sheet is pulled up to the whole height of the map. */
+  private sheetTall = false;
   /** The goal checklist under the toolbar. */
   private readonly guide: HTMLDivElement;
   /** Picks a save file to open (Game → Import, and the start menu). */
@@ -583,7 +592,21 @@ export class Hud {
     ]);
     const corner = el("div", { className: "map-corner" }, [turns, this.overview.element]);
     const main = el("div", { className: "main" }, [this.guide, this.panel]);
-    root.append(toolbar, this.toolOptions, main, this.hint, this.daySummary, this.message, corner, this.modal);
+    // On a phone the tools and their choices move to a dock along the bottom, in reach of a thumb.
+    const dock = el("div", { className: "toolbar bar dock", hidden: true });
+    root.append(toolbar, this.toolOptions, main, dock, this.hint, this.daySummary, this.message, corner, this.modal);
+    const phone = matchMedia(PHONE);
+    const placeTools = () => {
+      root.classList.toggle("phone", phone.matches);
+      dock.hidden = !phone.matches;
+      if (phone.matches) dock.append(this.toolOptions, build);
+      else {
+        toolbar.prepend(build);
+        toolbar.after(this.toolOptions);
+      }
+    };
+    placeTools();
+    phone.addEventListener("change", placeTools);
     this.fitMapGap(main);
     // Its pointer moves aside rather than cover the tool's choices under the toolbar, the checklist or the panel.
     this.coach = new Coach(root, [this.toolOptions, this.guide, this.panel]);
@@ -610,7 +633,8 @@ export class Hud {
   private fitBar(bar: HTMLElement, groups: HTMLElement[], build: HTMLElement, company: HTMLElement): void {
     const fit = () => {
       const gap = parseFloat(getComputedStyle(bar).columnGap) || 0;
-      const width = (g: HTMLElement) => (g.hidden ? 0 : g.getBoundingClientRect().width);
+      // The tools count only while they are in the bar, not in a phone's dock.
+      const width = (g: HTMLElement) => (g.hidden || g.parentElement !== bar ? 0 : g.getBoundingClientRect().width);
       const room = bar.clientWidth + 0.5;
       const needed = groups.reduce((sum, g) => sum + width(g), 0) + gap * (groups.length - 1);
       bar.classList.toggle("stacked", needed > room);
@@ -643,7 +667,13 @@ export class Hud {
       this.root.style.setProperty("--map-right", `${innerWidth - right + gap}px`);
       // Stacked, the panel runs the screen's width at the bottom: the hint goes above it.
       const above = !row && panel.height > 0 ? innerHeight - panel.top + gap : 0;
-      this.root.style.setProperty("--map-bottom", `${Math.max(HINT_BOTTOM, above)}px`);
+      if (this.root.classList.contains("phone")) {
+        // Above a phone's dock (or the sheet over it): the turn buttons at the bottom of the map, the hint over them.
+        const floor = Math.max(innerHeight - box.bottom + gap, above);
+        this.root.style.setProperty("--map-top", `${box.top}px`);
+        this.root.style.setProperty("--map-floor", `${floor}px`);
+        this.root.style.setProperty("--map-bottom", `${floor + TURN_ROW}px`);
+      } else this.root.style.setProperty("--map-bottom", `${Math.max(HINT_BOTTOM, above)}px`);
     };
     // A frame later: setting the panel's room resizes it, and that is measured on the next pass.
     const watch = new ResizeObserver(() => (queued ||= requestAnimationFrame(fit)));
@@ -2624,12 +2654,17 @@ export class Hud {
   }
 
   /**
-   * Pans the map once when the pointer's spot on it sits under the checklist or a panel, so the player can see where to tap.
+   * Pans the map once when the pointer's spot on it sits under the checklist or a panel, so the player can see where to tap, or brings a pointed-at tool into view in a phone's dock.
    * Whether it panned: the pointer then needs working out afresh.
    */
   private revealPointer(hint: { target: Target; text: string } | null): boolean {
-    if (!hint || Array.isArray(hint.target) || hint.text === this.revealedFor) return false;
+    if (!hint || hint.text === this.revealedFor) return false;
     this.revealedFor = hint.text;
+    if (Array.isArray(hint.target)) {
+      // A tool scrolled out of sight in a phone's dock scrolls into view.
+      for (const e of hint.target) if (e.closest(".dock")) e.scrollIntoView({ block: "nearest", inline: "nearest" });
+      return false;
+    }
     const p = hint.target;
     const r = SPOT_RADIUS + 16;
     const covers = [this.guide, this.panel].filter((e) => !e.hidden && e.getBoundingClientRect().width > 0).map((e) => e.getBoundingClientRect());
@@ -2713,6 +2748,8 @@ export class Hud {
       document.activeElement instanceof HTMLInputElement &&
       this.panel.contains(document.activeElement);
     if (key !== this.panelKey && !typing) {
+      // Another thing picked opens at the top, not scrolled as far as the last one was.
+      if (!this.panelKey.startsWith(`${current?.kind}:${current?.id}:`)) this.panel.scrollTop = 0;
       this.panelKey = key;
       this.panel.replaceChildren();
       this.live = null;
@@ -2736,6 +2773,18 @@ export class Hud {
       if (current?.kind === "milestones") this.buildMilestonesPanel();
       if (current) {
         this.panel.prepend(el("button", { className: "close", title: "Close (Esc)", onclick: () => this.controller.select(null) }, ["✕"]));
+        // On a phone held upright the panel is a sheet over the bottom of the map: its grip pulls it up to the top and back.
+        this.panel.prepend(
+          el("button", {
+            className: "grip",
+            title: "Pull the panel up, or back down",
+            ariaLabel: "Pull the panel up, or back down",
+            onclick: () => {
+              this.sheetTall = !this.sheetTall;
+              this.root.classList.toggle("sheet-tall", this.sheetTall);
+            },
+          }),
+        );
       }
     }
     this.live?.();
