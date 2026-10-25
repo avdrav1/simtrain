@@ -153,6 +153,8 @@ const HINT_BOTTOM = 56;
 const PHONE = "(max-width: 600px), (max-height: 500px)";
 /** On a phone, how far the tool hint sits above the bottom of the map, to clear the turn buttons. */
 const TURN_ROW = 48;
+/** Screen pixels kept between the Build bar and what it offers to build. */
+const BUILD_CLEARANCE = 40;
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -260,6 +262,12 @@ export class Hud {
   private peopleShown = "";
   private readonly goalChip: HTMLButtonElement;
   private readonly hint: HTMLDivElement;
+  /** On a touch screen, in place of the hint while track or a station waits to be built: what it is, Cancel and Build. */
+  private readonly buildBar: HTMLDivElement;
+  private readonly buildText: HTMLSpanElement;
+  private readonly buildButton: HTMLButtonElement;
+  /** The proposal the map was last moved for, so it moves once per proposal. */
+  private buildShown = "";
   private readonly message: HTMLDivElement;
   private readonly panel: HTMLDivElement;
   private readonly modal: HTMLDivElement;
@@ -579,6 +587,12 @@ export class Hud {
     });
 
     this.hint = el("div", { className: "hint-bar" });
+    this.buildText = el("span", { className: "build-text" });
+    this.buildButton = el("button", { className: "primary", onclick: () => controller.confirm() }, ["Build"]);
+    this.buildBar = el("div", { className: "build-bar", hidden: true, role: "group", ariaLabel: "Build what is shown" }, [
+      this.buildText,
+      el("span", { className: "build-actions" }, [el("button", { onclick: () => controller.cancelProposal() }, ["Cancel"]), this.buildButton]),
+    ]);
     this.daySummary = el("div", { className: "day-summary", hidden: true });
     this.message = el("div", { className: "toasts", role: "status", ariaLive: "polite" });
     this.panel = el("div", { className: "panel", hidden: true });
@@ -599,7 +613,7 @@ export class Hud {
     const main = el("div", { className: "main" }, [this.guide, this.panel]);
     // On a phone the tools and their choices move to a dock along the bottom, in reach of a thumb.
     const dock = el("div", { className: "toolbar bar dock", hidden: true });
-    root.append(toolbar, this.toolOptions, main, dock, this.hint, this.daySummary, this.message, corner, this.modal);
+    root.append(toolbar, this.toolOptions, main, dock, this.hint, this.buildBar, this.daySummary, this.message, corner, this.modal);
     const phone = matchMedia(PHONE);
     const placeTools = () => {
       root.classList.toggle("phone", phone.matches);
@@ -1375,7 +1389,7 @@ export class Hud {
               ]
             : []),
         TOUCH
-          ? "Tap to build and to select. Drag with one finger to lay track or bulldoze, or to move the map with the Select tool. Drag with two fingers to move the map, pinch to zoom, and twist them to turn the map a quarter turn (or use the ↺ ↻ buttons in the corner). Nothing is built until you lift your finger, so put a second finger down to call it off."
+          ? "Tap to build and to select. Drag with one finger to lay track or bulldoze, or to move the map with the Select tool. Drag with two fingers to move the map, pinch to zoom, and twist them to turn the map a quarter turn (or use the ↺ ↻ buttons in the corner). Track and stations show where your finger lifts, with their price: press Build to build them, or Cancel. Put a second finger down mid-drag to call it off. A tap picks a train or station even if your finger is a little off."
           : "Click to build and to select; drag to lay track. Right-drag or the arrow keys move the map, the wheel zooms, and , and . (or the ↺ ↻ buttons in the corner) turn it a quarter turn to see it from another side. Each tool's key is shown on its button.",
         more("Stations and towns", [
           "A town counts as connected once one of your trains runs between it and another town. A station serves a town when it is within the outlined area around it (shown while the Station tool is selected).",
@@ -2569,7 +2583,24 @@ export class Hud {
     this.goalChip.hidden = this.goalChip.textContent === "";
     this.goalChip.hidden = this.world.goal === null;
     this.hint.textContent = this.ui.hint ?? "";
-    this.hint.hidden = !this.ui.hint;
+    const proposed = this.controller.proposed;
+    // A finger drawing on the map is over the bottom of it, where the hint is: the price rides above the finger instead.
+    this.hint.hidden = !this.ui.hint || proposed !== null || this.controller.fingerDown;
+    this.buildBar.hidden = proposed === null;
+    if (proposed) {
+      if (this.buildText.textContent !== proposed.text) this.buildText.textContent = proposed.text;
+      const label = proposed.price ? `Build · ${proposed.price}` : "Build";
+      if (this.buildButton.textContent !== label) this.buildButton.textContent = label;
+      this.buildButton.disabled = !proposed.ok;
+    }
+    if (proposed && proposed.key !== this.buildShown) {
+      this.buildShown = proposed.key;
+      // Moves the map up, once, if the bar would cover what it offers to build.
+      const top = this.buildBar.getBoundingClientRect().top - BUILD_CLEARANCE;
+      const low = Math.max(...proposed.ends.map((p) => p.y));
+      const high = Math.min(...proposed.ends.map((p) => p.y));
+      if (low > top) this.controller.panBy(0, -Math.min(low - top, Math.max(0, high - BUILD_CLEARANCE * 2)));
+    }
 
     // A replay holds the clock and the map until it is over.
     if (this.replay) {

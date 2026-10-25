@@ -33,9 +33,14 @@ export interface Overlay {
   selectedPlotId: number | null;
   /** Where the pointer rests, or a finger last tapped, in the camera's pixels: a status marker there shows what it means. */
   pointer: Pt | null;
+  /** A finger is down: the price goes well above what it would build, out from under the fingertip. */
+  liftLabel?: boolean;
 }
 
 type Pt = { x: number; y: number };
+
+/** Screen pixels a price goes up above what it would build while a finger is down, clear of the fingertip. */
+const LABEL_LIFT = 64;
 
 /** Zoomed out beyond this, town names stop shrinking; beyond the second, station names are hidden. */
 const LABEL_ZOOM = 0.6;
@@ -1266,7 +1271,8 @@ export class Renderer {
     if (label.style.fill !== fill) label.style.fill = fill;
     const zoom = this.camera.scale.x || 1;
     label.scale.set(1 / zoom);
-    label.position.set(at!.x + 10 / zoom, at!.y - 8 / zoom);
+    const lift = overlay.liftLabel ? LABEL_LIFT : 0;
+    label.position.set(at!.x + 10 / zoom, at!.y - (8 + lift) / zoom);
   }
 
   private drawTrains(selectedId: number | null): void {

@@ -67,6 +67,8 @@ const TAP_SLOP = 10;
 const TWIST_TURN = Math.PI / 4;
 /** Real milliseconds a tapped status marker keeps showing what it means. */
 const TAP_TIP_MS = 4000;
+/** Screen pixels round a fingertip within which a tap picks a train or a station. */
+const FINGER_REACH = 22;
 
 export const TOOL_KEYS: Record<string, Tool> = { q: "select", t: "track", s: "station", g: "signal", b: "bulldoze", h: "business", l: "land" };
 
@@ -113,6 +115,22 @@ export class Controller {
    */
   private touch: { id: number; x: number; y: number; tile: { x: number; y: number } | null; panning: boolean } | null =
     null;
+  /**
+   * On a touch screen, track or a station shown where the finger lifted, with its price, built only
+   * when the player presses Build (`confirm`). A new drag or tap replaces it (a tap with Track drops
+   * it); moving the map with two fingers keeps it.
+   */
+  private proposal: { tool: "track" | "station"; start: { x: number; y: number }; end: { x: number; y: number } } | null = null;
+  /**
+   * What the proposal would build, for the HUD's Build bar: what it says, its price, whether it can be built, where its ends
+   * are on screen (client pixels), and a key that changes when the proposal does.
+   */
+  proposed: { text: string; price: string | null; ok: boolean; ends: Array<{ x: number; y: number }>; key: string } | null = null;
+
+  /** Whether a finger is working a tool on the map. */
+  get fingerDown(): boolean {
+    return this.touch !== null && !this.touch.panning;
+  }
   /** Two-finger pan, pinch and twist: the fingers' last midpoint, spread and angle. */
   private pinch: { x: number; y: number; spread: number; angle: number } | null = null;
   /** How far the fingers have twisted since the map last turned, in radians, clockwise positive. */
@@ -179,6 +197,24 @@ export class Controller {
     if (tool !== this.ui.tool) this.sound.play("tick");
     this.ui.tool = tool;
     this.trackStart = null;
+    this.proposal = null;
+  }
+
+  /** Builds what a finger proposed (see `proposal`). */
+  confirm(): void {
+    const proposal = this.proposal;
+    this.proposal = null;
+    if (!proposal) return;
+    if (proposal.tool === "station") this.placeStation(proposal.end);
+    else {
+      this.trackStart = proposal.start;
+      this.finishTrack(proposal.end);
+    }
+  }
+
+  /** Drops what a finger proposed, building nothing. */
+  cancelProposal(): void {
+    this.proposal = null;
   }
 
   select(selection: Selection): void {
@@ -267,18 +303,21 @@ export class Controller {
     let previewLabel: string | null = null;
     let previewValid = true;
     let hint: string | null = null;
-    const hover = this.hover;
+    // With no finger down, a proposal waiting for Build shows as if the finger were still there.
+    const proposal = this.touch ? null : this.proposal;
+    const hover = this.hover ?? proposal?.end ?? null;
+    const trackStart = this.trackStart ?? (proposal?.tool === "track" ? proposal.start : null);
     const world = this.world;
     switch (this.ui.tool) {
       case "track": {
         if (this.ui.trackMode === "loop") {
-          ({ preview, previewPath, previewLabel, previewValid, hint } = this.loopOverlay(hover));
+          ({ preview, previewPath, previewLabel, previewValid, hint } = this.loopOverlay(trackStart, hover));
           break;
         }
         const rail = this.rail();
         hint = `Drag from one end to the other: the track takes the cheapest way. Track with ${rail} rails ${formatMoney(world.connectionPrice("track", rail))} a tile, +${formatMoney(world.price(COSTS.clearing))} to clear woods, more over hills, rock and marsh; ${world.bridgeMetal()} bridges ${formatMoney(world.connectionPrice("bridge", rail))} a span across water, tunnels ${formatMoney(world.price(COSTS.tunnel))} a tile through mountains`;
         if (!hover) break;
-        const start = this.trackStart ?? hover;
+        const start = trackStart ?? hover;
         const path = this.dragPath(start, hover);
         preview = path.map(([x, y]) => world.index(x, y)).filter((t) => t >= 0);
         // A single tile before dragging is just a cursor, not an error.
@@ -404,6 +443,18 @@ export class Controller {
       previewLabel = reason ?? this.priceTag(pending.cost, world.trackQuote(pending.path, this.rail()).upkeep, "a day to keep") ?? "Passing loop";
     }
     this.ui.hint = hint;
+    // Track that is all there already has nothing to build.
+    const buildable = previewValid && hint !== "Already built";
+    this.proposed =
+      proposal?.tool === this.ui.tool
+        ? {
+            text: hint ?? "",
+            price: buildable ? (previewLabel?.split("\n")[0] ?? null) : null,
+            ok: buildable,
+            ends: [proposal.start, proposal.end].map((t) => this.screenPoint(t.x + 0.5, t.y + 0.5)),
+            key: `${proposal.tool},${proposal.start.x},${proposal.start.y},${proposal.end.x},${proposal.end.y}`,
+          }
+        : null;
     const sel = this.ui.selection;
     return {
       hover: hover && preview.length === 0 ? world.index(hover.x, hover.y) : null,
@@ -418,6 +469,8 @@ export class Controller {
       selectedFactoryId: sel?.kind === "factory" ? sel.id : null,
       selectedPlotId: sel?.kind === "plot" ? sel.id : null,
       pointer: this.pointer && performance.now() < this.pointer.until ? this.localAt(this.pointer.x, this.pointer.y) : null,
+      // A finger covers what is under it: the price goes up out of its way.
+      liftLabel: this.touch !== null,
     };
   }
 
@@ -591,16 +644,19 @@ export class Controller {
   }
 
   /** What the Track tool shows while it lays passing loops: the loop a drag along your track would lay, its price, or why not. */
-  private loopOverlay(hover: { x: number; y: number } | null): Pick<Overlay, "preview" | "previewPath" | "previewLabel" | "previewValid"> & { hint: string } {
+  private loopOverlay(
+    trackStart: { x: number; y: number } | null,
+    hover: { x: number; y: number } | null,
+  ): Pick<Overlay, "preview" | "previewPath" | "previewLabel" | "previewValid"> & { hint: string } {
     const world = this.world;
     const rail = this.rail();
     const empty = { preview: [], previewPath: [], previewLabel: null, previewValid: true };
     const intro = `Drag along a straight stretch of your single track, at least ${LOOP_MIN_SPAN + 1} tiles, to lay a passing loop beside it: a second track joined at both ends, where trains coming opposite ways pass. ${formatMoney(world.connectionPrice("track", rail))} a tile of track`;
     if (!hover) return { ...empty, hint: intro };
-    if (!this.trackStart) return { ...empty, preview: [world.index(hover.x, hover.y)], hint: intro };
-    const plan = this.loopPlan(this.trackStart, hover);
+    if (!trackStart) return { ...empty, preview: [world.index(hover.x, hover.y)], hint: intro };
+    const plan = this.loopPlan(trackStart, hover);
     if ("reason" in plan) {
-      const line = this.straightDrag(this.trackStart, hover);
+      const line = this.straightDrag(trackStart, hover);
       return { preview: line.map(([x, y]) => world.index(x, y)).filter((t) => t >= 0), previewPath: [], previewLabel: plan.reason, previewValid: false, hint: plan.reason };
     }
     const reason = world.checkTrack(plan.path, rail);
@@ -764,11 +820,15 @@ export class Controller {
       case "select":
         if (!touch.panning) this.pick(e);
         break;
-      case "track":
-        this.finishTrack(tile);
+      case "track": {
+        // Shown with its price, and laid when Build is pressed. A tap with no drag lays nothing, and drops what was shown.
+        const start = this.trackStart;
+        this.trackStart = null;
+        this.proposal = start && tile && (start.x !== tile.x || start.y !== tile.y) ? { tool: "track", start, end: tile } : null;
         break;
+      }
       case "station":
-        this.placeStation(tile);
+        if (tile) this.proposal = { tool: "station", start: tile, end: tile };
         break;
       case "signal":
         this.placeSignal(tile);
@@ -890,13 +950,17 @@ export class Controller {
       return;
     }
     const g = this.gridAt(e);
+    // A fingertip is wider than a mouse pointer: it reaches FINGER_REACH screen pixels round, at any zoom.
+    const finger = e.pointerType !== "mouse";
+    const far = this.localAt(e.clientX + FINGER_REACH, e.clientY);
+    const reach = finger ? Math.max(PICK_RADIUS, Math.hypot(toGrid(far.x, far.y).x - g.x, toGrid(far.x, far.y).y - g.y)) : PICK_RADIUS;
     let best: { id: number; dist: number } | null = null;
     for (const train of this.world.trains) {
       if (train.status === "away") continue;
       for (let i = 0; i < train.cars; i++) {
         const c = pointBehindHead(this.world.width, train, (i + 0.5) * CAR_LENGTH);
         const dist = Math.hypot(c.x - g.x, c.y - g.y);
-        if (dist < PICK_RADIUS && (!best || dist < best.dist)) best = { id: train.id, dist };
+        if (dist < reach && (!best || dist < best.dist)) best = { id: train.id, dist };
       }
     }
     if (best) {
@@ -904,8 +968,14 @@ export class Controller {
       return;
     }
     const tile = this.world.index(Math.floor(g.x), Math.floor(g.y));
-    // A tile is never both platform and yard, so the larger is the station on it, if any.
-    const stationId = tile >= 0 ? Math.max(this.world.stationOf[tile]!, this.world.yardOf[tile]!) : -1;
+    // A tile is never both platform and yard, so the larger is the station on it, if any; a finger also
+    // picks a station on a tile beside the one it touched, when it touched none.
+    const stationAt = (t: number) => (t >= 0 ? Math.max(this.world.stationOf[t]!, this.world.yardOf[t]!) : -1);
+    let stationId = stationAt(tile);
+    if (finger && stationId < 0 && tile >= 0) {
+      const near = [N, E, S, W].map((d) => stationAt(this.world.neighbor(tile, d))).filter((id) => id >= 0);
+      if (near.length > 0) stationId = near[0]!;
+    }
     const factoryId = tile >= 0 ? this.world.factoryOf[tile]! : -1;
     const townId = tile >= 0 ? this.world.buildingOf[tile]! : -1;
     const businessId = tile >= 0 ? this.world.businessOf[tile]! : -1;

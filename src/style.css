@@ -417,6 +417,51 @@ kbd {
   pointer-events: none !important;
 }
 
+/* On a touch screen, where the hint goes: what a finger has proposed, with Cancel and Build. */
+.build-bar {
+  position: absolute;
+  bottom: var(--map-bottom, 56px);
+  left: calc((100% + var(--map-left, 16px) - var(--map-right, 16px)) / 2);
+  transform: translateX(-50%);
+  z-index: 4;
+  width: max-content;
+  max-width: calc(100% - var(--map-left, 16px) - var(--map-right, 16px));
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px 12px;
+  padding: 8px 8px 8px 14px;
+  background: var(--surface-strong);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+}
+
+.build-bar .build-text {
+  flex: 1 1 220px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+
+.build-bar .build-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.build-bar button.primary:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 /* After each midnight, for a few seconds: the day's profit, riders and growing towns, above the hint. */
 .day-summary {
   position: absolute;
