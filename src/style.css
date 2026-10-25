@@ -2797,3 +2797,75 @@ button.turn {
   padding: 4px 10px;
   font-size: 12px;
 }
+
+/* A train's engine: its picture beside its number, name and miles at the head of its panel. */
+.engine-head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin: 2px 0 8px;
+}
+
+.engine-head svg {
+  flex: none;
+}
+
+.engine-name {
+  font-weight: 700;
+}
+
+.engine-name .veteran {
+  color: var(--gold);
+}
+
+.engine-miles-short {
+  display: none;
+}
+
+.model-look {
+  display: inline-flex;
+  align-items: center;
+}
+
+.model-look[hidden] {
+  display: none;
+}
+
+.model-look svg {
+  display: block;
+}
+
+.line-name svg {
+  vertical-align: middle;
+  margin-right: 4px;
+}
+
+#hud.phone .engine-head {
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+#hud.phone .engine-head svg {
+  width: 72px;
+  height: 29px;
+}
+
+#hud.phone .engine-head .meta {
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+#hud.phone .engine-miles-short {
+  display: inline;
+  font-weight: 400;
+  opacity: 0.75;
+}
+
+#hud.phone .engine-miles {
+  display: none;
+}
+
+#hud.phone .model-look svg {
+  width: 44px;
+  height: 18px;
+}
