@@ -1,9 +1,10 @@
 /**
  * A goal in words, whatever it asks: linking the towns, carrying riders, delivering timber and stone,
- * or making steel. The HUD's panel, chip, briefing, welcome card and end card all say it this way.
+ * giving riders a train soon after they reach the platform, or making steel. The HUD's panel, chip,
+ * briefing, welcome card and end card all say it this way.
  */
 import { CAMPAIGN } from "../sim/campaign";
-import type { World } from "../sim/world";
+import { PROMPT_WAIT, type World } from "../sim/world";
 import { formatMoney } from "./format";
 
 /** How far a goal has got: so many of so many, and what is counted ("riders", "t of steel"). */
@@ -16,7 +17,7 @@ export interface GoalCount {
 export function goalCount(world: World): GoalCount {
   const goal = world.goal!;
   if (goal.steel) return { done: goal.steel.made, target: goal.steel.target, unit: "t of steel" };
-  if (goal.quota) return { done: goal.quota.done, target: goal.quota.target, unit: goal.quota.kind === "riders" ? "riders" : "t of timber and stone" };
+  if (goal.quota) return { done: goal.quota.done, target: goal.quota.target, unit: goal.quota.kind === "materials" ? "t of timber and stone" : "riders" };
   return { done: goal.connected.length, target: world.towns.length, unit: "towns" };
 }
 
@@ -33,6 +34,7 @@ export function goalSentence(world: World): string {
   if (goal.steel) return `Make ${goal.steel.target} t of steel ${by}, on the ${formatMoney(goal.startingFunds)} you start with.`;
   if (goal.quota?.kind === "riders") return `Carry ${goal.quota.target.toLocaleString("en-US")} riders to the towns they're going to, ${by}.`;
   if (goal.quota?.kind === "materials") return `Deliver ${goal.quota.target.toLocaleString("en-US")} t of timber and stone to the towns, ${by}.`;
+  if (goal.quota?.kind === "prompt") return `Give ${goal.quota.target.toLocaleString("en-US")} riders a train within ${PROMPT_WAIT} minutes of reaching the platform, ${by}.`;
   return `Link ${townList(world)} by rail before the end of ${world.dayName(goal.deadlineDay)}.`;
 }
 
@@ -42,6 +44,7 @@ export function goalNote(world: World): string {
   if (goal.steel) return "Steel counts the hour the works make it, from the coal and iron ore in their yard.";
   if (goal.quota?.kind === "riders") return "A rider counts on getting off in the town they were going to.";
   if (goal.quota?.kind === "materials") return "Timber and stone count as they're unloaded at a town's freight station.";
+  if (goal.quota?.kind === "prompt") return `A rider counts on boarding, if they waited ${PROMPT_WAIT} minutes or less. Those who waited longer still ride and pay, but don't count.`;
   return "A town counts once one of your trains runs between it and another town.";
 }
 

@@ -1143,6 +1143,15 @@ export class Hud {
         return passenger ? { target: [this.trainsButton], text: `Open Trains, then ${passenger.name}, then Copy, other way` } : null;
       case "loop":
         return pick("track", "Track");
+      case "ring": {
+        const served = new Set([...world.stations.values()].filter((s) => s.kind === "passenger").map((s) => s.townId));
+        if (world.towns.some((t) => !served.has(t.id))) return pick("station", "Station");
+        return timetable(passenger, "Add each town as a stop, in turn round the ring");
+      }
+      case "more":
+        return passenger ? { target: [this.trainsButton], text: `Open Trains, then ${passenger.name}, then Copy train` } : null;
+      case "signals":
+        return pick("signal", "Signal");
     }
   }
 
@@ -1687,7 +1696,7 @@ export class Hud {
   }
 
   /**
-   * The New game dialog: Campaign (its six maps, then the steel mission) or Sandbox, on which map, as a
+   * The New game dialog: Campaign (its seven maps, then the steel mission) or Sandbox, on which map, as a
    * link or straight away. Runs, the daily run and showcases aren't offered here; their links still work.
    */
   showScenario(opening?: { saved: boolean; problem: string | null }): void {
@@ -1770,7 +1779,7 @@ export class Hud {
     refresh.push(() => {
       modeHint.textContent = sandbox()
         ? "Connect the towns before the deadline, with just enough money to start, then keep building as long as you like."
-        : `Six maps, each teaching something new, then the ${MISSIONS.steel.name.toLowerCase()}, which puts it all together. Win one to open the next, and earn up to three stars on each.`;
+        : `Seven maps, each teaching something new, then the ${MISSIONS.steel.name.toLowerCase()}, which puts it all together. Win one to open the next, and earn up to three stars on each.`;
     });
     const seedInput = el("input", { type: "text", inputMode: "numeric", placeholder: "random", className: "seed" });
     seedInput.oninput = () => {

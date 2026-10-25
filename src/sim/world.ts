@@ -474,8 +474,13 @@ const RAILWAY_COLOR = 0x8a96a3;
 
 export type GoalStatus = "playing" | "won" | "lost";
 
-/** What a counted goal counts: riders carried to their town, or tonnes of timber and stone delivered to towns. */
-export const QUOTA_KINDS = ["riders", "materials"] as const;
+/**
+ * What a counted goal counts: riders carried to their town, tonnes of timber and stone delivered to
+ * towns, or riders who got a train soon after reaching the platform (within PROMPT_WAIT).
+ */
+export const QUOTA_KINDS = ["riders", "materials", "prompt"] as const;
+/** Minutes a rider may wait on the platform and still count towards a "prompt" goal. */
+export const PROMPT_WAIT = 30;
 export type QuotaKind = (typeof QUOTA_KINDS)[number];
 /** Cargoes that count as building materials for a materials goal. */
 export const QUOTA_MATERIALS: readonly Cargo[] = ["timber", "stone"];
@@ -2295,9 +2300,17 @@ export class World implements TrainWorld {
     return this.sections().of[tile] === section;
   }
 
-  /** Where a train leaves `section` along its route: the first tile past it, or -1 if it turns back first or never gets out. */
+  /** Where a train leaves `section`: the first tile past it, under the train or along its route, or -1 if it turns back first or never gets out. */
   private exitOf(train: Train, section: number): number {
     const { of } = this.sections();
+    // Its head already out, its tail still in: the first tile past the section under it.
+    const body = train.path;
+    for (let i = body.length - 1; i > 0; i--) {
+      if (of[body[i]!.tile] !== section) continue;
+      let j = i - 1;
+      while (j > 0 && this.track[body[j]!.tile] === 0b1111) j--;
+      if (of[body[j]!.tile] !== section && this.track[body[j]!.tile] !== 0b1111) return body[j]!.tile;
+    }
     let entered = train.path.some((s) => of[s.tile] === section);
     for (const step of train.route) {
       if (step === "reverse") return -1;
@@ -3158,7 +3171,7 @@ export class World implements TrainWorld {
     this.version++;
   }
 
-  /** Counts riders carried or materials delivered towards a counted goal of that kind, and wins it once there are enough. */
+  /** Counts riders carried, materials delivered or riders boarding promptly towards a counted goal of that kind, and wins it once there are enough. */
   private countQuota(kind: QuotaKind, amount: number): void {
     const quota = this.goal?.quota;
     if (!quota || quota.kind !== kind || this.goal!.status !== "playing" || amount <= 0) return;
@@ -3603,6 +3616,7 @@ export class World implements TrainWorld {
         town.served += boarding;
         town.servedToday += boarding;
         town.waited += boarding * (this.time - group.since);
+        if (!train.railway && this.time - group.since <= PROMPT_WAIT) this.countQuota("prompt", boarding);
         train.stats.today.boarded += boarding;
         train.stats.today.waited += boarding * (this.time - group.since);
         tally(train.stats.today, station.id).on += boarding;
