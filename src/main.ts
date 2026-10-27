@@ -224,6 +224,7 @@ const ui: UiState = {
   selection: null,
   message: null,
   hint: null,
+  hintReason: false,
 };
 const renderer = new Renderer(world);
 const NIGHT_KEY = "simtrain.nightShading";

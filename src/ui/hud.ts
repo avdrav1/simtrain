@@ -138,6 +138,9 @@ const SERVICE_LABEL: Record<Service, string> = {
 };
 /** Remembers whether the player folded the goal checklist away. */
 const GUIDE_FOLDED_KEY = "simtrain.guide.folded";
+/** "0" once the Tool hints switch is off; and the tools whose hint the player has closed with its ×, as a JSON list. */
+const HINTS_KEY = "simtrain.hints";
+const HINTS_OFF_KEY = "simtrain.hints.off";
 /** Set once the player has finished or skipped the tour, so later new games only get a short welcome. */
 const TOUR_SEEN_KEY = "simtrain.tour.seen";
 /** The first game's three stops, the one-card welcome for later games, the goal panel's own card (a mission, a later campaign map), or the full look round from the Game menu. */
@@ -277,6 +280,12 @@ export class Hud {
   private peopleShown = "";
   private readonly goalChip: HTMLButtonElement;
   private readonly hint: HTMLDivElement;
+  private readonly hintText: HTMLSpanElement;
+  private readonly hintClose: HTMLButtonElement;
+  /** The Tool hints switch. */
+  private hintsOn = readHintsOn();
+  /** Tools whose hint the player closed; its refusals still show. */
+  private readonly hintsOff = readHintsOff();
   /** On a touch screen, in place of the hint while track or a station waits to be built: what it is, Cancel and Build. */
   private readonly buildBar: HTMLDivElement;
   private readonly buildText: HTMLSpanElement;
@@ -584,6 +593,10 @@ export class Hud {
       toggle("Seasons", "Snow in winter, blossom in spring and turning leaves in autumn, or summer all year", actions.seasons(), () => actions.toggleSeasons()),
       toggle("Overview map", "A small map of the whole world in the corner, to jump around it", Overview.wanted(world), () => this.overview.toggle()),
       this.muteItem,
+      toggle("Tool hints", "What each tool does and costs, in a strip at the bottom of the map; a hint's × hides that tool's", this.hintsOn, () => {
+        this.setHints(!this.hintsOn);
+        return this.hintsOn;
+      }),
       toggle("Music", "Music on or off", controller.sound.music, () => {
         controller.sound.setMusic(!controller.sound.music);
         return controller.sound.music;
@@ -616,7 +629,9 @@ export class Hud {
       if (!menu.hidden && !(e.target instanceof Node && menuButton.parentElement!.contains(e.target))) menu.hidden = true;
     });
 
-    this.hint = el("div", { className: "hint-bar" });
+    this.hintText = el("span", { className: "hint-text" });
+    this.hintClose = el("button", { className: "hint-close", title: "Hide this tool's hints (Game menu → Settings → Tool hints shows them again)", ariaLabel: "Hide this tool's hints", onclick: () => this.dismissHint() }, ["×"]);
+    this.hint = el("div", { className: "hint-bar" }, [this.hintText, this.hintClose]);
     this.buildText = el("span", { className: "build-text" });
     this.buildButton = el("button", { className: "primary", onclick: () => controller.confirm() }, ["Build"]);
     this.buildBar = el("div", { className: "build-bar", hidden: true, role: "group", ariaLabel: "Build what is shown" }, [
@@ -2530,23 +2545,51 @@ export class Hud {
    * card covers them, so their seconds don't count while one is open: the midnight's news is still
    * there when it closes.
    */
+  /** Hides the current tool's hints, until Tool hints in Settings is switched on again. */
+  private dismissHint(): void {
+    const tool = this.ui.tool;
+    this.hintsOff.add(tool);
+    try {
+      localStorage.setItem(HINTS_OFF_KEY, JSON.stringify([...this.hintsOff]));
+    } catch {
+      // Only a convenience: the hint is back next visit.
+    }
+    this.controller.say(`${tool[0]!.toUpperCase()}${tool.slice(1)} hints hidden. Tool hints, under Settings in the Game menu, shows them again`);
+  }
+
+  private setHints(on: boolean): void {
+    this.hintsOn = on;
+    if (on) this.hintsOff.clear();
+    try {
+      localStorage.setItem(HINTS_KEY, on ? "1" : "0");
+      if (on) localStorage.removeItem(HINTS_OFF_KEY);
+    } catch {
+      // Only a convenience: the switch is back next visit.
+    }
+  }
+
+  /** A message in the corner; it goes after a few seconds, or when tapped. */
   private toast(text: string, kind: "info" | "good" | "great" | "error"): void {
     const last = this.message.lastElementChild;
     if (last && last.textContent === text && !last.classList.contains("leaving")) last.remove();
-    const item = el("div", { className: `toast ${kind}` }, [text]);
+    const item = el("div", { className: `toast ${kind}`, title: "Dismiss" }, [text]);
     this.message.append(item);
     const live = [...this.message.children].filter((c) => !c.classList.contains("leaving"));
     for (const old of live.slice(0, Math.max(0, live.length - 3))) old.remove();
     const tick = 250;
     let left = MESSAGE_MS;
+    const leave = () => {
+      window.clearInterval(timer);
+      item.classList.add("leaving");
+      window.setTimeout(() => item.remove(), 300);
+    };
     const timer = window.setInterval(() => {
       if (!this.modal.hidden && this.modal.classList.contains("over-toasts")) return;
       left -= tick;
       if (left > 0 && item.isConnected) return;
-      window.clearInterval(timer);
-      item.classList.add("leaving");
-      window.setTimeout(() => item.remove(), 300);
+      leave();
     }, tick);
+    item.onclick = leave;
   }
 
   update(): void {
@@ -2707,10 +2750,14 @@ export class Hud {
     this.goalChip.textContent = this.goalText();
     this.goalChip.hidden = this.goalChip.textContent === "";
     this.goalChip.hidden = this.world.goal === null;
-    this.hint.textContent = this.ui.hint ?? "";
+    const hintText = this.ui.hint ?? "";
+    if (this.hintText.textContent !== hintText) this.hintText.textContent = hintText;
     const proposed = this.controller.proposed;
+    // A closed hint only comes back to say why the tool can't do it here.
+    const hintsHidden = !this.hintsOn || this.hintsOff.has(this.ui.tool);
+    this.hintClose.hidden = hintsHidden;
     // A finger drawing on the map is over the bottom of it, where the hint is: the price rides above the finger instead.
-    this.hint.hidden = !this.ui.hint || proposed !== null || this.controller.fingerDown;
+    this.hint.hidden = !this.ui.hint || (hintsHidden && !this.ui.hintReason) || proposed !== null || this.controller.fingerDown;
     this.buildBar.hidden = proposed === null;
     if (proposed) {
       if (this.buildText.textContent !== proposed.text) this.buildText.textContent = proposed.text;
@@ -4924,6 +4971,23 @@ function capitalise(text: string): string {
 }
 
 /** Whether the player folded the checklist away; if they never chose, `fallback`. */
+function readHintsOn(): boolean {
+  try {
+    return localStorage.getItem(HINTS_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+function readHintsOff(): Set<Tool> {
+  try {
+    const kept = JSON.parse(localStorage.getItem(HINTS_OFF_KEY) ?? "[]") as unknown;
+    return new Set(Array.isArray(kept) ? (kept.filter((t): t is Tool => typeof t === "string") as Tool[]) : []);
+  } catch {
+    return new Set();
+  }
+}
+
 function readFolded(fallback: boolean): boolean {
   try {
     const stored = localStorage.getItem(GUIDE_FOLDED_KEY);

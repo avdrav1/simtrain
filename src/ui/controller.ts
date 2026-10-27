@@ -53,6 +53,8 @@ export interface UiState {
   message: { text: string; at: number; kind: "info" | "good" | "error" } | null;
   /** What the current tool would do and cost at the cursor. */
   hint: string | null;
+  /** The hint says why the tool can't do it here, which shows even when the tool's hints are hidden. */
+  hintReason: boolean;
 }
 
 /** The furthest out you can zoom on a normal map; on a bigger one, far enough to see all of it. */
@@ -322,7 +324,7 @@ export class Controller {
         }
         const rail = this.rail();
         const climb = `${Math.round(HILL_SPEED * 100)}%`;
-        hint = `Drag from one end to the other: the track takes the cheapest way. Track with ${rail} rails ${formatMoney(world.connectionPrice("track", rail))} a tile, +${formatMoney(world.price(COSTS.clearing))} to clear woods, more over hills, rock and marsh; ${world.bridgeMetal()} bridges ${formatMoney(world.connectionPrice("bridge", rail))} a span across water, tunnels ${formatMoney(world.price(COSTS.tunnel))} a tile through mountains; trains climb hills at ${climb}: Level track${COARSE.matches ? "" : ` (${LEVEL_KEY.toUpperCase()})`} goes round them`;
+        hint = `Drag from one end to the other: the track takes the cheapest way. ${rail[0]!.toUpperCase()}${rail.slice(1)} rails ${formatMoney(world.connectionPrice("track", rail))} a tile, bridges ${formatMoney(world.connectionPrice("bridge", rail))} a span, tunnels ${formatMoney(world.price(COSTS.tunnel))} a tile; Level track${COARSE.matches ? "" : ` (${LEVEL_KEY.toUpperCase()})`} goes round hills`;
         if (!hover) break;
         const start = trackStart ?? hover;
         const plans = this.dragPlans(start, hover);
@@ -402,7 +404,7 @@ export class Controller {
       }
       case "land": {
         const price = formatMoney(world.price(LAND_PRICE));
-        hint = `Land ${price} a tile, ${formatMoney(world.price(UPKEEP_PER_PLOT))} a day to keep: drag across shaded land to buy plots. They are worth more as the town grows, and the town buys a plot from you when it builds there`;
+        hint = `Land ${price} a tile, ${formatMoney(world.price(UPKEEP_PER_PLOT))} a day to keep: drag across shaded land to buy plots, worth more as the town grows`;
         if (!hover) break;
         const tile = world.index(hover.x, hover.y);
         preview = [tile];
@@ -440,7 +442,7 @@ export class Controller {
         break;
       }
       case "bulldoze":
-        hint = `Demolition is free. Track taken up gives back ${Math.round(COSTS.trackRefund * 100)}% of what it costs this year, but not what clearing woods or rough ground cost; a station takes its platform track with it unless the line runs on through it, but gives nothing back for itself; your businesses are sold for what they are worth, and your land is sold for what it is worth. Undo puts back what you bulldozed`;
+        hint = `Demolition is free. Track gives back ${Math.round(COSTS.trackRefund * 100)}% of its price, businesses and land what they are worth, stations nothing. Undo puts things back`;
         break;
       case "select":
         break;
@@ -455,6 +457,7 @@ export class Controller {
       previewLabel = reason ?? trackTag(world, world.trackQuote(pending.path, this.rail())) ?? "Passing loop";
     }
     this.ui.hint = hint;
+    this.ui.hintReason = !previewValid;
     // Track that is all there already has nothing to build.
     const buildable = previewValid && hint !== "Already built";
     this.proposed =
