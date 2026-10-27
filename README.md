@@ -305,7 +305,7 @@ The **Game** menu is short and sectioned: **Next map** (a won campaign map; afte
 
 **Sound:** building, buying, bulldozing, refusals, tool changes, ticked-off steps, newly connected towns, a line or the railway paying for itself (the till's ding and three rising bells) and the end of the game each have a short effect, synthesised with Web Audio (`src/ui/sound.ts`). Browsers only allow sound after the first tap, click or key press.
 
-**Music:** one track, "Assembler" by avdrav (`public/music/assembler.m4a`, AAC 96 kbps, trimmed of its trailing silence and levelled to about -16 LUFS), loops from the first tap under the effects (`MUSIC_VOLUME`), fading in. It is fetched only while the Music switch is on (on by default, remembered as `simtrain.music.off`), pauses while the tab is hidden, and carries on from where it was across a restart or the next map in the same tab (`simtrain.music.at` in session storage). `M` mutes the effects only.
+**Music:** a soundtrack of nineteen tracks by avdrav (`TRACKS` in `src/ui/sound.ts`; the files under `public/music`, each AAC 96 kbps, trimmed of its trailing silence and levelled to -16 LUFS), played one after another in a shuffled order from the first tap under the effects (`MUSIC_VOLUME`), fading in, with a message naming each track as it starts ("♪ Freight · avdrav"). A track is fetched only when its turn comes, and only while the Music switch is on (on by default, remembered as `simtrain.music.off`); the music pauses while the tab is hidden, and the order and the place in the track carry on across a restart or the next map in the same tab (`simtrain.music.at` in session storage). `M` mutes the effects only.
 
 You can build while the game is paused.
 

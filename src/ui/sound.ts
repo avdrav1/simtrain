@@ -1,9 +1,40 @@
 /**
- * Sound effects, synthesised with Web Audio so there are no files to load, and the music, one
- * long track streamed from `public/music`. Browsers (iOS Safari above all) only let a page make
- * sound after the player touches it, so the audio context is created, and the music started, on
- * the first tap, click or key press.
+ * Sound effects, synthesised with Web Audio so there are no files to load, and the music: a
+ * soundtrack of tracks streamed one at a time from `public/music`, in a shuffled order. Browsers
+ * (iOS Safari above all) only let a page make sound after the player touches it, so the audio
+ * context is created, and the music started, on the first tap, click or key press.
  */
+
+/** A track of the soundtrack: its file under `public/music`, without the extension, and its title. */
+export interface Track {
+  file: string;
+  title: string;
+}
+
+/** The soundtrack, all by avdrav; each file is AAC 96 kbps, trimmed of trailing silence and levelled to -16 LUFS. */
+export const TRACKS: readonly Track[] = [
+  { file: "assembler", title: "Assembler" },
+  { file: "amma", title: "Amma" },
+  { file: "arc", title: "Arc" },
+  { file: "buildings", title: "Buildings" },
+  { file: "din-din-dub", title: "Din Din Dub (feat. Suhail S)" },
+  { file: "four-synths", title: "Four Synths" },
+  { file: "freight", title: "Freight" },
+  { file: "glacier", title: "Glacier" },
+  { file: "hussle-drap", title: "Hussle Drap" },
+  { file: "janina", title: "Janina" },
+  { file: "moonlight", title: "Moonlight" },
+  { file: "muddy-water", title: "Muddy Water" },
+  { file: "only-love", title: "There's Only Love in My Heart" },
+  { file: "ovaltine", title: "Ovaltine" },
+  { file: "progress", title: "Progress" },
+  { file: "rituals", title: "Rituals" },
+  { file: "scaffold", title: "Scaffold" },
+  { file: "trudge", title: "Trudge" },
+  { file: "vaporizer", title: "Vaporizer" },
+];
+
+export const ARTIST = "avdrav";
 
 export type Effect =
   | "track"
@@ -22,10 +53,9 @@ export type Effect =
 
 const MUTED_KEY = "simtrain.sound.muted";
 const MUSIC_OFF_KEY = "simtrain.music.off";
-/** Where the music had got to, kept for this tab so a restart or the next map carries on from there. */
+/** The order the tracks are to play in and where the playing one had got to, kept for this tab so a restart or the next map carries on from there. */
 const MUSIC_AT_KEY = "simtrain.music.at";
-const MUSIC_SRC = "/music/assembler.m4a";
-/** The track is mastered to about -16 LUFS; this sits it under the effects. */
+/** The tracks are levelled to -16 LUFS; this sits them under the effects. */
 const MUSIC_VOLUME = 0.4;
 const MUSIC_FADE_S = 2;
 /** The same effect is not repeated faster than this, so dragging a bulldozer doesn't roar. */
@@ -45,6 +75,10 @@ export class Sound {
   music: boolean;
   private track: HTMLAudioElement | null = null;
   private musicGain: GainNode | null = null;
+  /** The tracks still to play, the playing one first; reshuffled when it runs out. */
+  private queue: string[] = [];
+  /** Told the title whenever a track starts, so the game can say what is playing. */
+  onTrack: ((track: Track) => void) | null = null;
 
   constructor() {
     this.muted = readMuted();
@@ -53,14 +87,7 @@ export class Sound {
     for (const type of ["pointerdown", "touchend", "keydown"]) addEventListener(type, unlock, { capture: true });
     // No music from a tab in the background.
     document.addEventListener("visibilitychange", () => this.syncMusic());
-    addEventListener("pagehide", () => {
-      if (!this.track) return;
-      try {
-        sessionStorage.setItem(MUSIC_AT_KEY, String(this.track.currentTime));
-      } catch {
-        // Only a convenience: the music starts from the top instead.
-      }
-    });
+    addEventListener("pagehide", () => this.remember());
   }
 
   setMuted(muted: boolean): void {
@@ -82,7 +109,7 @@ export class Sound {
     this.syncMusic();
   }
 
-  /** Plays or pauses the music to match the switch and whether the tab is in view; the track is only fetched once it is wanted. */
+  /** Plays or pauses the music to match the switch and whether the tab is in view; a track is only fetched once it is wanted. */
   private syncMusic(): void {
     const ctx = this.ctx;
     if (!ctx) return;
@@ -91,19 +118,22 @@ export class Sound {
       return;
     }
     if (!this.track || !this.musicGain) {
-      const track = new Audio(MUSIC_SRC);
-      track.loop = true;
-      try {
-        const at = Number(sessionStorage.getItem(MUSIC_AT_KEY));
-        if (at > 0) track.currentTime = at;
-      } catch {
-        // Start from the top.
-      }
+      const track = new Audio();
+      track.addEventListener("ended", () => this.advance());
       // Through the audio context, not the element's own volume, which iOS ignores.
       const gain = ctx.createGain();
       ctx.createMediaElementSource(track).connect(gain).connect(ctx.destination);
       this.track = track;
       this.musicGain = gain;
+      let at = 0;
+      try {
+        const kept = JSON.parse(sessionStorage.getItem(MUSIC_AT_KEY) ?? "null") as { queue?: unknown; at?: unknown } | null;
+        if (Array.isArray(kept?.queue)) this.queue = kept.queue.filter((f): f is string => TRACKS.some((t) => t.file === f));
+        if (typeof kept?.at === "number" && kept.at > 0) at = kept.at;
+      } catch {
+        // Start the soundtrack afresh.
+      }
+      this.cue(at);
     }
     if (!this.track.paused) return;
     const now = ctx.currentTime;
@@ -112,6 +142,37 @@ export class Sound {
     this.musicGain.gain.linearRampToValueAtTime(MUSIC_VOLUME, now + MUSIC_FADE_S);
     // Refused without a tap (a tab coming back into view on iOS); the next tap tries again.
     this.track.play().catch(() => {});
+  }
+
+  /** Loads the track at the head of the queue, from `at` seconds in, filling the queue with a fresh shuffle if it has run out. */
+  private cue(at: number): void {
+    if (!this.queue.length) this.queue = shuffle(TRACKS.map((t) => t.file), this.lastPlayed);
+    const file = this.queue[0]!;
+    this.lastPlayed = file;
+    const track = this.track!;
+    track.src = `/music/${file}.m4a`;
+    if (at > 0) track.currentTime = at;
+    this.onTrack?.(TRACKS.find((t) => t.file === file)!);
+    this.remember();
+  }
+
+  private lastPlayed: string | null = null;
+
+  /** The track has ended: on to the next. */
+  private advance(): void {
+    this.queue.shift();
+    this.cue(0);
+    this.track!.play().catch(() => {});
+  }
+
+  /** Keeps the queue and how far the track has got, for this tab. */
+  private remember(): void {
+    if (!this.track) return;
+    try {
+      sessionStorage.setItem(MUSIC_AT_KEY, JSON.stringify({ queue: this.queue, at: this.track.currentTime }));
+    } catch {
+      // Only a convenience: the soundtrack starts afresh instead.
+    }
   }
 
   private unlock(): void {
@@ -300,6 +361,17 @@ export class Sound {
     src.start(at, Math.random() * 0.5);
     src.stop(at + length + 0.02);
   }
+}
+
+/** The files in a random order, never opening with `avoid` (the track just played) when there is a choice. */
+function shuffle(files: string[], avoid: string | null): string[] {
+  const order = files.slice();
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [order[i], order[j]] = [order[j]!, order[i]!];
+  }
+  if (order.length > 1 && order[0] === avoid) [order[0], order[1]] = [order[1]!, order[0]!];
+  return order;
 }
 
 function readMuted(): boolean {

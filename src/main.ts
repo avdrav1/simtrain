@@ -11,7 +11,7 @@ import { serializeWorld } from "./sim/save";
 import { Controller, type UiState } from "./ui/controller";
 import { formatMoney } from "./ui/format";
 import { Hud } from "./ui/hud";
-import { Sound } from "./ui/sound";
+import { ARTIST, Sound } from "./ui/sound";
 import { downloadBlob, downloadSave, importSaveFile, loadFromBrowser, saveToBrowser } from "./ui/persistence";
 import { playerStations } from "./ui/objectives";
 import { parseSize, parseStartYear } from "./ui/scenario";
@@ -236,6 +236,8 @@ try {
 }
 app.stage.addChild(renderer.camera);
 const controller = new Controller(world, renderer, ui, app.canvas, new Sound());
+// Say what is playing as each track starts.
+controller.sound.onTrack = (track) => controller.say(`♪ ${track.title} · ${ARTIST}`);
 // Start looking at what the goal is about: the works and mines on a goal of making steel, or the towns.
 const focus = world.goal?.steel
   ? world.factories.filter((f) => ["steelWorks", "colliery", "coalMine", "ironMine"].includes(f.kind)).map((f) => ({ x: f.x + FACTORY_SIZE / 2, y: f.y + FACTORY_SIZE / 2 }))
