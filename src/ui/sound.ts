@@ -35,6 +35,8 @@ export const TRACKS: readonly Track[] = [
 ];
 
 export const ARTIST = "avdrav";
+/** The track the soundtrack opens with. */
+const OPENING = "freight";
 
 export type Effect =
   | "track"
@@ -146,7 +148,13 @@ export class Sound {
 
   /** Loads the track at the head of the queue, from `at` seconds in, filling the queue with a fresh shuffle if it has run out. */
   private cue(at: number): void {
-    if (!this.queue.length) this.queue = shuffle(TRACKS.map((t) => t.file), this.lastPlayed);
+    if (!this.queue.length) {
+      // The soundtrack opens with Freight; after that the order is random.
+      this.queue =
+        this.lastPlayed === null
+          ? [OPENING, ...shuffle(TRACKS.map((t) => t.file).filter((f) => f !== OPENING), null)]
+          : shuffle(TRACKS.map((t) => t.file), this.lastPlayed);
+    }
     const file = this.queue[0]!;
     this.lastPlayed = file;
     const track = this.track!;
