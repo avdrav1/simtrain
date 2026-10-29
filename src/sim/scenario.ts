@@ -1449,11 +1449,12 @@ function startSteel(world: World, works: Factory, passenger: ReadonlySet<number>
 const LOOP_RUN = 10;
 
 /**
- * A passing loop with signals halfway along a showcase's passenger line, and a second passenger
- * train running the line the other way round, so the two pass at the loop. False, and the line
- * keeps its one train, if the line has no straight stretch with room beside it.
+ * A passing loop with signals halfway along a showcase's line, and a second train like the first
+ * (its kind, model and cars, and each stop's dwell and freight work) running the line the other way
+ * round, so the two pass at the loop. False, and the line keeps its one train, if the line has no
+ * straight stretch with room beside it. The intro's busy scenery (intro.ts) adds more of them.
  */
-function addPassingLoop(world: World, trainId: number): boolean {
+export function addPassingLoop(world: World, trainId: number): boolean {
   const first = world.trains.find((t) => t.id === trainId)!;
   const stations = first.stops.map((s) => world.stations.get(s.stationId)!);
   // Its timetable runs out along the line and back, so the far end is halfway through it.
@@ -1508,9 +1509,9 @@ function addPassingLoop(world: World, trainId: number): boolean {
   built(world.layTrack([tiles[0]!, ...side, tiles.at(-1)!].map(xy)));
   for (const t of [tiles[1]!, tiles.at(-2)!, side[1]!, side.at(-2)!]) built(world.placeSignal(...xy(t)));
   // The second train starts at the far end and calls everywhere the first does, the other way round.
-  const back = [...stations.slice(far), ...stations.slice(0, far)];
-  const train = built(world.addTrain(ends[1]!.id, first.cars));
-  built(world.setTimetable(train.id, back.map((st) => ({ stationId: st.id, dwell: 0, departures: [] }))));
+  const back = [...first.stops.slice(far), ...first.stops.slice(0, far)];
+  const train = built(world.addTrain(ends[1]!.id, first.cars, first.kind, first.model));
+  built(world.setTimetable(train.id, back.map((stop) => ({ ...stop, departures: [] }))));
   return true;
 }
 
