@@ -208,6 +208,17 @@
       html.intro-saved .intro-begin {
         display: none;
       }
+      /* A play button: the triangle before the word. */
+      .intro-play-glyph {
+        display: inline-block;
+        width: 0;
+        height: 0;
+        margin-right: 14px;
+        border-left: 11px solid currentColor;
+        border-top: 7px solid transparent;
+        border-bottom: 7px solid transparent;
+        vertical-align: -1px;
+      }
       .intro-begin button {
         min-width: 220px;
         height: 52px;
@@ -557,8 +568,8 @@
         <p class="intro-tagline">Build the railroad that builds the towns.</p>
       </div>
       <div class="intro-begin">
-        <button type="button" class="intro-begin-button">Begin</button>
-        <p class="intro-hint">♪ with music<span class="intro-keys"> · or press any key</span></p>
+        <button type="button" class="intro-begin-button"><span class="intro-play-glyph" aria-hidden="true"></span>Begin</button>
+        <p class="intro-hint">♪ Freight · avdrav<span class="intro-keys"> · or press any key</span></p>
       </div>
       <div class="intro-choices">
         <button type="button" class="primary intro-play" data-first style="--n: 0"><span class="intro-label">Play</span><span class="intro-sub"></span></button>

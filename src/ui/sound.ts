@@ -38,6 +38,14 @@ export const ARTIST = "avdrav";
 /** The track the soundtrack opens with. */
 const OPENING = "freight";
 
+/**
+ * How the soundtrack starts on a page: the home screen's Freight from the top (`opening`); a fresh
+ * shuffle from the top for a game that has just begun (`fresh`); or where the tab left off (`resume`).
+ */
+export type MusicStart = "opening" | "fresh" | "resume";
+/** Set as the home screen leaves for a game, so the game's page starts a fresh shuffle rather than carrying Freight on. */
+const MUSIC_FRESH_KEY = "simtrain.music.fresh";
+
 export type Effect =
   | "track"
   | "station"
@@ -79,6 +87,7 @@ export class Sound {
   private musicGain: GainNode | null = null;
   /** The tracks still to play, the playing one first; reshuffled when it runs out. */
   private queue: string[] = [];
+  private startMode: MusicStart = "resume";
   /** Told the title whenever a track starts, so the game can say what is playing. */
   onTrack: ((track: Track) => void) | null = null;
   /** Told whenever the music starts or stops being heard, so the intro can show its credit and switch. */
@@ -106,8 +115,33 @@ export class Sound {
    * player has used before (Chrome) and refuse it on a first visit and on iOS; refused, the first tap,
    * click or key press starts it instead, as ever.
    */
-  tryStart(): void {
+  tryStart(mode: MusicStart = "resume"): void {
+    this.startMode = mode;
+    try {
+      if (mode === "resume" && sessionStorage.getItem(MUSIC_FRESH_KEY) === "1") this.startMode = "fresh";
+      sessionStorage.removeItem(MUSIC_FRESH_KEY);
+    } catch {
+      // Nothing kept: resume means a fresh shuffle anyway.
+    }
     this.unlock();
+  }
+
+  /** The home screen is leaving for a game: the game's page starts a random track from the top. */
+  leaveForGame(): void {
+    try {
+      sessionStorage.setItem(MUSIC_FRESH_KEY, "1");
+    } catch {
+      // Only a convenience: the game carries the home screen's track on instead.
+    }
+  }
+
+  /** A game has begun on this page (Continue on the home screen): a random track from the top, now. */
+  beginGame(): void {
+    this.startMode = "fresh";
+    if (!this.track) return;
+    this.queue = shuffle(TRACKS.map((t) => t.file), this.lastPlayed);
+    this.cue(0);
+    if (this.music && document.visibilityState === "visible") this.track.play().catch(() => {});
   }
 
   setMuted(muted: boolean): void {
@@ -155,12 +189,21 @@ export class Sound {
       this.track = track;
       this.musicGain = gain;
       let at = 0;
-      try {
-        const kept = JSON.parse(sessionStorage.getItem(MUSIC_AT_KEY) ?? "null") as { queue?: unknown; at?: unknown } | null;
-        if (Array.isArray(kept?.queue)) this.queue = kept.queue.filter((f): f is string => TRACKS.some((t) => t.file === f));
-        if (typeof kept?.at === "number" && kept.at > 0) at = kept.at;
-      } catch {
-        // Start the soundtrack afresh.
+      const all = TRACKS.map((t) => t.file);
+      if (this.startMode === "opening") {
+        // The home screen: Freight, whole, from the top; the rest in a random order should the player linger.
+        this.queue = [OPENING, ...shuffle(all.filter((f) => f !== OPENING), null)];
+      } else if (this.startMode === "fresh") {
+        // A game has begun: a random track from the top, not Freight again straight after the home screen.
+        this.queue = shuffle(all, OPENING);
+      } else {
+        try {
+          const kept = JSON.parse(sessionStorage.getItem(MUSIC_AT_KEY) ?? "null") as { queue?: unknown; at?: unknown } | null;
+          if (Array.isArray(kept?.queue)) this.queue = kept.queue.filter((f): f is string => TRACKS.some((t) => t.file === f));
+          if (typeof kept?.at === "number" && kept.at > 0) at = kept.at;
+        } catch {
+          // Start the soundtrack afresh.
+        }
       }
       this.cue(at);
     }
@@ -184,13 +227,7 @@ export class Sound {
 
   /** Loads the track at the head of the queue, from `at` seconds in, filling the queue with a fresh shuffle if it has run out. */
   private cue(at: number): void {
-    if (!this.queue.length) {
-      // The soundtrack opens with Freight; after that the order is random.
-      this.queue =
-        this.lastPlayed === null
-          ? [OPENING, ...shuffle(TRACKS.map((t) => t.file).filter((f) => f !== OPENING), null)]
-          : shuffle(TRACKS.map((t) => t.file), this.lastPlayed);
-    }
+    if (!this.queue.length) this.queue = shuffle(TRACKS.map((t) => t.file), this.lastPlayed);
     const file = this.queue[0]!;
     this.lastPlayed = file;
     const track = this.track!;

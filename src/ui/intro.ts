@@ -737,6 +737,7 @@ export class Intro {
   /** The page is going to a game (Play, or Start in the dialog): no intro_end. */
   leaving(): void {
     this.gone = true;
+    this.sound.leaveForGame();
   }
 
   /** Beat 2 (first visits): the frame opens, the music starts, the choices come. */

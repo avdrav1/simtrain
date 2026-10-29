@@ -244,7 +244,8 @@ if (!intro) document.documentElement.classList.remove("intro", "intro-saved", "i
 // Say what is playing as each track starts; while the intro is up, its credit says it instead.
 sound.onTrack = (track) => (intro?.active ? intro.credit(track) : controller.say(`♪ ${track.title} · ${ARTIST}`));
 // Freight as the page opens, where the browser allows sound before a tap; else from the first tap.
-sound.tryStart();
+// The home screen plays Freight from the top; a game that has just begun, a random track from the top.
+sound.tryStart(intro ? "opening" : "resume");
 let started: Started;
 if ("problem" in linked) {
   const scenery = intro ? INTRO_SEEDS[Math.floor(Math.random() * INTRO_SEEDS.length)]! : randomSeed();
@@ -461,6 +462,7 @@ if (intro && menu) {
     focus: focusPoint,
     onContinue: () => {
       renderer.scenery = null;
+      sound.beginGame();
       ui.paused = false;
       controller.say("Welcome back");
     },
