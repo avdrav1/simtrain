@@ -2062,6 +2062,8 @@ export class Hud {
     const open = opening
       ? el("button", { className: "link", title: "Open a game saved with Export", onclick: () => this.fileInput.click() }, ["Open a save file…"])
       : null;
+    const back = opening?.back;
+    const backButton = back ? el("button", { onclick: () => (this.closeModal(false), back()) }, ["Back"]) : null;
     this.openModal(
       opening ? "Carnegie" : "New game",
       [
@@ -2078,14 +2080,27 @@ export class Hud {
         el("p", { className: "hint" }, ["Link: ", preview]),
       ],
       [
-        // From the intro, Back goes back to it.
-        ...(opening?.back ? [el("button", { onclick: () => (this.closeModal(false), opening.back!()) }, ["Back"])] : []),
+        // From the intro, Back goes back to it; so does Escape, below.
+        ...(backButton ? [backButton] : []),
         // Opening the game there is nothing to cancel back to: Continue stands for it when there's a save.
         ...(opening ? (open ? [open] : []) : [el("button", { onclick: () => this.closeModal(!wasPaused) }, ["Cancel"])]),
         copy,
         el("button", { className: opening?.saved ? "" : "primary", onclick: () => this.actions.start(query(), !opening || opening.saved) }, ["Start"]),
       ],
     );
+    if (backButton) {
+      // Escape goes back to the intro too, for as long as this dialog is the modal on screen.
+      const onEscape = (e: KeyboardEvent) => {
+        if (!backButton.isConnected || this.modal.hidden) {
+          removeEventListener("keydown", onEscape, true);
+          return;
+        }
+        if (e.key !== "Escape") return;
+        e.stopPropagation();
+        backButton.click();
+      };
+      addEventListener("keydown", onEscape, { capture: true });
+    }
   }
 
   /** The annual report: shown when a year closes, and from Past years in Finances. */
