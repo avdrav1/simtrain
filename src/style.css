@@ -3143,3 +3143,274 @@ button.turn {
   padding: 0;
   text-align: left;
 }
+
+/* ---- Intro: the poster shown on opening the page ---- */
+
+/*
+ * The first paint (the frame, the title rising, Begin, the caption, the phone layouts) is inline in
+ * index.html so it shows before any script. Here: the map fading in when it is ready (.ready), beat 2
+ * after the first tap or key (.begun) with the frame opening out to full bleed and the choices, and
+ * the HUD kept out of sight underneath. src/ui/intro.ts sets the classes.
+ */
+
+html.intro #hud > :not(.modal-backdrop) {
+  visibility: hidden;
+}
+
+html.intro #game {
+  transition:
+    clip-path 1400ms var(--intro-ease),
+    opacity 1200ms ease;
+}
+
+#intro.ready ~ #game {
+  opacity: 1;
+}
+
+#intro-hatch {
+  transition:
+    opacity 1200ms ease,
+    inset 1400ms var(--intro-ease);
+}
+
+#intro.ready #intro-hatch {
+  opacity: 0;
+}
+
+#intro.ready .intro-loader {
+  display: none;
+}
+
+#intro-frame,
+#intro-vignette {
+  transition:
+    transform 1400ms var(--intro-ease),
+    opacity 1400ms var(--intro-ease);
+}
+
+/* Beat 2: the picture is pulled out of its mount. */
+#intro.begun ~ #game {
+  clip-path: inset(0);
+}
+
+#intro.begun #intro-hatch {
+  inset: 0;
+}
+
+#intro.begun #intro-frame {
+  transform: scale(1.1);
+  opacity: 0;
+}
+
+#intro.begun #intro-vignette {
+  opacity: 0.55;
+}
+
+.intro-title {
+  transition: transform 1200ms 200ms var(--intro-ease);
+}
+
+/* Its top ends at 9vh: 14vh less 5. */
+#intro.begun .intro-title {
+  transform: translateY(-5vh) scale(0.72);
+}
+
+#intro.begun .intro-rule {
+  animation: intro-redraw 600ms 900ms both var(--intro-ease);
+}
+
+@keyframes intro-redraw {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+.intro-dateline.swapping span {
+  opacity: 0;
+}
+
+#intro.begun .intro-begin {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 200ms,
+    visibility 0s 200ms;
+}
+
+#intro.begun .intro-choices {
+  display: flex;
+}
+
+#intro.begun .intro-choices > * {
+  animation: intro-up 400ms calc(1500ms + var(--n, 0) * 120ms) both var(--intro-ease);
+}
+
+.intro-choices button:hover {
+  background: rgba(30, 40, 49, 0.86);
+}
+
+.intro-choices button.primary:hover {
+  background: var(--accent-strong);
+}
+
+.intro-choices button:focus-visible,
+.intro-begin button:focus-visible,
+.intro-credit button:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+
+.intro-problem {
+  margin: 2px 0 0;
+  max-width: 360px;
+  font-size: 12px;
+  text-align: center;
+  color: var(--text-dim);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8);
+}
+
+.intro-caption {
+  transition:
+    left 1400ms var(--intro-ease),
+    bottom 1400ms var(--intro-ease);
+}
+
+#intro.begun .intro-caption {
+  left: 24px;
+  bottom: 24px;
+}
+
+.intro-caption-text.fading {
+  opacity: 0;
+}
+
+/* The music credit and its switch, bottom right in beat 2. */
+#intro.begun .intro-credit {
+  position: absolute;
+  right: 24px;
+  bottom: 20px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-dim);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8);
+  animation: intro-fade 400ms 1500ms both;
+}
+
+.intro-track:empty {
+  display: none;
+}
+
+.intro-credit button {
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: rgba(18, 25, 31, 0.6);
+  color: var(--text);
+  font-size: 12px;
+}
+
+/* From the intro the New game dialog has Back as well: on a phone its buttons wrap rather than squeeze. */
+html.intro #hud.phone .modal-actions {
+  flex-wrap: wrap;
+}
+
+/* A saved game: Continue steps straight back into it, the picture opening out as the poster fades. */
+#intro.leaving {
+  opacity: 0;
+  transition: opacity 400ms ease;
+  pointer-events: none;
+}
+
+#intro.leaving ~ #game {
+  clip-path: inset(0);
+  transition-duration: 400ms;
+}
+
+@media (max-width: 600px), (max-height: 500px) {
+  #intro.begun .intro-title {
+    transform: translateY(calc(-12px - var(--intro-inset))) scale(0.8);
+  }
+
+  #intro.begun .intro-credit {
+    left: 16px;
+    right: 16px;
+    bottom: calc(env(safe-area-inset-bottom) + 10px);
+    justify-content: space-between;
+    font-size: 11px;
+  }
+
+  /* A thumb's target, though the row is small: the switch's box is drawn inside it. */
+  .intro-credit button {
+    min-height: 48px;
+    margin: -10px 0;
+    border-color: transparent;
+    background: none;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  #intro.begun .intro-caption {
+    left: 16px;
+    bottom: calc(env(safe-area-inset-bottom) + 44px + 56px + 10px + 48px + 14px);
+  }
+
+  #intro.begun .intro-dateline {
+    font-size: 10px;
+  }
+
+  #intro.begun .intro-dateline .intro-date-first {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    max-width: 260px;
+  }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  #intro.begun .intro-title {
+    transform: none;
+  }
+
+  #intro.begun .intro-tagline {
+    opacity: 0;
+    transition: opacity 400ms;
+  }
+
+  #intro.begun .intro-caption {
+    left: auto;
+    right: 16px;
+    bottom: 14px;
+  }
+
+  #intro.begun .intro-credit {
+    left: calc(env(safe-area-inset-left) + 22px);
+    right: auto;
+    bottom: 10px;
+    justify-content: flex-start;
+  }
+
+  .intro-choices {
+    transition: bottom 1400ms var(--intro-ease);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.intro #game,
+  #intro-hatch,
+  #intro-frame,
+  #intro-vignette,
+  .intro-title,
+  .intro-caption {
+    transition-duration: 300ms !important;
+    transition-delay: 0ms !important;
+  }
+
+  #intro.begun #intro-frame {
+    transform: none;
+  }
+}

@@ -7,7 +7,7 @@ import { TESTER_PATTERN } from "./playtest";
  */
 
 export const EVENT_NAMES = [
-  /** The page loaded a game: new, resumed (under the start menu), campaign, mission or showcase, or "menu" for the start menu with no saved game. */
+  /** The page loaded a game: new, resumed (under the start menu), campaign, mission or showcase, or "menu" for the start menu with no saved game; `intro` when the intro was shown. */
   "session_start",
   /** The opening tour closed, at the end or skipped part way. */
   "tour_end",
@@ -45,6 +45,14 @@ export const EVENT_NAMES = [
   "trailer_end",
   /** An era card (a panic, a new engine, steel rails) was answered, by the player or by default. */
   "era_beat",
+  /** The intro (opening the page with no link to a game) was shown: whether over a saved game, and where the visit came from. */
+  "intro_view",
+  /** The intro's first tap or key press: Begin, which starts the music and brings up the choices. */
+  "intro_begin",
+  /** A button on the intro was pressed: Play, More ways to play, Back from the dialog, Continue or New game. */
+  "intro_click",
+  /** The page was left from the intro without starting or continuing a game, and at which stage. */
+  "intro_end",
 ] as const;
 
 export type EventName = (typeof EVENT_NAMES)[number];

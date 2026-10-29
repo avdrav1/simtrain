@@ -165,7 +165,7 @@ const HINT_BOTTOM = 56;
  * A phone, upright or on its side (or a browser window as small): the tools go in a dock along the
  * bottom and the panel opens as a sheet (`.phone` on the HUD). Tablets and laptops keep the top bar.
  */
-const PHONE = "(max-width: 600px), (max-height: 500px)";
+export const PHONE = "(max-width: 600px), (max-height: 500px)";
 /** On a phone, how far the tool hint sits above the bottom of the map, to clear the turn buttons. */
 const TURN_ROW = 48;
 /** Screen pixels kept between the Build bar and what it offers to build. */
@@ -585,7 +585,7 @@ export class Hud {
       el("div", { className: "menu-row" }, [
         menuItem("Save", "Save now (the game also saves itself every 30 seconds)", () => actions.save()),
         small("Export", "Download this game as a file", () => actions.exportFile()),
-        small("Picture", "Download a picture of the whole map", () => actions.exportPicture(this.gameSummary())),
+        small("Picture", "Download a picture of the whole map", () => actions.exportPicture(this.summary())),
         small("Import", "Load a game from a file", () => fileInput.click()),
       ]),
       heading("Settings"),
@@ -1834,7 +1834,7 @@ export class Hud {
   }
 
   /** "Map 3: Across the water · March 1869 · 2 of 5 towns linked · $1,250,000": the game on the map, in a line. */
-  private gameSummary(): string {
+  summary(): string {
     const world = this.world;
     const kind = this.mapName() ?? (world.run ? "Run" : world.goal ? "Sandbox" : "Showcase");
     const count = world.goal ? goalCount(world) : null;
@@ -1848,8 +1848,10 @@ export class Hud {
   /**
    * The New game dialog: Campaign (its seven maps, then the steel mission) or Sandbox, on which map, as a
    * link or straight away. Runs, the daily run and showcases aren't offered here; their links still work.
+   * Opened from the intro, `back` (a Back button) returns to it, and `resume` is what the saved game's
+   * Continue does after closing the dialog.
    */
-  showScenario(opening?: { saved: boolean; problem: string | null }): void {
+  showScenario(opening?: { saved: boolean; problem: string | null; back?: () => void; resume?: () => void }): void {
     const wasPaused = this.ui.paused;
     const progress = campaignProgress();
     const finaleOpen = levelOpen(CAMPAIGN.length, progress);
@@ -2043,12 +2045,13 @@ export class Hud {
     if (opening?.saved) {
       top.push(
         el("div", { className: "continue" }, [
-          el("div", {}, [el("strong", {}, ["Your saved game"]), el("span", { className: "hint" }, [this.gameSummary()])]),
+          el("div", {}, [el("strong", {}, ["Your saved game"]), el("span", { className: "hint" }, [this.summary()])]),
           el("button", {
             className: "primary",
             onclick: () => {
               this.closeModal(true);
               this.controller.say("Welcome back");
+              opening.resume?.();
             },
           }, ["Continue"]),
         ]),
@@ -2075,6 +2078,8 @@ export class Hud {
         el("p", { className: "hint" }, ["Link: ", preview]),
       ],
       [
+        // From the intro, Back goes back to it.
+        ...(opening?.back ? [el("button", { onclick: () => (this.closeModal(false), opening.back!()) }, ["Back"])] : []),
         // Opening the game there is nothing to cancel back to: Continue stands for it when there's a save.
         ...(opening ? (open ? [open] : []) : [el("button", { onclick: () => this.closeModal(!wasPaused) }, ["Cancel"])]),
         copy,

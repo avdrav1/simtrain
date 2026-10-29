@@ -8,6 +8,21 @@
         location.replace("https://carnegiegame.com" + location.pathname + location.search + location.hash);
       }
     </script>
+    <script>
+      // The intro (src/ui/intro.ts) is what opening the page with no link to a particular game shows. Decided
+      // here, before anything paints, so a link never flashes it and a saved game's welcome is right from the start.
+      // Keep this list in step with INTRO_BLOCKING_PARAMS in src/ui/intro.ts (a test checks).
+      (function () {
+        var p = new URLSearchParams(location.search);
+        if (["campaign", "seed", "showcase", "run", "daily", "mission"].some(function (k) { return p.has(k); })) return;
+        var root = document.documentElement;
+        root.classList.add("intro");
+        try {
+          if (localStorage.getItem("simtrain.save")) root.classList.add("intro-saved");
+          if (localStorage.getItem("simtrain.music.off") === "1") root.classList.add("intro-quiet");
+        } catch (e) {}
+      })();
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -16,9 +31,520 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <!-- The intro's wordmark, only its letters. -->
+    <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&text=CARNEGIE&display=swap" rel="stylesheet" />
     <title>Carnegie</title>
+    <style id="intro-critical">
+      /*
+       * The intro's first paint, inline so it shows before any script or stylesheet loads (and under the dev
+       * server, which adds the game's CSS from script). Beat 2, the saved game's details and the rest are in
+       * src/style.css under "Intro". Colours are the game's tokens, with their values as fallbacks.
+       */
+      #intro {
+        display: none;
+      }
+      html.intro,
+      html.intro body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #11171c;
+      }
+      html.intro {
+        --intro-inset: 5vmin;
+        --intro-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+      }
+      html.intro #game {
+        opacity: 0;
+        clip-path: inset(calc(var(--intro-inset) + 6px));
+      }
+      html.intro #intro {
+        display: block;
+        position: fixed;
+        inset: 0;
+        height: 100dvh;
+        z-index: 10;
+        overflow: hidden;
+        pointer-events: auto;
+        touch-action: none;
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-tap-highlight-color: transparent;
+        color: #e9eef2;
+        font: 13.5px/1.45 "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      /* The plate: the map's ground before the map, ruled in the isometric grid's directions. */
+      #intro-hatch {
+        position: absolute;
+        inset: calc(var(--intro-inset) + 6px);
+        background-color: #11171c;
+        background-image:
+          repeating-linear-gradient(153.43deg, rgba(255, 255, 255, 0.03) 0 1px, transparent 1px 32px),
+          repeating-linear-gradient(26.57deg, rgba(255, 255, 255, 0.03) 0 1px, transparent 1px 32px);
+      }
+      #intro-vignette {
+        position: absolute;
+        inset: 0;
+        /* Dark behind the title and under Begin and the caption, so they read over a busy town. */
+        background:
+          linear-gradient(to bottom, rgba(17, 23, 28, 0.8) 0, rgba(17, 23, 28, 0.55) 30%, transparent 50%),
+          linear-gradient(to top, rgba(17, 23, 28, 0.72) 0, transparent 30%),
+          radial-gradient(ellipse 75% 65% at 50% 55%, transparent 40%, rgba(17, 23, 28, 0.82) 100%);
+      }
+      /* Paper grain over the whole plate. */
+      #intro-vignette::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        opacity: 0.04;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+      }
+      /* The mount's two gold rules round the picture. */
+      #intro-frame {
+        position: absolute;
+        inset: var(--intro-inset);
+        border: 1px solid rgba(255, 212, 121, 0.35);
+        pointer-events: none;
+      }
+      #intro-frame::after {
+        content: "";
+        position: absolute;
+        inset: 5px;
+        border: 1px solid rgba(255, 212, 121, 0.18);
+      }
+      .intro-title {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 14vh;
+        max-width: 960px;
+        margin: 0 auto;
+        padding: 0 24px;
+        text-align: center;
+        transform-origin: 50% 0;
+        pointer-events: none;
+      }
+      .intro-dateline {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        margin: 0 0 22px;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1.4;
+        letter-spacing: 0.32em;
+        text-transform: uppercase;
+        color: rgba(255, 242, 196, 0.85);
+        text-shadow: 0 1px 8px rgba(0, 0, 0, 0.6);
+        animation: intro-fade 400ms 150ms both;
+      }
+      .intro-dateline::before,
+      .intro-dateline::after {
+        content: "";
+        flex: none;
+        width: 48px;
+        height: 1px;
+        background: currentColor;
+        opacity: 0.6;
+      }
+      /* Letter-spacing trails the last letter: as much again before the first keeps the line centred. */
+      .intro-dateline span {
+        padding-left: 0.32em;
+        transition: opacity 200ms;
+      }
+      .intro-date-saved,
+      html.intro-saved .intro-date-first {
+        display: none;
+      }
+      html.intro-saved .intro-date-saved {
+        display: inline;
+      }
+      .intro-mark {
+        margin: 0;
+        padding-left: 0.08em;
+        font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+        font-size: clamp(56px, 11vw, 132px);
+        font-weight: 700;
+        line-height: 1;
+        letter-spacing: 0.08em;
+        white-space: nowrap;
+        color: #f4f1ea;
+        text-shadow: 0 2px 24px rgba(0, 0, 0, 0.55);
+      }
+      .intro-mark span {
+        display: inline-block;
+        animation: intro-rise 500ms calc(300ms + var(--i) * 80ms) both var(--intro-ease);
+      }
+      .intro-rule {
+        width: min(420px, 60%);
+        height: 1px;
+        margin: 18px auto 16px;
+        background: rgba(255, 212, 121, 0.7);
+        animation: intro-draw 600ms 1300ms both var(--intro-ease);
+      }
+      .intro-tagline {
+        margin: 0;
+        font-size: clamp(15px, 1.6vw, 20px);
+        font-weight: 500;
+        line-height: 1.4;
+        text-shadow: 0 1px 12px rgba(0, 0, 0, 0.7);
+        animation: intro-fade 500ms 1700ms both;
+      }
+      .intro-begin {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: calc(var(--intro-inset) + 72px);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+        animation: intro-fade 400ms 2000ms both;
+      }
+      html.intro-saved .intro-begin {
+        display: none;
+      }
+      .intro-begin button {
+        min-width: 220px;
+        height: 52px;
+        padding: 0 32px;
+        border: 1px solid rgba(255, 212, 121, 0.55);
+        border-radius: 12px;
+        background: rgba(17, 23, 28, 0.62);
+        -webkit-backdrop-filter: blur(10px);
+        backdrop-filter: blur(10px);
+        color: #fff2c4;
+        font: 600 16px/1 "Inter", system-ui, sans-serif;
+        letter-spacing: 0.24em;
+        text-indent: 0.24em;
+        text-transform: uppercase;
+        cursor: pointer;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+        animation: intro-breathe 3s 2.4s ease-in-out infinite;
+      }
+      .intro-hint {
+        margin: 0;
+        font-size: 12px;
+        font-weight: 500;
+        color: #9aa8b4;
+        text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8);
+      }
+      .intro-keys,
+      html.intro-quiet .intro-hint {
+        display: none;
+      }
+      @media (pointer: fine) {
+        .intro-keys {
+          display: inline;
+        }
+      }
+      .intro-caption {
+        position: absolute;
+        left: calc(var(--intro-inset) + 22px);
+        bottom: calc(var(--intro-inset) + 18px);
+        max-width: calc(100% - 2 * var(--intro-inset) - 44px);
+        margin: 0;
+        font-size: 12px;
+        font-weight: 500;
+        color: #9aa8b4;
+        text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8);
+        animation: intro-fade 400ms 600ms both;
+      }
+      .intro-caption-text {
+        transition: opacity 300ms;
+      }
+      /* A saved game is read straight away: nothing is laid out. */
+      html.intro-saved #intro:not(.ready) .intro-caption {
+        visibility: hidden;
+      }
+      /* While the map is laid out: a gold hairline running under the caption. */
+      .intro-loader {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: -5px;
+        height: 1px;
+        overflow: hidden;
+      }
+      .intro-loader::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(to right, transparent, rgba(255, 212, 121, 0.8), transparent);
+        animation: intro-run 1.6s linear infinite;
+      }
+      /* The choices: hidden until beat 2, but a saved game's Continue and New game show from the first paint. */
+      .intro-choices {
+        display: none;
+        position: absolute;
+        left: 50%;
+        top: 74%;
+        width: min(360px, calc(100% - 32px));
+        transform: translate(-50%, -50%);
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+      }
+      html.intro-saved .intro-choices {
+        display: flex;
+      }
+      html.intro-saved .intro-choices [data-first],
+      html.intro:not(.intro-saved) .intro-choices [data-saved] {
+        display: none;
+      }
+      .intro-choices button {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        width: 100%;
+        min-height: 48px;
+        padding: 6px 20px;
+        border-radius: 12px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        background: rgba(18, 25, 31, 0.78);
+        -webkit-backdrop-filter: blur(14px) saturate(150%);
+        backdrop-filter: blur(14px) saturate(150%);
+        color: #e9eef2;
+        font: 600 15px/1.25 "Inter", system-ui, sans-serif;
+        cursor: pointer;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+      }
+      .intro-choices button.primary {
+        min-width: 280px;
+        min-height: 56px;
+        border-color: #6ea2ff;
+        background: #4f8dff;
+        color: #fff;
+        font-size: 17px;
+      }
+      .intro-sub {
+        font-size: 12px;
+        font-weight: 500;
+        opacity: 0.8;
+      }
+      .intro-sub:empty {
+        display: none;
+      }
+      .intro-choices button[aria-disabled="true"] {
+        opacity: 0.6;
+        cursor: default;
+      }
+      html.intro-saved .intro-choices > * {
+        animation: intro-up 400ms calc(1500ms + var(--n, 0) * 120ms) both var(--intro-ease);
+      }
+      .intro-credit {
+        display: none;
+      }
+      @keyframes intro-fade {
+        from {
+          opacity: 0;
+        }
+      }
+      @keyframes intro-rise {
+        from {
+          opacity: 0;
+          transform: translateY(0.25em);
+        }
+      }
+      @keyframes intro-draw {
+        from {
+          transform: scaleX(0);
+        }
+      }
+      @keyframes intro-up {
+        from {
+          opacity: 0;
+          transform: translateY(12px);
+        }
+      }
+      @keyframes intro-breathe {
+        50% {
+          opacity: 0.8;
+        }
+      }
+      @keyframes intro-run {
+        from {
+          transform: translateX(-100%);
+        }
+        to {
+          transform: translateX(100%);
+        }
+      }
+      /* Phones (the HUD's PHONE query): upright, then on their side. */
+      @media (max-width: 600px), (max-height: 500px) {
+        html.intro {
+          --intro-inset: 12px;
+        }
+        .intro-title {
+          top: calc(env(safe-area-inset-top) + 28px + var(--intro-inset));
+          padding: 0 16px;
+        }
+        .intro-dateline {
+          gap: 10px;
+          margin-bottom: 16px;
+          font-size: 11px;
+          letter-spacing: 0.24em;
+        }
+        .intro-dateline span {
+          padding-left: 0.24em;
+        }
+        .intro-dateline::before,
+        .intro-dateline::after {
+          width: 20px;
+        }
+        .intro-mark {
+          font-size: min(13.5vw, 112px);
+        }
+        .intro-rule {
+          margin: 14px auto 12px;
+        }
+        .intro-tagline {
+          max-width: 300px;
+          margin: 0 auto;
+          font-size: 15px;
+        }
+        .intro-begin {
+          left: 50%;
+          right: auto;
+          width: min(320px, calc(100% - 32px));
+          bottom: calc(env(safe-area-inset-bottom) + 36px);
+          transform: translateX(-50%);
+        }
+        .intro-begin button {
+          width: 100%;
+        }
+        .intro-caption {
+          left: calc(var(--intro-inset) + 16px);
+          bottom: calc(env(safe-area-inset-bottom) + 36px + 52px + 40px);
+          font-size: 11px;
+        }
+        .intro-choices {
+          top: auto;
+          bottom: calc(env(safe-area-inset-bottom) + 44px);
+          width: calc(100% - 32px);
+          transform: translateX(-50%);
+        }
+        .intro-choices button.primary {
+          min-width: 0;
+        }
+      }
+      @media (max-height: 500px) and (orientation: landscape) {
+        html.intro {
+          --intro-inset: 10px;
+        }
+        #intro-vignette {
+          background:
+            linear-gradient(to right, rgba(17, 23, 28, 0.85) 0, transparent 60%),
+            radial-gradient(ellipse 75% 65% at 60% 55%, transparent 40%, rgba(17, 23, 28, 0.7) 100%);
+        }
+        .intro-title {
+          right: auto;
+          top: calc(var(--intro-inset) + 18px);
+          left: calc(env(safe-area-inset-left) + var(--intro-inset) + 10px);
+          width: 46%;
+          padding: 0 0 0 12px;
+          text-align: left;
+          transform-origin: 0 0;
+        }
+        .intro-dateline {
+          justify-content: flex-start;
+          margin-bottom: 10px;
+        }
+        .intro-dateline::before {
+          display: none;
+        }
+        .intro-dateline span {
+          padding-left: 0;
+        }
+        .intro-mark {
+          font-size: min(16vh, 9vw);
+          padding-left: 0;
+        }
+        .intro-rule {
+          width: 60%;
+          margin: 12px 0 10px;
+          transform-origin: 0 50%;
+        }
+        .intro-tagline {
+          max-width: none;
+          margin: 0;
+          font-size: 14px;
+          white-space: nowrap;
+        }
+        .intro-begin {
+          left: calc(env(safe-area-inset-left) + var(--intro-inset) + 22px);
+          width: auto;
+          bottom: calc(var(--intro-inset) + 44px);
+          transform: none;
+          align-items: flex-start;
+        }
+        .intro-begin button {
+          width: auto;
+          height: 48px;
+        }
+        .intro-caption {
+          left: auto;
+          right: calc(env(safe-area-inset-right) + var(--intro-inset) + 16px);
+          bottom: calc(var(--intro-inset) + 14px);
+          text-align: right;
+        }
+        .intro-choices {
+          left: calc(env(safe-area-inset-left) + var(--intro-inset) + 22px);
+          bottom: calc(var(--intro-inset) + 40px);
+          width: min(440px, 52%);
+          flex-direction: row;
+          align-items: stretch;
+          transform: none;
+        }
+        .intro-choices button,
+        .intro-choices button.primary {
+          flex: 1;
+          min-width: 0;
+          min-height: 48px;
+          font-size: 15px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #intro *,
+        #intro *::before,
+        #intro *::after {
+          animation-duration: 300ms !important;
+          animation-delay: 0ms !important;
+          animation-iteration-count: 1 !important;
+        }
+      }
+    </style>
   </head>
   <body>
+    <!-- The intro (src/ui/intro.ts): a poster over a running map, shown on opening the page with no link to a game. -->
+    <div id="intro">
+      <div id="intro-hatch"></div>
+      <div id="intro-vignette"></div>
+      <div id="intro-frame"></div>
+      <div class="intro-title">
+        <p class="intro-dateline"><span class="intro-date-first">A railroad game · 1830 – 1910</span><span class="intro-date-saved">Welcome back</span></p>
+        <h1 class="intro-mark" aria-label="Carnegie"><span aria-hidden="true" style="--i: 0">C</span><span aria-hidden="true" style="--i: 1">A</span><span aria-hidden="true" style="--i: 2">R</span><span aria-hidden="true" style="--i: 3">N</span><span aria-hidden="true" style="--i: 4">E</span><span aria-hidden="true" style="--i: 5">G</span><span aria-hidden="true" style="--i: 6">I</span><span aria-hidden="true" style="--i: 7">E</span></h1>
+        <div class="intro-rule"></div>
+        <p class="intro-tagline">Build the railroad that builds the towns.</p>
+      </div>
+      <div class="intro-begin">
+        <button type="button" class="intro-begin-button">Begin</button>
+        <p class="intro-hint">♪ with music<span class="intro-keys"> · or press any key</span></p>
+      </div>
+      <div class="intro-choices">
+        <button type="button" class="primary intro-play" data-first style="--n: 0"><span class="intro-label">Play</span><span class="intro-sub"></span></button>
+        <button type="button" class="primary intro-continue" data-saved aria-disabled="true" style="--n: 0"><span class="intro-label">Continue</span><span class="intro-sub">…</span></button>
+        <button type="button" class="intro-more" data-first style="--n: 1"><span class="intro-label">More ways to play</span></button>
+        <button type="button" class="intro-new" data-saved aria-disabled="true" style="--n: 1"><span class="intro-label">New game</span></button>
+        <p class="intro-problem" hidden style="--n: 2"></p>
+      </div>
+      <p class="intro-caption"><span class="intro-caption-text">Laying out the railroad…</span><span class="intro-loader"></span></p>
+      <div class="intro-credit"><span class="intro-track"></span><button type="button" class="intro-music">Music off</button></div>
+    </div>
     <div id="game"></div>
     <div id="hud"></div>
     <script type="module" src="/src/main.ts"></script>

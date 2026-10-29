@@ -7,7 +7,8 @@ import { FACTORY_SIZE } from "./sim/industry";
 import { RUN_YEARS } from "./sim/cards";
 import { createRun } from "./sim/run";
 import type { World } from "./sim/world";
-import { serializeWorld } from "./sim/save";
+import { deserializeWorld, serializeWorld } from "./sim/save";
+import { INTRO_SEEDS, createIntroWorld } from "./sim/intro";
 import { Controller, type UiState } from "./ui/controller";
 import { formatMoney } from "./ui/format";
 import { Hud } from "./ui/hud";
@@ -20,7 +21,8 @@ import { mapSalt } from "./sim/requests";
 import { DEFAULT_START_YEAR, DEVELOPED_START_YEAR, MINUTES_PER_DAY } from "./sim/time";
 import { telemetry } from "./telemetry/client";
 import { dailySeed, utcDay } from "./leaderboard/shared";
-import { dailyEntry } from "./ui/progress";
+import { dailyEntry, startQuery } from "./ui/progress";
+import { INTRO_SCENERY_TIME, Intro } from "./ui/intro";
 import "./style.css";
 
 /** Fixed simulation step in game minutes; keeps a train from skipping a tile in one step. */
@@ -30,6 +32,13 @@ const MINUTES_PER_SECOND = 2;
 /** Cap on catch-up work after a stalled frame (tab in background, debugger pause). */
 const MAX_STEPS_PER_FRAME = 400;
 const AUTOSAVE_MS = 30_000;
+/** How long the intro's map may take in its worker before it is built here instead. */
+const INTRO_WORKER_MS = 20_000;
+/**
+ * Game speed behind the intro. Its camera rides along with the trains, so the land goes by at their
+ * speed: at 2× about 130 screen pixels a second, an easy pan, where 4× is a rush.
+ */
+const INTRO_SPEED = 2;
 
 function randomSeed(): number {
   return Math.floor(Math.random() * 1_000_000);
@@ -60,7 +69,7 @@ function islandAware<T extends { world: World }>(
   }
 }
 
-/** How this page's game came about, for the play statistics: "menu" is the start menu with no saved game. */
+/** How this page's game came about, for the play statistics: "menu" is the start menu (the intro) with no saved game. */
 type StartKind = "new" | "resumed" | "campaign" | "mission" | "run" | "daily" | "showcase" | "showcase-developed" | "menu";
 
 /** The start menu, shown when the page opens without a link to a particular game. */
@@ -71,7 +80,22 @@ interface StartMenu {
   problem: string | null;
 }
 
-function startingWorld(): { world: World; fresh: boolean; notice: string | null; kind: StartKind; seed: number | null; menu: StartMenu | null } {
+interface Started {
+  world: World;
+  fresh: boolean;
+  notice: string | null;
+  kind: StartKind;
+  seed: number | null;
+  menu: StartMenu | null;
+  /** The world is the intro's scenery (see src/sim/intro.ts). */
+  intro: boolean;
+}
+
+/**
+ * The game a link or the saved game starts, or, with neither (or a save that can't be read), the
+ * reason the save couldn't be read: the intro's scenery is then built, off the main thread (see introWorld).
+ */
+function startingWorld(): Started | { problem: string | null } {
   const params = new URLSearchParams(location.search);
   const seedParam = params.get("seed");
   const seed = seedParam !== null && Number.isFinite(Number(seedParam)) ? Number(seedParam) : randomSeed();
@@ -82,14 +106,14 @@ function startingWorld(): { world: World; fresh: boolean; notice: string | null;
   if (Number.isInteger(campaignParam) && campaignParam >= 1 && campaignParam <= CAMPAIGN.length) {
     history.replaceState(null, "", location.pathname);
     const level = CAMPAIGN[campaignParam - 1]!;
-    return { world: createCampaignLevel(campaignParam - 1), fresh: true, notice: `Map ${campaignParam}: ${level.name}. ${level.blurb}`, kind: "campaign", seed: null, menu: null };
+    return { world: createCampaignLevel(campaignParam - 1), fresh: true, notice: `Map ${campaignParam}: ${level.name}. ${level.blurb}`, kind: "campaign", seed: null, menu: null, intro: false };
   }
   // ?mission=steel: a mission, one map that teaches one thing.
   const missionParam = params.get("mission");
   if (missionParam !== null && (MISSION_IDS as readonly string[]).includes(missionParam)) {
     history.replaceState(null, "", location.pathname);
     const id = missionParam as MissionId;
-    return { world: createMission(id), fresh: true, notice: null, kind: "mission", seed: null, menu: null };
+    return { world: createMission(id), fresh: true, notice: null, kind: "mission", seed: null, menu: null, intro: false };
   }
   // ?daily: today's daily run, the same map and cards for everyone (UTC days).
   if (params.has("daily")) {
@@ -102,12 +126,13 @@ function startingWorld(): { world: World; fresh: boolean; notice: string | null;
       kind: "daily",
       seed: dailySeed(day),
       menu: null,
+      intro: false,
     };
   }
   // ?run&seed=N: a five-year run on that map, with a card to pick at the start and after each year; &heat=N for a harder one.
   if (params.has("run")) {
     history.replaceState(null, "", location.pathname);
-    return { world: createRun(seed, { heat: Number(params.get("heat") ?? 0) }), fresh: false, notice: `A ${RUN_YEARS}-year run: pick your first card.`, kind: "run", seed, menu: null };
+    return { world: createRun(seed, { heat: Number(params.get("heat") ?? 0) }), fresh: false, notice: `A ${RUN_YEARS}-year run: pick your first card.`, kind: "run", seed, menu: null, intro: false };
   }
   if (params.has("showcase")) {
     history.replaceState(null, "", location.pathname);
@@ -129,6 +154,7 @@ function startingWorld(): { world: World; fresh: boolean; notice: string | null;
       kind: developed ? "showcase-developed" : "showcase",
       seed,
       menu: null,
+      intro: false,
       notice: developed
         ? `Showcase: the towns have grown up round their stations, joined by rail for passengers and freight from the factories${missed}. ${money}; press 8× to watch them keep growing.${split}${islandNotice}`
         : `Showcase: the towns are joined by rail and freight trains bring them materials from the factories${missed}. ${money}; press 8× to watch the towns grow.${split}${islandNotice}`,
@@ -143,21 +169,93 @@ function startingWorld(): { world: World; fresh: boolean; notice: string | null;
     const rival = params.get("rival") !== "off";
     const { world, islandNotice } = islandAware((config) => ({ world: createScenario(seed, config) }), islands, { ...MAP_SIZES[size], startYear, rival });
     const sized = size === "normal" ? "" : ` A ${size} map: ${world.towns.length} towns.`;
-    return { world, fresh: true, notice: (sized + islandNotice).trim() || null, kind: "new", seed, menu: null };
+    return { world, fresh: true, notice: (sized + islandNotice).trim() || null, kind: "new", seed, menu: null, intro: false };
   }
-  // No link to a particular game: the start menu, over the saved game if there is one, else over a map
-  // to look at that is never saved.
+  // No link to a particular game: the intro (or the start menu without it), over the saved game if there
+  // is one, else over a map to look at that is never saved.
   const saved = loadFromBrowser();
-  if (saved?.ok) return { world: saved.value, fresh: false, notice: null, kind: "resumed", seed: null, menu: { saved: true, problem: null } };
-  const problem = saved ? `Your saved game couldn't be opened (${saved.reason}), so start a new one.` : null;
-  const backdrop = randomSeed();
-  return { world: createScenario(backdrop), fresh: false, notice: null, kind: "menu", seed: backdrop, menu: { saved: false, problem } };
+  if (saved?.ok) return { world: saved.value, fresh: false, notice: null, kind: "resumed", seed: null, menu: { saved: true, problem: null }, intro: false };
+  return { problem: saved ? `Your saved game couldn't be opened (${saved.reason}), so start a new one.` : null };
+}
+
+/**
+ * The intro's scenery for `seed`, built in a worker so the poster keeps moving meanwhile; here on the
+ * main thread if the worker can't be made, fails or takes too long; and if even that fails, a plain map.
+ */
+async function introWorld(seed: number): Promise<World> {
+  performance.mark("intro-world");
+  const built = await new Promise<World | null>((resolve) => {
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL("./sim/intro.worker.ts", import.meta.url), { type: "module" });
+    } catch {
+      resolve(null);
+      return;
+    }
+    const done = (world: World | null) => {
+      clearTimeout(timer);
+      worker.terminate();
+      resolve(world);
+    };
+    const timer = setTimeout(() => done(null), INTRO_WORKER_MS);
+    worker.onmessage = ({ data }: MessageEvent<unknown>) => {
+      const result = deserializeWorld(data);
+      done(result.ok ? result.value : null);
+    };
+    worker.onerror = () => done(null);
+    worker.postMessage(seed);
+  });
+  if (built) {
+    performance.measure("intro world (worker)", "intro-world");
+    return built;
+  }
+  // Let the poster paint before the main thread is busy for a few seconds.
+  await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+  performance.mark("intro-world-here");
+  try {
+    return createIntroWorld(seed);
+  } catch {
+    return createScenario(randomSeed());
+  } finally {
+    performance.measure("intro world (main thread)", "intro-world-here");
+  }
 }
 
 // &cheat=money on a link to a new game: the Unlimited money cheat. Read before startingWorld() tidies the address.
 const startParams = new URLSearchParams(location.search);
 const cheat = startParams.get("cheat") === "money";
-const started = startingWorld();
+const linked = startingWorld();
+/** Set while leaving the page on purpose, so the outgoing game does not overwrite what replaces it. */
+let leaving = false;
+/** Starts the game `query` links to, asking first when `replacing` a game: the intro's Play and the New game dialog's Start. */
+const start = (query: string, replacing = true) => {
+  if (replacing && !confirm("Start this scenario? The current game will be replaced.")) return;
+  leaving = true;
+  intro?.leaving();
+  location.search = query;
+};
+// Made before the intro's map is awaited, so the first tap or key press (the intro's Begin) starts the music.
+const sound = new Sound();
+// The intro, on the page's static markup, from before the map is ready: on opening the page with no link
+// to a game. Without its markup (it is in index.html), the start menu stands in, as before it.
+const menuStart = "problem" in linked || linked.menu !== null;
+const intro = menuStart && document.getElementById("intro") ? new Intro({ saved: !("problem" in linked), sound, play: () => start(startQuery(), false) }) : null;
+if (!intro) document.documentElement.classList.remove("intro", "intro-saved", "intro-quiet");
+// Say what is playing as each track starts; while the intro is up, its credit says it instead.
+sound.onTrack = (track) => (intro?.active ? intro.credit(track) : controller.say(`♪ ${track.title} · ${ARTIST}`));
+let started: Started;
+if ("problem" in linked) {
+  const scenery = intro ? INTRO_SEEDS[Math.floor(Math.random() * INTRO_SEEDS.length)]! : randomSeed();
+  started = {
+    world: intro ? await introWorld(scenery) : createScenario(scenery),
+    fresh: false,
+    notice: null,
+    kind: "menu",
+    seed: scenery,
+    menu: { saved: false, problem: linked.problem },
+    intro: intro !== null,
+  };
+} else started = linked;
 const { world, fresh, kind, seed, menu } = started;
 // A new game's link, so Restart this map can follow it again once startingWorld() has tidied the address.
 if (kind === "new") rememberStart(`?${startParams}`, world);
@@ -175,6 +273,7 @@ const playState = () => ({
   stations: playerStations(world).length,
   speed: ui.speed,
   paused: ui.paused,
+  intro: intro?.active ? intro.stage : null,
 });
 telemetry.start(playState);
 telemetry.track("session_start", {
@@ -197,10 +296,14 @@ telemetry.track("session_start", {
   ref: telemetry.source.ref,
   via: telemetry.source.via,
   referrer: telemetry.source.referrer,
+  intro: intro !== null,
 });
 
 const app = new Application();
-await app.init({ resizeTo: window, background: "#1a2229", antialias: true, autoDensity: true, resolution: devicePixelRatio });
+// Under the intro a phone's screen is drawn at no more than 1.5 times its CSS pixels, to keep the moving
+// picture smooth: a game reloads before it is played (only Continue keeps it, until the next visit).
+const resolution = intro && matchMedia("(pointer: coarse)").matches ? Math.min(devicePixelRatio, 1.5) : devicePixelRatio;
+await app.init({ resizeTo: window, background: "#1a2229", antialias: true, autoDensity: true, resolution });
 document.getElementById("game")!.append(app.canvas);
 
 // Safari zooms the whole page on a pinch unless told not to; the game does its own zooming.
@@ -219,8 +322,10 @@ const ui: UiState = {
   trackMode: "track",
   pendingLoop: null,
   businessKind: "shop",
-  speed: 1,
-  paused: false,
+  // The scenery runs lively; set here, so no speed_change is sent for it.
+  speed: started.intro ? INTRO_SPEED : 1,
+  // A saved game waits behind the intro until it is continued.
+  paused: intro !== null && menu?.saved === true,
   selection: null,
   message: null,
   hint: null,
@@ -235,23 +340,18 @@ try {
 } catch {
   // Storage blocked: night shading and seasons stay on.
 }
+// The scenery has a look of its own, whatever the settings say.
+if (started.intro) renderer.scenery = { time: INTRO_SCENERY_TIME };
 app.stage.addChild(renderer.camera);
-const controller = new Controller(world, renderer, ui, app.canvas, new Sound());
-// Say what is playing as each track starts.
-controller.sound.onTrack = (track) => controller.say(`♪ ${track.title} · ${ARTIST}`);
+const controller = new Controller(world, renderer, ui, app.canvas, sound);
 // Start looking at what the goal is about: the works and mines on a goal of making steel, or the towns.
 const focus = world.goal?.steel
   ? world.factories.filter((f) => ["steelWorks", "colliery", "coalMine", "ironMine"].includes(f.kind)).map((f) => ({ x: f.x + FACTORY_SIZE / 2, y: f.y + FACTORY_SIZE / 2 }))
   : world.towns.length > 0
     ? world.towns
     : [{ x: world.width / 2, y: world.height / 2 }];
-controller.centerOn(
-  focus.reduce((sum, t) => sum + t.x, 0) / focus.length,
-  focus.reduce((sum, t) => sum + t.y, 0) / focus.length,
-);
-
-/** Set while leaving the page on purpose, so the outgoing game does not overwrite what replaces it. */
-let leaving = false;
+const focusPoint = { x: focus.reduce((sum, t) => sum + t.x, 0) / focus.length, y: focus.reduce((sum, t) => sum + t.y, 0) / focus.length };
+controller.centerOn(focusPoint.x, focusPoint.y);
 
 function autosave(): void {
   // The map behind the start menu when there's no saved game is only scenery: never saved over nothing.
@@ -292,6 +392,7 @@ const hud = new Hud(world, ui, controller, {
         return;
       }
       leaving = true;
+      intro?.leaving();
       location.reload();
     });
   },
@@ -341,11 +442,7 @@ const hud = new Hud(world, ui, controller, {
     return renderer.seasons;
   },
   seasons: () => renderer.seasons,
-  start: (query, replacing = true) => {
-    if (replacing && !confirm("Start this scenario? The current game will be replaced.")) return;
-    leaving = true;
-    location.search = query;
-  },
+  start,
   restart: (ask) => {
     const query = restartQuery(world);
     if (query === null || (ask && !confirm("Restart this map from the beginning? Everything you've done on it will be lost."))) return;
@@ -354,7 +451,16 @@ const hud = new Hud(world, ui, controller, {
   },
 }, document.getElementById("hud")!);
 if (notice) controller.say(notice);
-if (menu) hud.showStartMenu(menu.saved, menu.problem);
+if (intro && menu) {
+  intro.attach(world, renderer, controller, hud, ui, {
+    problem: menu.problem,
+    focus: focusPoint,
+    onContinue: () => {
+      ui.paused = false;
+      controller.say("Welcome back");
+    },
+  });
+} else if (menu) hud.showStartMenu(menu.saved, menu.problem);
 if (fresh) hud.startTour();
 // Persist straight away: a fresh ?seed game must replace the old save before any refresh can resume it.
 autosave();
@@ -369,6 +475,8 @@ let pending = 0;
 app.ticker.add((ticker) => {
   const seconds = ticker.deltaMS / 1000;
   controller.update(seconds);
+  // The intro's camera, after the controller's own keyboard panning so nothing moves it back.
+  intro?.frame(seconds);
   if (!ui.paused) {
     pending += seconds * MINUTES_PER_SECOND * ui.speed;
     let steps = 0;
@@ -380,7 +488,8 @@ app.ticker.add((ticker) => {
     if (steps === MAX_STEPS_PER_FRAME) pending = 0;
   }
   renderer.render(controller.overlay());
-  hud.update();
+  // Nothing of the game's (year reports, offers, messages) comes up over the intro.
+  if (!intro?.active) hud.update();
 });
 
 if (import.meta.env.DEV) Object.assign(window, { world, renderer, controller, ui });

@@ -8,6 +8,7 @@ import { z } from "zod";
 import { CAMPAIGN } from "../sim/campaign";
 import { MAX_HEAT } from "../sim/cards";
 import { DAY, type ScoreReply } from "../leaderboard/shared";
+import { scenarioQuery } from "./scenario";
 
 const KEY = "simtrain.campaign";
 const RUNS_KEY = "simtrain.runs";
@@ -45,6 +46,16 @@ export function levelOpen(level: number, progress = campaignProgress()): boolean
 export function nextLevel(progress = campaignProgress()): number {
   const i = CAMPAIGN.findIndex((_, n) => progress[n] === undefined);
   return i === -1 ? CAMPAIGN.length - 1 : i;
+}
+
+/**
+ * The game opening the page offers first, as a link: the steel mission once it is open, else the
+ * campaign's next map, as the New game dialog's Start begins with nothing else picked. The intro's Play.
+ */
+export function startQuery(progress = campaignProgress()): string {
+  return levelOpen(CAMPAIGN.length, progress)
+    ? scenarioQuery({ mode: "mission", seed: null, money: "free" }, () => 0)
+    : scenarioQuery({ mode: "campaign", seed: null, money: "free", level: nextLevel(progress) }, () => 0);
 }
 
 export function starText(stars: number): string {
