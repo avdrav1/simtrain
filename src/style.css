@@ -3313,8 +3313,9 @@ html.intro #game {
   opacity: 0;
 }
 
-/* The music credit and its switch, bottom right in beat 2. */
-#intro.begun .intro-credit {
+/* The music credit and its switch, bottom right in beat 2, and on the poster once the music plays there. */
+#intro.begun .intro-credit,
+html.intro-playing #intro .intro-credit {
   position: absolute;
   right: 24px;
   bottom: 20px;
@@ -3371,7 +3372,8 @@ html.intro #hud.phone .modal-actions {
     transform: translateY(calc(-12px - var(--intro-inset))) scale(0.8);
   }
 
-  #intro.begun .intro-credit {
+  #intro.begun .intro-credit,
+html.intro-playing #intro .intro-credit {
     left: 16px;
     right: 16px;
     bottom: calc(env(safe-area-inset-bottom) + 10px);
@@ -3449,7 +3451,8 @@ html.intro #hud.phone .modal-actions {
     bottom: 14px;
   }
 
-  #intro.begun .intro-credit {
+  #intro.begun .intro-credit,
+html.intro-playing #intro .intro-credit {
     left: calc(env(safe-area-inset-left) + 22px);
     right: auto;
     bottom: 10px;

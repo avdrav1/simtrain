@@ -243,6 +243,8 @@ const intro = menuStart && document.getElementById("intro") ? new Intro({ saved:
 if (!intro) document.documentElement.classList.remove("intro", "intro-saved", "intro-quiet");
 // Say what is playing as each track starts; while the intro is up, its credit says it instead.
 sound.onTrack = (track) => (intro?.active ? intro.credit(track) : controller.say(`♪ ${track.title} · ${ARTIST}`));
+// Freight as the page opens, where the browser allows sound before a tap; else from the first tap.
+sound.tryStart();
 let started: Started;
 if ("problem" in linked) {
   const scenery = intro ? INTRO_SEEDS[Math.floor(Math.random() * INTRO_SEEDS.length)]! : randomSeed();

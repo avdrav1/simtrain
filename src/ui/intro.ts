@@ -609,11 +609,16 @@ export class Intro {
       this.sound.setMusic(!this.sound.music);
       this.showCredit();
     };
+    // Where the browser lets the page play before any tap, the credit and the switch show on the poster too.
+    this.sound.onPlaying = () => this.showCredit();
     this.showCredit();
 
     // Beat 1: a tap anywhere, or a key, begins.
     this.root.addEventListener("pointerdown", (e) => {
-      if (this.begunAt === null && !this.saved) this.begin((e.target as Element).closest(".intro-begin-button") ? "button" : "tap");
+      const target = e.target as Element;
+      // The music switch on the poster is the one tap that doesn't begin.
+      if (target.closest(".intro-credit")) return;
+      if (this.begunAt === null && !this.saved) this.begin(target.closest(".intro-begin-button") ? "button" : "tap");
     });
     this.root.querySelector<HTMLButtonElement>(".intro-begin-button")!.onclick = () => this.begin("button");
     // Keys stop here while the intro is up, so the game's shortcuts don't reach the map behind; Sound's own
@@ -787,13 +792,21 @@ export class Intro {
     }, ms / 2);
   }
 
-  /** The music credit and its switch: the track playing while the music is on, and Music off or Music on. */
+  /**
+   * The music credit and its switch: the track playing while the music is on, and Music off or Music on.
+   * In beat 1 they only show once the music is heard (`intro-playing`), in place of the "with music" hint.
+   */
   private showCredit(): void {
     const on = this.sound.music;
     this.el.track.textContent = on && this.trackTitle ? `♪ ${this.trackTitle} · ${ARTIST}` : "";
     this.el.music.textContent = on ? "Music off" : "Music on";
     this.html.classList.toggle("intro-quiet", !on);
+    this.html.classList.toggle("intro-playing", this.sound.playing || (!on && this.heard));
+    if (this.sound.playing) this.heard = true;
   }
+
+  /** Whether the music has been heard on the poster: switched off there, the switch stays to turn it back on. */
+  private heard = false;
 
   /** More ways to play (or New game with a save): the New game dialog, with Back to return here. */
   private openDialog(): void {
@@ -839,7 +852,7 @@ export class Intro {
     this.done = true;
     const end = () => {
       this.root.hidden = true;
-      this.html.classList.remove("intro", "intro-saved", "intro-quiet");
+      this.html.classList.remove("intro", "intro-saved", "intro-quiet", "intro-playing");
     };
     if (!fade) return end();
     this.root.classList.add("leaving");

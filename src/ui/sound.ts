@@ -81,6 +81,10 @@ export class Sound {
   private queue: string[] = [];
   /** Told the title whenever a track starts, so the game can say what is playing. */
   onTrack: ((track: Track) => void) | null = null;
+  /** Told whenever the music starts or stops being heard, so the intro can show its credit and switch. */
+  onPlaying: (() => void) | null = null;
+  /** The track cued and not yet announced: it is named once it is actually heard. */
+  private toAnnounce: Track | null = null;
 
   constructor() {
     this.muted = readMuted();
@@ -90,6 +94,20 @@ export class Sound {
     // No music from a tab in the background.
     document.addEventListener("visibilitychange", () => this.syncMusic());
     addEventListener("pagehide", () => this.remember());
+  }
+
+  /** Whether the music is being heard right now. */
+  get playing(): boolean {
+    return this.track !== null && !this.track.paused && this.ctx?.state === "running";
+  }
+
+  /**
+   * Tries to start the music as the page opens, before any tap. Browsers allow that on a site the
+   * player has used before (Chrome) and refuse it on a first visit and on iOS; refused, the first tap,
+   * click or key press starts it instead, as ever.
+   */
+  tryStart(): void {
+    this.unlock();
   }
 
   setMuted(muted: boolean): void {
@@ -122,6 +140,15 @@ export class Sound {
     if (!this.track || !this.musicGain) {
       const track = new Audio();
       track.addEventListener("ended", () => this.advance());
+      track.addEventListener("playing", () => {
+        if (this.toAnnounce) {
+          const started = this.toAnnounce;
+          this.toAnnounce = null;
+          this.onTrack?.(started);
+        }
+        this.onPlaying?.();
+      });
+      track.addEventListener("pause", () => this.onPlaying?.());
       // Through the audio context, not the element's own volume, which iOS ignores.
       const gain = ctx.createGain();
       ctx.createMediaElementSource(track).connect(gain).connect(ctx.destination);
@@ -138,12 +165,21 @@ export class Sound {
       this.cue(at);
     }
     if (!this.track.paused) return;
-    const now = ctx.currentTime;
-    this.musicGain.gain.cancelScheduledValues(now);
-    this.musicGain.gain.setValueAtTime(0, now);
-    this.musicGain.gain.linearRampToValueAtTime(MUSIC_VOLUME, now + MUSIC_FADE_S);
-    // Refused without a tap (a tab coming back into view on iOS); the next tap tries again.
-    this.track.play().catch(() => {});
+    const track = this.track;
+    const gain = this.musicGain;
+    const start = () => {
+      if (this.ctx !== ctx || this.track !== track || !this.music || document.visibilityState !== "visible") return;
+      const now = ctx.currentTime;
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setValueAtTime(0, now);
+      gain.gain.linearRampToValueAtTime(MUSIC_VOLUME, now + MUSIC_FADE_S);
+      // Refused without a tap (a first visit, or a tab coming back into view on iOS); the next tap tries again.
+      track.play().catch(() => {});
+    };
+    // The track plays through the context, so not before the context runs: a page that may not yet make
+    // sound would otherwise play it silently, and the tap that allows sound would join the track partway.
+    if (ctx.state === "running") start();
+    else void ctx.resume().then(start, () => {});
   }
 
   /** Loads the track at the head of the queue, from `at` seconds in, filling the queue with a fresh shuffle if it has run out. */
@@ -160,7 +196,7 @@ export class Sound {
     const track = this.track!;
     track.src = `/music/${file}.m4a`;
     if (at > 0) track.currentTime = at;
-    this.onTrack?.(TRACKS.find((t) => t.file === file)!);
+    this.toAnnounce = TRACKS.find((t) => t.file === file)!;
     this.remember();
   }
 
