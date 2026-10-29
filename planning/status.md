@@ -19,7 +19,7 @@ States: **in progress** (branch being worked) · **on next** (merged into `next`
 | — | `hints` | shipped 2026-10-27 | Compact, dismissable hints (not a backlog item): shorter tool hints in a narrower strip with a × that hides that tool's hints (refusals still show), a Tool hints switch in Settings, and messages in the corner smaller and dismissed by a tap. |
 | — | `intro` | shipped 2026-10-29 | An intro screen: a railway poster over a living map with Freight, Play in one click. |
 | — | `depot-label` | shipped 2026-10-29 | Intro fix: over a saved game the names, badges and takings stay off the map until Continue, so the title covers none of them (the player saw "Main Line Depot" under the tagline). |
-| — | `autoplay` | in progress | Freight plays as the page opens where the browser allows sound before a tap (Chrome on a site used before), on the intro poster with its credit and Music switch, and in a game; elsewhere from the first tap as before. Tracks are announced only once heard. |
+| — | `autoplay` | shipped 2026-10-29 | Freight plays as the page opens where the browser allows sound before a tap (Chrome on a site used before), on the intro poster with its credit and Music switch, and in a game; elsewhere from the first tap as before. Tracks are announced only once heard. |
 | C-02 | `steel-buyers` | shipped 2026-10-23 | Works and yard panels list metal buyers with reach badges; selecting highlights them on the map. |
 | C-03 | `funds-warning` | shipped 2026-10-23 | Low-funds toast (under 2 days of bills) and an In the red card, each naming the biggest cost. |
 | C-04 | `status-icons` | shipped 2026-10-23 | Map badges for towns, stations and industry with a one-line cause; rider tooltips. |
