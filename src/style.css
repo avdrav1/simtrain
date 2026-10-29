@@ -3260,13 +3260,18 @@ html.intro #game {
   outline-offset: 2px;
 }
 
+/* On glass, so it reads over the map. */
 .intro-problem {
   margin: 2px 0 0;
   max-width: 360px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
   font-size: 12px;
   text-align: center;
   color: var(--text-dim);
-  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8);
 }
 
 .intro-caption {
