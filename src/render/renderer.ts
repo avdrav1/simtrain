@@ -232,8 +232,11 @@ export class Renderer {
   nightShading = true;
   /** Whether the land changes through the year; Settings turns it off, leaving it summer. */
   seasons = true;
-  /** The intro's scenery: a fixed look (game time for season and light) and no UI on the map. Null in a game. */
-  scenery: { time: number } | null = null;
+  /**
+   * The intro's scenery: no names, status badges or takings over the map, and a fixed look (game time for
+   * season and light), or with `time` null the game's own (the intro over a saved game). Null in a game.
+   */
+  scenery: { time: number | null } | null = null;
   /** The season the static layers were last drawn for. */
   private season: Season = seasonAt(0, false);
   /** Stockpiled materials; redrawn every frame because stock changes without World.version moving. */
@@ -390,7 +393,7 @@ export class Renderer {
 
   render(overlay: Overlay): void {
     const scenery = this.scenery;
-    const season = scenery ? seasonAt(scenery.time, true) : seasonAt(this.world.time, this.seasons);
+    const season = scenery?.time != null ? seasonAt(scenery.time, true) : seasonAt(this.world.time, this.seasons);
     if (season.month !== this.season.month) {
       // A new month: the ground and everything on it take its colours.
       this.season = season;
@@ -454,7 +457,7 @@ export class Renderer {
    * stay as they are, so they can be read at night.
    */
   private drawSky(): void {
-    if (this.scenery) this.shadeFor(daylight(minuteOfDay(this.scenery.time)));
+    if (this.scenery?.time != null) this.shadeFor(daylight(minuteOfDay(this.scenery.time)));
     else this.shadeFor(this.nightShading ? daylight(minuteOfDay(this.world.time)) : 1);
   }
 

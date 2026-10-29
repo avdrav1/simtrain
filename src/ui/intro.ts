@@ -827,6 +827,7 @@ export class Intro {
               this.dialog = false;
               this.click("continue");
               this.dismiss(false);
+              scene.onContinue();
             },
           }
         : {}),

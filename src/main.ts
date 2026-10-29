@@ -340,8 +340,10 @@ try {
 } catch {
   // Storage blocked: night shading and seasons stay on.
 }
-// The scenery has a look of its own, whatever the settings say.
+// The scenery has a look of its own, whatever the settings say; a saved game under the intro keeps its own
+// light and season, with the names and badges off the map until it is continued, so the title covers none.
 if (started.intro) renderer.scenery = { time: INTRO_SCENERY_TIME };
+else if (intro) renderer.scenery = { time: null };
 app.stage.addChild(renderer.camera);
 const controller = new Controller(world, renderer, ui, app.canvas, sound);
 // Start looking at what the goal is about: the works and mines on a goal of making steel, or the towns.
@@ -456,6 +458,7 @@ if (intro && menu) {
     problem: menu.problem,
     focus: focusPoint,
     onContinue: () => {
+      renderer.scenery = null;
       ui.paused = false;
       controller.say("Welcome back");
     },
