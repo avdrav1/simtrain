@@ -12,8 +12,8 @@ describe("the intro's scenery", () => {
   it.each(INTRO_SEEDS.map((seed) => [seed]))("on map %i is busy, and runs three days without a jam", (seed) => {
     const world = createIntroWorld(seed);
     const own = world.trains.filter((t) => !t.railway);
-    // Three passenger lines with two trains each, and a dozen freight trains or more.
-    expect(own.filter((t) => t.kind === "passenger").length).toBeGreaterThanOrEqual(6);
+    // Three long passenger lines and a short one or more, two trains each, and a dozen freight trains or more.
+    expect(own.filter((t) => t.kind === "passenger").length).toBeGreaterThanOrEqual(8);
     expect(own.filter((t) => t.kind === "freight").length).toBeGreaterThanOrEqual(12);
     for (const train of own) expect(train.stops.length).toBeGreaterThanOrEqual(2);
     // The intro's own jam watch (a train held 8 game hours, or two holding each other up 3) must never fire.

@@ -905,8 +905,29 @@ function dollars(amount: number): string {
   return `${amount < 0 ? "-" : ""}$${Math.abs(amount).toLocaleString("en-US")}`;
 }
 
-/** Builds buildFirstLine's line between towns `aId` and `bId` of `world`: two stations, the track between and a train. */
-function layFirstLine(world: World, aId: number, bId: number): Result<{ trainId: number; stationIds: [number, number] }> {
+/**
+ * A passenger line of its own between towns `aId` and `bId` of a showcase, as the intro's busy scenery
+ * (intro.ts) adds: two stations, track off all other track (bar one crossing of the main line), a
+ * train of `cars` cars, and a passing loop with a second train the other way. Tried on a scratch copy
+ * first; returns the world it was built on (the copy), or null and `world` is as it was.
+ */
+export function addShuttle(world: World, aId: number, bId: number, cars = SHOWCASE_CARS): World | null {
+  const copy = scratchCopy(world);
+  if (!copy.ok) return null;
+  try {
+    const laid = layFirstLine(copy.value, aId, bId, cars, true);
+    return laid.ok && addPassingLoop(copy.value, laid.value.trainId) ? copy.value : null;
+  } catch {
+    // A piece of the loop the rules refuse (a bridge, a tunnel).
+    return null;
+  }
+}
+
+/**
+ * Builds buildFirstLine's line between towns `aId` and `bId` of `world`: two stations, the track between and a train
+ * of `cars` cars. `separate`: the track keeps off all other track (see joinStations).
+ */
+function layFirstLine(world: World, aId: number, bId: number, cars = 1, separate = false): Result<{ trainId: number; stationIds: [number, number] }> {
   const a = world.towns.find((t) => t.id === aId)!;
   const b = world.towns.find((t) => t.id === bId)!;
   const side = sideOfMainLine(world, world.index(a.x, a.y));
@@ -922,9 +943,9 @@ function layFirstLine(world: World, aId: number, bId: number): Result<{ trainId:
     stations.push(placed.value);
   }
   const [first, second] = stations as [Station, Station];
-  const joined = joinStations(world, first, second, false);
+  const joined = joinStations(world, first, second, separate);
   if (!joined.ok) return joined;
-  const train = world.addTrain(first.id, 1);
+  const train = world.addTrain(first.id, cars);
   if (!train.ok) return train;
   const timetable = world.setTimetable(train.value.id, [
     { stationId: first.id, dwell: 0, departures: [] },

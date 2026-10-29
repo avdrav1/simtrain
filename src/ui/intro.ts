@@ -11,7 +11,7 @@
  * paused, and the choices are Continue and New game from the first paint.
  */
 
-import { toGrid, toScreen } from "../render/iso";
+import { TILE_H, TILE_W, toGrid, toScreen } from "../render/iso";
 import type { Renderer } from "../render/renderer";
 import { CAMPAIGN } from "../sim/campaign";
 import { JamWatch } from "../sim/intro";
@@ -68,7 +68,7 @@ export function railroadName(world: World): string {
   return towns.length === 1 ? `The ${towns[0]!.name} Railroad` : `The ${towns[0]!.name} & ${towns[1]!.name} Railroad`;
 }
 
-/** "12 towns · 6 passenger and 14 freight trains running": the scenery in a line, leaving out trains when there are none. */
+/** "12 towns · 8 passenger and 14 freight trains running": the scenery in a line, leaving out trains when there are none. */
 function trafficLine(world: World): string {
   const own = world.trains.filter((t) => !t.railway);
   const passenger = own.filter((t) => t.kind === "passenger").length;
@@ -77,6 +77,24 @@ function trafficLine(world: World): string {
   if (own.length === 0) return towns;
   const kinds = [...(passenger > 0 ? [`${passenger} passenger`] : []), ...(freight > 0 ? [`${freight} freight`] : [])].join(" and ");
   return `${towns} · ${kinds} ${own.length === 1 ? "train" : "trains"} running`;
+}
+
+/** Where a station is, in a word: its town or works, else its own name. */
+function placeOf(world: World, stationId: number): string | null {
+  const station = world.stations.get(stationId);
+  if (!station) return null;
+  if (station.townId !== null) return world.towns.find((t) => t.id === station.townId)?.name ?? station.name;
+  if (station.factoryId !== null) return world.factories.find((f) => f.id === station.factoryId)?.name ?? station.name;
+  return station.name;
+}
+
+/** "Passenger train to Riverton", "Freight train · coal to Ashford": the train the camera is with, so passenger and freight are told apart. */
+function trainLine(world: World, train: Train): string {
+  const stop = train.stops[train.stopIndex];
+  const to = stop ? placeOf(world, stop.stationId) : null;
+  const where = to ? ` to ${to}` : "";
+  if (train.kind === "passenger") return `Passenger train${where}`;
+  return train.cargoKind ? `Freight train · ${train.cargoKind}${where}` : `Freight train${where}`;
 }
 
 /**
@@ -101,6 +119,10 @@ export class IntroCamera {
   private follow: { id: number; since: number; pan: { from: { x: number; y: number }; seconds: number } | null } | null = null;
   /** Trains followed lately, so the camera moves on round the railway. */
   private readonly followed: number[] = [];
+  /** Real seconds the followed train has had no other in the picture round it. */
+  private alone = 0;
+  /** How far the camera leans from the followed train towards the trains round it, in pixels at scale 1. */
+  private lean = { x: 0, y: 0 };
   /** Real seconds since the camera began. */
   private elapsed = 0;
   private zoom: number;
@@ -158,7 +180,7 @@ export class IntroCamera {
       this.at = best * SAMPLE_PX;
     }
     this.view = this.ringPoint();
-    // The first train: the passenger train nearest the most populous town, already in the picture.
+    // The first train: a passenger train with company round it, near the most populous town.
     if (options.mode === "trains" && !options.still) {
       const first = this.nextTrain("freight");
       if (first) {
@@ -183,6 +205,18 @@ export class IntroCamera {
     this.raisedAt = since;
     if (this.options.still) return;
     this.glide = { from: this.zoom, to, since };
+  }
+
+  /** The camera was held still for `ms` (under the New game dialog): its glide and rise take up where they were. */
+  hold(ms: number): void {
+    if (this.glide) this.glide.since += ms;
+    if (this.raisedAt !== null) this.raisedAt += ms;
+  }
+
+  /** The train the camera is riding along with, if any. */
+  get following(): Train | null {
+    const id = this.follow?.id;
+    return id === undefined ? null : (this.world.trains.find((t) => t.id === id) ?? null);
   }
 
   /** The town the camera is within `tiles` of the centre of, if any. */
@@ -222,26 +256,37 @@ export class IntroCamera {
 
   /**
    * Rides along with the train being followed, a little behind it so it leads the picture and the
-   * picture doesn't jolt as it stops and starts. After a while, at its next stop, it moves on to the
-   * nearest train of the other kind that is under way, panning across to it.
+   * picture doesn't jolt as it stops and starts, and leaning towards the trains round it so as many
+   * are in view as can be. After a while, at its next stop, or sooner once it is out on its own, it
+   * moves on to a busier train of the other kind that is under way, panning across to it.
    */
   private followTrains(dt: number): void {
     const follow = this.follow!;
     let train = this.world.trains.find((t) => t.id === follow.id);
     const held = this.elapsed - follow.since;
     const stopped = train ? train.status !== "running" : true;
-    if (!train || train.status === "away" || held > FOLLOW_MOST_SECONDS || (held > FOLLOW_SECONDS && stopped)) {
+    const company = train ? this.company(train) : null;
+    this.alone = company && company.trains > 0 ? 0 : this.alone + dt;
+    const lonely = held > ALONE_LEAST_SECONDS && this.alone > ALONE_SECONDS;
+    if (!train || train.status === "away" || held > FOLLOW_MOST_SECONDS || (held > FOLLOW_SECONDS && stopped) || lonely) {
       const next = this.nextTrain(train?.kind ?? "freight");
       if (next && next.id !== train?.id) {
         const distance = Math.hypot(...pointDelta(trainPoint(this.world, next), this.view)) * this.zoom;
         this.follow = { id: next.id, since: this.elapsed, pan: { from: { ...this.view }, seconds: Math.min(PAN_MOST_SECONDS, Math.max(PAN_LEAST_SECONDS, distance / PAN_PX_PER_SECOND)) } };
         this.followed.push(next.id);
         if (this.followed.length > RECENT_TRAINS) this.followed.shift();
+        this.alone = 0;
         train = next;
       } else if (train) follow.since = this.elapsed;
     }
     if (!train) return;
-    const target = trainPoint(this.world, train);
+    // Part way towards the trains round it, eased so one coming into view doesn't jerk the picture.
+    const own = trainPoint(this.world, train);
+    const round = (train.id === follow.id ? company : null) ?? this.company(train);
+    const lean = round.trains > 0 ? { x: (round.middle.x - own.x) * LEAN, y: (round.middle.y - own.y) * LEAN } : { x: 0, y: 0 };
+    const settle = 1 - Math.exp(-dt / LEAN_SECONDS);
+    this.lean = { x: this.lean.x + (lean.x - this.lean.x) * settle, y: this.lean.y + (lean.y - this.lean.y) * settle };
+    const target = { x: own.x + this.lean.x, y: own.y + this.lean.y };
     const pan = this.follow!.pan;
     if (pan) {
       const k = Math.min(1, (this.elapsed - this.follow!.since) / pan.seconds);
@@ -256,22 +301,48 @@ export class IntroCamera {
     this.view = { x: this.view.x + (target.x - this.view.x) * pull, y: this.view.y + (target.y - this.view.y) * pull };
   }
 
-  /** The next train to follow: of the other kind than `kind` if one is under way, not followed lately, nearest the camera. */
+  /**
+   * The next train to follow: of the other kind than `kind` if one is under way, not followed lately,
+   * and of those the one with most else in the picture round it (other trains, a town), less a little for
+   * each screen's width of panning to get there.
+   */
   private nextTrain(kind: "passenger" | "freight"): Train | null {
-    const moving = this.world.trains.filter((t) => !t.railway && t.status === "running" && t.path.length > 0);
+    const own = this.world.trains.filter((t) => !t.railway && t.status !== "away" && t.path.length > 0);
+    const moving = own.filter((t) => t.status === "running");
     const fresh = moving.filter((t) => !this.followed.includes(t.id));
     const pool = [fresh.filter((t) => t.kind !== kind), fresh, moving].find((list) => list.length > 0) ?? [];
     const here = this.follow ? this.view : toScreen(this.biggestTown().x + 0.5, this.biggestTown().y + 0.5);
+    const w = this.canvas.clientWidth / (this.glide?.to ?? this.zoom);
     let best: Train | null = null;
-    let distance = Infinity;
+    let score = -Infinity;
     for (const train of pool) {
-      const d = Math.hypot(...pointDelta(trainPoint(this.world, train), here));
-      if (d < distance) {
-        distance = d;
+      const at = trainPoint(this.world, train);
+      const round = this.company(train);
+      const s = round.trains + (round.town ? 1 : 0) - Math.hypot(...pointDelta(at, here)) / w;
+      if (s > score) {
+        score = s;
         best = train;
       }
     }
     return best;
+  }
+
+  /**
+   * What is in the picture round `train`, about the middle of the screen at the zoom it will be seen
+   * at: how many other trains (and their middle), and whether a town.
+   */
+  private company(train: Train): { trains: number; middle: { x: number; y: number }; town: boolean } {
+    const zoom = this.glide?.to ?? this.zoom;
+    const w = (this.canvas.clientWidth / zoom) * 0.4;
+    const h = (this.canvas.clientHeight / zoom) * 0.35;
+    const at = trainPoint(this.world, train);
+    const near = (p: { x: number; y: number }) => Math.abs(p.x - at.x) < w && Math.abs(p.y - at.y) < h;
+    const others = this.world.trains
+      .filter((t) => t.id !== train.id && !t.railway && t.status !== "away" && t.path.length > 0)
+      .map((t) => trainPoint(this.world, t))
+      .filter(near);
+    const middle = others.length === 0 ? at : { x: others.reduce((s, p) => s + p.x, 0) / others.length, y: others.reduce((s, p) => s + p.y, 0) / others.length };
+    return { trains: others.length, middle, town: this.world.towns.some((t) => near(toScreen(t.x + 0.5, t.y + 0.5))) };
   }
 
   private biggestTown(): { x: number; y: number } {
@@ -303,9 +374,32 @@ export class IntroCamera {
     const phone = matchMedia(PHONE).matches;
     const raised = this.raisedAt === null ? 0 : smoothstep((performance.now() - this.raisedAt) / RAISE_MS);
     const [fx, fy] = phone && w > h ? [0.68, 0.55] : phone ? [0.5, 0.62 - 0.12 * raised] : [0.5, 0.58 - 0.09 * raised];
+    const view = this.inside(w, h, fx, fy);
     const cam = this.renderer.camera;
     cam.scale.set(this.zoom);
-    cam.position.set(w * fx - this.view.x * this.zoom, h * fy - this.view.y * this.zoom);
+    cam.position.set(w * fx - view.x * this.zoom, h * fy - view.y * this.zoom);
+  }
+
+  /**
+   * The camera's point moved as little as it takes for the whole screen to be over the map, so a train
+   * or town near the map's edge isn't shown beside the dark beyond it. In view space (the map's own
+   * diamond, turned to the screen) each half of the test is a range: the point is clamped into both.
+   */
+  private inside(w: number, h: number, fx: number, fy: number): { x: number; y: number } {
+    const size = Math.min(this.world.width, this.world.height);
+    const [hw, hh] = [TILE_W / 2, TILE_H / 2];
+    // The screen's edges from the point, in pixels at scale 1.
+    const left = (-fx * w) / this.zoom;
+    const right = ((1 - fx) * w) / this.zoom;
+    const top = (-fy * h) / this.zoom;
+    const bottom = ((1 - fy) * h) / this.zoom;
+    // u = 2 × the view's x, v = 2 × its y: each must stay within 0 and twice the map's size over the screen.
+    const clamp = (value: number, low: number, high: number) => (low > high ? (low + high) / 2 : Math.min(high, Math.max(low, value)));
+    const a = this.view.x / hw;
+    const b = this.view.y / hh;
+    const u = clamp(a + b, -(left / hw + top / hh), 2 * size - (right / hw + bottom / hh));
+    const v = clamp(b - a, -(top / hh - right / hw), 2 * size - (bottom / hh - left / hw));
+    return { x: ((u - v) / 2) * hw, y: ((u + v) / 2) * hh };
   }
 }
 
@@ -319,9 +413,21 @@ function pointDelta(a: { x: number; y: number }, b: { x: number; y: number }): [
   return [a.x - b.x, a.y - b.y];
 }
 
+/**
+ * The scenery's zoom in beat 1 and beat 2: out far enough for two or three lines to be in view at once,
+ * so there are several trains in the picture, not one crossing the fields. A phone's engines draw
+ * plainer at its zoom (below the renderer's 0.7), which is fine at that size.
+ */
+const ZOOM = { desktop: [0.72, 0.8], phone: [0.52, 0.58] } as const;
 /** Real seconds the camera stays with a train before moving on at its next stop, and at the most. */
 const FOLLOW_SECONDS = 12;
 const FOLLOW_MOST_SECONDS = 24;
+/** A train out on its own this long, once followed this long, is left for a busier one (real seconds). */
+const ALONE_SECONDS = 3;
+const ALONE_LEAST_SECONDS = 6;
+/** How far towards the middle of the trains round it the camera leans, and how quickly, as a time constant in real seconds. */
+const LEAN = 0.45;
+const LEAN_SECONDS = 2;
 /** How far behind its train the camera rides, as a time constant in real seconds. */
 const FOLLOW_LAG_SECONDS = 0.7;
 /** A pan across to the next train: about this many screen pixels a second, within these times. */
@@ -515,7 +621,12 @@ export class Intro {
     addEventListener(
       "keydown",
       (e) => {
-        if (this.done || this.dialog || e.key === "Tab") return;
+        if (this.done || e.key === "Tab") return;
+        if (this.dialog) {
+          // The dialog's own keys work as ever, but Space isn't the game's pause behind it: the map stays as it is.
+          if (e.key === " " && !(e.target instanceof Element && e.target.closest("input, textarea, select"))) e.stopPropagation();
+          return;
+        }
         e.stopPropagation();
         if (this.begunAt !== null || this.saved || IGNORED_KEYS.has(e.key)) return;
         // Enter or Space on Begin presses it as well: keep the page from scrolling.
@@ -570,9 +681,9 @@ export class Intro {
       document.querySelector("#game canvas")!,
       this.saved
         ? { mode: "ring", speed: 8, zoom: Math.min(1.1, Math.max(0.75, renderer.camera.scale.x)), still: this.reduced, ...(opts.focus ? { from: opts.focus } : {}) }
-        : { mode: "trains", speed: 14, zoom: phone ? 0.75 : 0.9, still: this.reduced },
+        : { mode: "trains", speed: 14, zoom: phone ? ZOOM.phone[0] : ZOOM.desktop[0], still: this.reduced },
     );
-    if (this.begunAt !== null) this.camera.glideTo(phone ? 0.85 : 1.05, this.begunAt);
+    if (this.begunAt !== null) this.camera.glideTo(phone ? ZOOM.phone[1] : ZOOM.desktop[1], this.begunAt);
     if (this.saved) {
       this.el.resume.querySelector(".intro-sub")!.textContent = hud.summary();
       for (const b of [this.el.resume, this.el.fresh]) b.removeAttribute("aria-disabled");
@@ -595,6 +706,8 @@ export class Intro {
       this.root.classList.add("ready");
       this.updateCaption();
     }
+    // Under the New game dialog the picture holds still, until Back.
+    if (this.dialog) return;
     this.camera.update(dt);
     this.sinceCaption += dt;
     if (this.sinceCaption >= CAPTION_SECONDS) {
@@ -627,7 +740,7 @@ export class Intro {
     this.begunAt = performance.now();
     this.root.classList.add("begun");
     telemetry.track("intro_begin", { seconds: seconds(this.mounted), ready: this.ready, how });
-    this.camera?.glideTo(matchMedia(PHONE).matches ? 0.85 : 1.05, this.begunAt);
+    this.camera?.glideTo(matchMedia(PHONE).matches ? ZOOM.phone[1] : ZOOM.desktop[1], this.begunAt);
     setTimeout(() => this.swapDateline(this.scene ? this.datelineName() : `${SCENERY_DATE} · A railroad game`), this.reduced ? 0 : DATELINE_SWAP_MS);
     setTimeout(() => this.el.play.focus({ preventScroll: true }), this.reduced ? 300 : CHOICES_MS);
   }
@@ -646,15 +759,22 @@ export class Intro {
     }, 200);
   }
 
-  /** The caption under the picture: the town the camera is passing once the choices are up, else the railway at work. */
+  /**
+   * The caption under the picture: once the choices are up, the town the camera is passing, else the
+   * train it is with; before them, or with neither, the railway at work.
+   */
   private updateCaption(): void {
     const { world } = this.scene!;
-    const town = this.begunAt !== null || this.saved ? this.camera!.nearTown(CAPTION_TOWN_TILES) : null;
+    const later = this.begunAt !== null || this.saved;
+    const town = later ? this.camera!.nearTown(CAPTION_TOWN_TILES) : null;
+    const train = later && !this.saved ? this.camera!.following : null;
     const text = town
       ? `${town.name} · ${world.population(town).toLocaleString("en-US")} people`
-      : this.saved
-        ? ""
-        : `${SCENERY_DATE} · ${trafficLine(world)}`;
+      : train
+        ? trainLine(world, train)
+        : this.saved
+          ? ""
+          : `${SCENERY_DATE} · ${trafficLine(world)}`;
     const caption = this.el.caption;
     if (caption.textContent === text || caption.classList.contains("fading")) return;
     // A town comes and goes slowly; the loading line gives way quickly.
@@ -688,6 +808,7 @@ export class Intro {
     this.el.more.querySelector(".intro-label")!.textContent = "More ways to play";
     this.dialog = true;
     this.root.hidden = true;
+    const openedAt = performance.now();
     scene.hud.showScenario({
       saved: this.saved,
       problem: this.saved ? null : scene.problem,
@@ -695,8 +816,10 @@ export class Intro {
         this.dialog = false;
         this.root.hidden = false;
         this.click("back");
-        // The scenery runs again; a saved game stays paused until it is continued.
-        if (!this.saved) scene.ui.paused = false;
+        // The camera carries on where it stopped, its zoom glide too.
+        this.camera?.hold(performance.now() - openedAt);
+        // The scenery runs again; a saved game stays paused until it is continued, whatever was pressed in the dialog.
+        scene.ui.paused = this.saved;
       },
       ...(this.saved
         ? {

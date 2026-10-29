@@ -1,20 +1,21 @@
 /**
  * The map behind the intro (src/ui/intro.ts): a huge developed showcase, twelve towns on three
- * passenger lines, with more freight trains than its own, warmed up so the trains are spread along
+ * passenger lines and a short line or two more, with more freight trains than its own, warmed up so the trains are spread along
  * their lines when it is first seen. It is scenery, never saved and never played. Pure sim: no DOM and
  * no storage, so it can be built in a worker (intro.worker.ts).
  */
 
 import { largestModel } from "./models";
-import { MAP_SIZES, addPassingLoop, createShowcase } from "./scenario";
+import { MAP_SIZES, addPassingLoop, addShuttle, createShowcase } from "./scenario";
 import { DEVELOPED_START_YEAR } from "./time";
 import type { World } from "./world";
 
 /**
- * Showcase maps that run cleanly with the extra trains for three game days (test/intro.test.ts
- * checks), and look good from the intro's camera: water in view and a clear biggest city.
+ * Showcase maps that take the extra lines and trains, run cleanly with them for three game days
+ * (test/intro.test.ts checks), and look good from the intro's camera: water in view and a clear
+ * biggest city.
  */
-export const INTRO_SEEDS: readonly number[] = [23, 32, 53, 102];
+export const INTRO_SEEDS: readonly number[] = [3, 32, 42, 102];
 
 /** How many game minutes the worker runs the map before handing it over, so trains are spread along the lines. */
 export const INTRO_WARMUP_MINUTES = 120;
@@ -27,22 +28,29 @@ export const JAM_ALONE_MINUTES = 8 * 60;
 /** Two trains each held up by the other this long, in game minutes, are stuck for good. */
 export const JAM_FACING_MINUTES = 3 * 60;
 
+/** Short passenger lines added between towns no line joins yet, at most, and the towns tried for them. */
+const SHUTTLES = 2;
+const SHUTTLE_TRIES = 8;
+/** The furthest apart, in tiles, two towns joined by a short line are. */
+const SHUTTLE_REACH = 60;
+
 export function createIntroWorld(seed: number): World {
-  const { world } = createShowcase(seed, { ...MAP_SIZES.huge, startYear: DEVELOPED_START_YEAR, rival: false }, true, null);
-  busy(world);
+  const world = busy(createShowcase(seed, { ...MAP_SIZES.huge, startYear: DEVELOPED_START_YEAR, rival: false }, true, null).world);
   for (let m = 0; m < INTRO_WARMUP_MINUTES; m += STEP_MINUTES) world.step(STEP_MINUTES);
   world.clearUndo();
   return world;
 }
 
 /**
- * Adds to a showcase's traffic with the showcase's own pattern: a passing loop and a second train
- * the other way round on each freight line that runs between two stations, as each passenger line
- * already has. Freight rounds of three stations or more, and passenger lines, keep the trains they
- * have: on single track a third train, or a second one on a round, gets them stuck nose to nose
- * within a game day (tried on every map, with copies the same way and the other, with more loops).
+ * Adds to a showcase's traffic with the showcase's own pattern, a passing loop and a second train the
+ * other way round: on each freight line that runs between two stations, as each passenger line already
+ * has, and on a short passenger line or two of their own between the nearest towns no line joins yet,
+ * each with its own track and stations. Freight rounds of three stations or more, and the long
+ * passenger lines, keep the trains they have: on single track a third train, or a second one on a
+ * round, gets them stuck nose to nose within a game day (tried on every map, with copies the same way
+ * and the other, with more loops). Returns the world with them, which may be a copy of `world`.
  */
-export function busy(world: World): void {
+export function busy(world: World): World {
   const freight = world.trains.filter((t) => !t.railway && t.kind === "freight" && new Set(t.stops.map((s) => s.stationId)).size === 2);
   for (const train of freight) {
     try {
@@ -51,9 +59,38 @@ export function busy(world: World): void {
       // A piece of the loop the rules refuse (a bridge, a tunnel): the line keeps its one train.
     }
   }
+  // Towns next to each other on a passenger line already.
+  const joined = new Set<string>();
+  const pair = (a: number, b: number) => (a < b ? `${a},${b}` : `${b},${a}`);
+  const townOf = (stationId: number) => world.stations.get(stationId)?.townId ?? -1;
+  for (const train of world.trains) {
+    if (train.railway || train.kind !== "passenger") continue;
+    train.stops.forEach((stop, i) => joined.add(pair(townOf(stop.stationId), townOf(train.stops[(i + 1) % train.stops.length]!.stationId))));
+  }
+  const pairs = world.towns
+    .flatMap((a, i) => world.towns.slice(i + 1).map((b) => ({ a: a.id, b: b.id, gap: Math.hypot(a.x - b.x, a.y - b.y) })))
+    .filter((p) => p.gap <= SHUTTLE_REACH && !joined.has(pair(p.a, p.b)))
+    .sort((p, q) => p.gap - q.gap);
+  // Most of the way between two towns is taken by other lines' track: try the nearest few, a town on one short line at most.
+  let busier = world;
+  const used = new Set<number>();
+  let added = 0;
+  let tries = 0;
+  for (const { a, b } of pairs) {
+    if (added >= SHUTTLES || tries >= SHUTTLE_TRIES) break;
+    if (used.has(a) || used.has(b)) continue;
+    tries++;
+    const built = addShuttle(busier, a, b);
+    if (!built) continue;
+    busier = built;
+    used.add(a);
+    used.add(b);
+    added++;
+  }
   // As a developed showcase's are, so the second trains on the lines match.
-  const model = largestModel("passenger", (id) => world.modelOnSale(id));
-  for (const train of world.trains) if (!train.railway && train.kind === "passenger") train.model = model;
+  const model = largestModel("passenger", (id) => busier.modelOnSale(id));
+  for (const train of busier.trains) if (!train.railway && train.kind === "passenger") train.model = model;
+  return busier;
 }
 
 /**

@@ -82,6 +82,8 @@
         background-image:
           repeating-linear-gradient(153.43deg, rgba(255, 255, 255, 0.03) 0 1px, transparent 1px 32px),
           repeating-linear-gradient(26.57deg, rgba(255, 255, 255, 0.03) 0 1px, transparent 1px 32px);
+        /* Drifting slowly, so the plate is alive from the first paint. */
+        animation: intro-drift 40s linear infinite;
       }
       #intro-vignette {
         position: absolute;
@@ -175,7 +177,7 @@
       }
       .intro-mark span {
         display: inline-block;
-        animation: intro-rise 500ms calc(300ms + var(--i) * 80ms) both var(--intro-ease);
+        animation: intro-rise 500ms calc(150ms + var(--i) * 60ms) both var(--intro-ease);
       }
       .intro-rule {
         width: min(420px, 60%);
@@ -224,12 +226,15 @@
         box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
         animation: intro-breathe 3s 2.4s ease-in-out infinite;
       }
+      /* Ivory with a tight shadow under the soft one, so the small print reads over bright grass too. */
       .intro-hint {
         margin: 0;
         font-size: 12px;
         font-weight: 500;
-        color: #9aa8b4;
-        text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8);
+        color: rgba(244, 241, 234, 0.9);
+        text-shadow:
+          0 1px 2px rgba(0, 0, 0, 0.9),
+          0 1px 8px rgba(0, 0, 0, 0.8);
       }
       .intro-keys,
       html.intro-quiet .intro-hint {
@@ -248,12 +253,21 @@
         margin: 0;
         font-size: 12px;
         font-weight: 500;
-        color: #9aa8b4;
-        text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8);
+        color: rgba(244, 241, 234, 0.9);
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
         animation: intro-fade 400ms 600ms both;
       }
+      /* On a small dark pill, so it reads over grass, forest or water alike; balanced, so no word is left on a line alone. */
       .intro-caption-text {
+        display: inline-block;
+        padding: 4px 8px;
+        border-radius: 6px;
+        background: rgba(17, 23, 28, 0.6);
+        text-wrap: balance;
         transition: opacity 300ms;
+      }
+      .intro-caption-text:empty {
+        display: none;
       }
       /* A saved game is read straight away: nothing is laid out. */
       html.intro-saved #intro:not(.ready) .intro-caption {
@@ -364,6 +378,12 @@
       @keyframes intro-breathe {
         50% {
           opacity: 0.8;
+        }
+      }
+      /* One step of both hatchings at once (32px across the lines is 32·√5 along the x axis): the loop has no seam. */
+      @keyframes intro-drift {
+        to {
+          background-position: 71.554px 0;
         }
       }
       @keyframes intro-run {
@@ -516,6 +536,9 @@
           animation-duration: 300ms !important;
           animation-delay: 0ms !important;
           animation-iteration-count: 1 !important;
+        }
+        #intro-hatch {
+          animation: none !important;
         }
       }
     </style>

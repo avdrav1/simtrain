@@ -3206,6 +3206,21 @@ html.intro #game {
   opacity: 0.55;
 }
 
+/* A band along the bottom stays as the vignette lightens, under the caption and the music credit. */
+#intro::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, rgba(17, 23, 28, 0.6), transparent 18%);
+  opacity: 0;
+  transition: opacity 1400ms var(--intro-ease);
+  pointer-events: none;
+}
+
+#intro.begun::before {
+  opacity: 1;
+}
+
 .intro-title {
   transition: transform 1200ms 200ms var(--intro-ease);
 }
@@ -3213,6 +3228,15 @@ html.intro #game {
 /* Its top ends at 9vh: 14vh less 5. */
 #intro.begun .intro-title {
   transform: translateY(-5vh) scale(0.72);
+}
+
+/* The railroad's name, set larger as the block shrinks, so it lands at a readable 11px or so. */
+.intro-dateline {
+  transition: font-size 1200ms 200ms var(--intro-ease);
+}
+
+#intro.begun .intro-dateline {
+  font-size: 15px;
 }
 
 #intro.begun .intro-rule {
@@ -3299,9 +3323,16 @@ html.intro #game {
   gap: 12px;
   font-size: 12px;
   font-weight: 500;
-  color: var(--text-dim);
-  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8);
+  color: rgba(244, 241, 234, 0.9);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
   animation: intro-fade 400ms 1500ms both;
+}
+
+/* On the caption's dark pill, to read over the map. */
+.intro-track {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(17, 23, 28, 0.6);
 }
 
 .intro-track:empty {
@@ -3363,8 +3394,14 @@ html.intro #hud.phone .modal-actions {
     bottom: calc(env(safe-area-inset-bottom) + 50px + 56px + 10px + 48px + 14px);
   }
 
+  /* 13px in a block at .8: about 10px on screen, on two lines at most, the width of the screen without the side rules. */
   #intro.begun .intro-dateline {
-    font-size: 10px;
+    font-size: 13px;
+  }
+
+  #intro.begun .intro-dateline::before,
+  #intro.begun .intro-dateline::after {
+    display: none;
   }
 
   #intro.begun .intro-dateline .intro-date-first {
@@ -3372,13 +3409,28 @@ html.intro #hud.phone .modal-actions {
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     overflow: hidden;
-    max-width: 260px;
+    max-width: 100%;
+    text-wrap: balance;
   }
 }
 
 @media (max-height: 500px) and (orientation: landscape) {
   #intro.begun .intro-title {
     transform: none;
+  }
+
+  /* Not scaled here: the phone's own size. */
+  #intro.begun .intro-dateline {
+    font-size: 11px;
+  }
+
+  #intro.begun .intro-dateline .intro-date-first {
+    max-width: none;
+  }
+
+  /* The left scrim stays at about 60% behind the title as the frame opens. */
+  #intro.begun #intro-vignette {
+    opacity: 0.7;
   }
 
   #intro.begun .intro-tagline {
