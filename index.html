@@ -424,7 +424,8 @@
         }
         .intro-choices {
           top: auto;
-          bottom: calc(env(safe-area-inset-bottom) + 44px);
+          /* Clear of the music switch's row under them. */
+          bottom: calc(env(safe-area-inset-bottom) + 50px);
           width: calc(100% - 32px);
           transform: translateX(-50%);
         }

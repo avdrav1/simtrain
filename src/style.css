@@ -3355,7 +3355,7 @@ html.intro #hud.phone .modal-actions {
 
   #intro.begun .intro-caption {
     left: 16px;
-    bottom: calc(env(safe-area-inset-bottom) + 44px + 56px + 10px + 48px + 14px);
+    bottom: calc(env(safe-area-inset-bottom) + 50px + 56px + 10px + 48px + 14px);
   }
 
   #intro.begun .intro-dateline {
@@ -3379,6 +3379,11 @@ html.intro #hud.phone .modal-actions {
   #intro.begun .intro-tagline {
     opacity: 0;
     transition: opacity 400ms;
+  }
+
+  /* The railroad's name may take two lines here: no rule trailing after it. */
+  #intro.begun .intro-dateline::after {
+    display: none;
   }
 
   #intro.begun .intro-caption {
