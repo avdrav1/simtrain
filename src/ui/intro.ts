@@ -105,6 +105,8 @@ export class IntroCamera {
   private elapsed = 0;
   private zoom: number;
   private glide: { from: number; to: number; since: number } | null = null;
+  /** When beat 2 began (performance.now()): the picture's point rises to sit between the title and the choices. */
+  private raisedAt: number | null = null;
 
   constructor(
     private readonly world: World,
@@ -176,8 +178,9 @@ export class IntroCamera {
     return { x, y, slow: 0.6 + 0.4 * smoothstep(knot / SLOW_TILES) };
   }
 
-  /** Glides the zoom to `to` over GLIDE_SECONDS, from `since` (performance.now()). */
+  /** Glides the zoom to `to` over GLIDE_SECONDS, from `since` (performance.now()), and raises the picture's point for beat 2's layout. */
   glideTo(to: number, since = performance.now()): void {
+    this.raisedAt = since;
     if (this.options.still) return;
     this.glide = { from: this.zoom, to, since };
   }
@@ -289,12 +292,17 @@ export class IntroCamera {
     return this.table[Math.floor(this.at / SAMPLE_PX) % this.table.length]!.slow;
   }
 
-  /** Puts what the camera is on where the layout wants it: the middle, a little low; lower on an upright phone; right of the title on one on its side. */
+  /**
+   * Puts what the camera is on where the layout wants it: between the title and Begin, a little low
+   * (lower on an upright phone, right of the title on one on its side); in beat 2, as the title moves up
+   * and the choices come in below, about the middle, so the train isn't behind them.
+   */
   private apply(): void {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     const phone = matchMedia(PHONE).matches;
-    const [fx, fy] = phone && w > h ? [0.68, 0.55] : phone ? [0.5, 0.62] : [0.5, 0.58];
+    const raised = this.raisedAt === null ? 0 : smoothstep((performance.now() - this.raisedAt) / RAISE_MS);
+    const [fx, fy] = phone && w > h ? [0.68, 0.55] : phone ? [0.5, 0.62 - 0.12 * raised] : [0.5, 0.58 - 0.09 * raised];
     const cam = this.renderer.camera;
     cam.scale.set(this.zoom);
     cam.position.set(w * fx - this.view.x * this.zoom, h * fy - this.view.y * this.zoom);
@@ -320,6 +328,8 @@ const FOLLOW_LAG_SECONDS = 0.7;
 const PAN_PX_PER_SECOND = 700;
 const PAN_LEAST_SECONDS = 1.5;
 const PAN_MOST_SECONDS = 4;
+/** How long the picture's point takes to rise in beat 2: as long as the frame takes to open (style.css). */
+const RAISE_MS = 1400;
 /** Trains the camera won't go back to straight away. */
 const RECENT_TRAINS = 6;
 
