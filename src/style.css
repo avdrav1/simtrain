@@ -3329,6 +3329,20 @@ html.intro-playing #intro .intro-credit {
   animation: intro-fade 400ms 1500ms both;
 }
 
+/* On the poster it sits inside the frame, level with the caption, and comes up as soon as the music does. */
+html.intro-playing #intro:not(.begun) .intro-credit {
+  right: calc(var(--intro-inset) + 22px);
+  bottom: calc(var(--intro-inset) + 18px);
+  animation-delay: 0ms;
+}
+
+/* On a phone held upright the credit row takes the hint's place under Begin, which moves up to make room. */
+@media (max-width: 600px) and (orientation: portrait) {
+  html.intro-playing #intro:not(.begun) .intro-begin {
+    bottom: calc(env(safe-area-inset-bottom) + 66px);
+  }
+}
+
 /* On the caption's dark pill, to read over the map. */
 .intro-track {
   padding: 4px 8px;
@@ -3373,7 +3387,7 @@ html.intro #hud.phone .modal-actions {
   }
 
   #intro.begun .intro-credit,
-html.intro-playing #intro .intro-credit {
+  html.intro-playing #intro .intro-credit {
     left: 16px;
     right: 16px;
     bottom: calc(env(safe-area-inset-bottom) + 10px);
@@ -3452,7 +3466,7 @@ html.intro-playing #intro .intro-credit {
   }
 
   #intro.begun .intro-credit,
-html.intro-playing #intro .intro-credit {
+  html.intro-playing #intro .intro-credit {
     left: calc(env(safe-area-inset-left) + 22px);
     right: auto;
     bottom: 10px;
