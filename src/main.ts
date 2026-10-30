@@ -1,4 +1,4 @@
-import { Application } from "pixi.js";
+import { Application, RendererType } from "pixi.js";
 import { Renderer } from "./render/renderer";
 import { DEFAULT_SCENARIO, MAP_SIZES, SHOWCASE_FUNDS, type ScenarioConfig, createScenario, createShowcase } from "./sim/scenario";
 import { CAMPAIGN, createCampaignLevel, createMission } from "./sim/campaign";
@@ -348,6 +348,7 @@ try {
 if (started.intro) renderer.scenery = { time: INTRO_SCENERY_TIME };
 else if (intro) renderer.scenery = { time: null };
 app.stage.addChild(renderer.camera);
+renderer.stageLights(app.renderer.type === RendererType.WEBGL);
 const controller = new Controller(world, renderer, ui, app.canvas, sound);
 // Start looking at what the goal is about: the works and mines on a goal of making steel, or the towns.
 const focus = world.goal?.steel

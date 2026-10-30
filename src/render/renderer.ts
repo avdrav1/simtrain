@@ -1,4 +1,4 @@
-import { AlphaFilter, Container, Graphics, Rectangle, type Renderer as PixiRenderer, Text } from "pixi.js";
+import { Container, Graphics, Rectangle, type Renderer as PixiRenderer, Text } from "pixi.js";
 import { type Dir, E, N, S, W, bit, edgesOf, opposite } from "../sim/dir";
 import { metalBuyers } from "../sim/buyers";
 import { CARGOES, type Cargo, FACTORY_CATCHMENT, FACTORY_SIZE, type Factory, factoryCargo, stockText } from "../sim/industry";
@@ -18,6 +18,7 @@ import { BRASS, ENGINE_LOOKS, ENGINE_SLOT, type BoxFill, type EngineDetail, engi
 import { CARGO_COLORS, CUBE_COLORS } from "./colors";
 import { CROWD_CALM, CROWD_LEAVING, CROWD_RESTLESS } from "./figures";
 import { People } from "./people";
+import { CANOPY_HEIGHT, CANOPY_POST, Lights } from "./lights";
 import { drawPetitions } from "./offers";
 import { wornIron } from "../sim/era";
 import { drawRivalStations, drawRivalTrack } from "./rival";
@@ -169,9 +170,6 @@ const DEPOT_OUTLINE = 0x9ecbff;
 /** An upgraded station's canopy over its platform: grey for a waiting room, warm for a concourse; and its posts. */
 const CANOPY_WAITING_ROOM = 0x8fa3b3;
 const CANOPY_CONCOURSE = 0xc9a66b;
-const CANOPY_POST = 0x4d5862;
-/** Pixels a canopy stands above its platform. */
-const CANOPY_HEIGHT = 14;
 /** Pixel height of a car body above the rails. */
 const CAR_HEIGHT = 7;
 /** Freight wagons are open and lower than passenger cars. */
@@ -223,10 +221,12 @@ export class Renderer {
   /** The map in blocks of CHUNK×CHUNK tiles, back to front: each drawn on its own, and only when on screen. */
   private readonly chunks: Chunk[] = [];
   /**
-   * Fades the night drawing in as one picture while dusk or dawn lasts. Plain alpha would fade each
-   * shape on its own, so buildings behind would show through the ones in front.
+   * The evening's lights: when each building's windows come on, the filter that fades the night
+   * drawing in as one picture while dusk or dawn lasts (plain alpha would fade each shape on its
+   * own, so buildings behind would show through the ones in front) and lights the windows in their
+   * turn, and the platform lamps (see lights.ts).
    */
-  private readonly nightFade = new AlphaFilter();
+  private readonly lights: Lights;
   /** Whether the map darkens at night; the Game menu turns it off. */
   nightShading = true;
   /** Whether the land changes through the year; Settings turns it off, leaving it summer. */
@@ -278,6 +278,7 @@ export class Renderer {
   constructor(private readonly world: World) {
     this.effects = new Effects(world);
     this.people = new People(world);
+    this.lights = new Lights(world);
     this.markers = new Markers(world);
     this.camera.addChild(
       this.terrainLayer,
@@ -292,6 +293,7 @@ export class Renderer {
       this.crowdLayer,
       this.people.layer,
       this.effects.walkers,
+      this.lights.lampLayer,
       this.overlayLayer,
       this.trainLayer,
       this.labelLayer,
@@ -324,6 +326,11 @@ export class Renderer {
       }
     }
     this.layoutChunks();
+  }
+
+  /** Lights windows in their turn at dusk where the map is drawn with WebGL (see Lights.stage). */
+  stageLights(webgl: boolean): void {
+    this.lights.stage(webgl);
   }
 
   /** Quarter turns clockwise the map is turned on screen, 0–3. */
@@ -404,6 +411,10 @@ export class Renderer {
       this.season = season;
       this.invalidate();
     }
+    // A town whose lighting changed has its night drawing redone (drawn when next on screen).
+    this.lights.plan.refresh(this.world, (x0, y0, x1, y1) => {
+      for (const c of this.chunks) if (c.x0 < x1 && c.x1 > x0 && c.y0 < y1 && c.y1 > y0) c.nightDirty = true;
+    });
     if (this.drawnVersion !== this.world.version || this.drawnWorn !== this.world.wornCount) {
       this.drawnWorn = this.world.wornCount;
       this.drawGround();
@@ -422,11 +433,11 @@ export class Renderer {
       this.drawStations(overlay.selectedStationId);
       this.selectionDirty = false;
     }
-    this.drawSky();
+    const zoom = this.camera.scale.x || 1;
+    this.drawSky(zoom);
     // Scenery is a picture: no names, status badges or takings over it.
     for (const layer of [this.labelLayer, this.markers.layer, this.effects.floats]) if (layer.visible === (scenery !== null)) layer.visible = scenery === null;
     this.drawMaterials();
-    const zoom = this.camera.scale.x || 1;
     this.people.frame(performance.now(), zoom, this.paused);
     this.drawCrowds();
     this.people.update(this.viewRect(128));
@@ -463,9 +474,15 @@ export class Renderer {
    * take the sky's tint, and the night drawing of the buildings fades in. Tool previews and labels
    * stay as they are, so they can be read at night.
    */
-  private drawSky(): void {
-    if (this.scenery?.time != null) this.shadeFor(daylight(minuteOfDay(this.scenery.time)));
-    else this.shadeFor(this.nightShading ? daylight(minuteOfDay(this.world.time)) : 1);
+  private drawSky(zoom: number): void {
+    // The intro's scenery keeps its own fixed hour and month whatever the settings; a game follows its clock.
+    const fixed = this.scenery?.time ?? null;
+    const minute = minuteOfDay(fixed ?? this.world.time);
+    const month = fixed !== null ? seasonAt(fixed, true).month : this.season.month;
+    const light = fixed !== null || this.nightShading ? daylight(minute, month) : 1;
+    this.lights.setClock(minute, month);
+    this.shadeFor(light);
+    this.lights.update(light, this.viewRect(128), zoom);
   }
 
   /** Shades the map for `light`, from 0 at night to 1 by day (see drawSky). */
@@ -478,8 +495,8 @@ export class Renderer {
     this.cull(dark > 0);
     this.nightObjectLayer.visible = dark > 0;
     const fading = dark > 0 && dark < 1;
-    this.nightFade.alpha = dark;
-    if (fading !== (this.nightObjectLayer.filters?.length === 1)) this.nightObjectLayer.filters = fading ? [this.nightFade] : [];
+    const filter = fading ? this.lights.filterFor(dark) : null;
+    if ((this.nightObjectLayer.filters?.[0] ?? null) !== filter) this.nightObjectLayer.filters = filter ? [filter] : [];
     this.objectLayer.visible = dark < 1;
   }
 
@@ -491,7 +508,7 @@ export class Renderer {
   picture(pixi: PixiRenderer): HTMLCanvasElement {
     const { x, y } = this.camera.position;
     const scale = this.camera.scale.x;
-    const hidden = [this.overlayLayer, this.landLayer, this.previewText, this.effects.floats, this.effects.sites, this.effects.walkers, this.people.layer, this.markers.tip].filter((d) => d.visible);
+    const hidden = [this.overlayLayer, this.landLayer, this.previewText, this.effects.floats, this.effects.sites, this.effects.walkers, this.people.layer, this.lights.lampLayer, this.markers.tip].filter((d) => d.visible);
     this.camera.position.set(0, 0);
     this.camera.scale.set(1);
     for (const d of hidden) d.visible = false;
@@ -625,11 +642,11 @@ export class Renderer {
           // Drawn once, at its nearest tile, so it overlaps everything behind its whole footprint.
           const size = BUSINESSES[business.kind].size;
           const b = viewBox(business.x, business.y, business.x + size, business.y + size);
-          if (vx === b.x1 - 1 && vy === b.y1 - 1) drawBusiness(objects, b.x0, b.y0, business.kind, this.season, nightTint);
+          if (vx === b.x1 - 1 && vy === b.y1 - 1) drawBusiness(objects, b.x0, b.y0, business.kind, this.season, nightTint, nightTint === undefined ? undefined : this.lights.plan.lampFor(tile));
           continue;
         }
         if (this.world.buildingOf[tile]! >= 0) {
-          drawBuilding(objects, vx, vy, tile, this.world.buildingLevel[tile]!, USES[this.world.buildingUse[tile]!]!, this.season, nightTint);
+          drawBuilding(objects, vx, vy, tile, this.world.buildingLevel[tile]!, USES[this.world.buildingUse[tile]!]!, this.season, nightTint, nightTint === undefined ? undefined : this.lights.plan.lampFor(tile));
           continue;
         }
         const factory = this.world.factories[this.world.factoryOf[tile]! - 1];

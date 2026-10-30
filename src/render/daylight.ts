@@ -1,7 +1,9 @@
 /**
  * Day and night on the map. Full daylight from 07:00 to 17:00, night from 21:00 to 05:00, and a
  * smooth fade through dusk (17:00–21:00) and dawn (05:00–07:00). The map is tinted towards a
- * moonlit blue as it darkens, and town windows light up.
+ * moonlit blue as it darkens, and town windows light up (see lights.ts). Dusk moves with the
+ * season, up to 45 minutes earlier in winter and later in summer; dawn stays put, so the
+ * morning rush looks the same all year.
  */
 
 const DAWN_START = 5 * 60;
@@ -12,14 +14,25 @@ const DUSK_END = 21 * 60;
 /** The tint of the map at full night. */
 export const NIGHT_TINT = 0x4a5a8c;
 
-/** How light it is at `minuteOfDay`: 1 by day, 0 at night. */
-export function daylight(minuteOfDay: number): number {
+/**
+ * Minutes the evening comes early (below 0) or late in `month` (0 = January; -1 with seasons
+ * off): 45 earlier in December and January, 45 later in June and July, in steps of five.
+ */
+export function duskShift(month: number): number {
+  return month < 0 ? 0 : 5 * Math.round(-9 * Math.cos((Math.PI * (month + 0.5)) / 6));
+}
+
+/** How light it is at `minuteOfDay` in `month` (see duskShift): 1 by day, 0 at night. */
+export function daylight(minuteOfDay: number, month = -1): number {
   const m = ((minuteOfDay % 1440) + 1440) % 1440;
   const ease = (t: number) => (1 - Math.cos(Math.PI * t)) / 2;
-  if (m < DAWN_START || m >= DUSK_END) return 0;
+  const shift = duskShift(month);
+  const duskStart = DUSK_START + shift;
+  const duskEnd = DUSK_END + shift;
+  if (m < DAWN_START || m >= duskEnd) return 0;
   if (m < DAWN_END) return ease((m - DAWN_START) / (DAWN_END - DAWN_START));
-  if (m < DUSK_START) return 1;
-  return 1 - ease((m - DUSK_START) / (DUSK_END - DUSK_START));
+  if (m < duskStart) return 1;
+  return 1 - ease((m - duskStart) / (duskEnd - duskStart));
 }
 
 /** Each channel of `color` scaled by the matching channel of `by`, as a tint does. */

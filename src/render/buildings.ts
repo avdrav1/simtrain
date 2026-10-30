@@ -2,6 +2,7 @@ import type { Graphics } from "pixi.js";
 import type { BuildingUse } from "../sim/growth";
 import { multiply } from "./daylight";
 import { project } from "./iso";
+import type { Lamp, Tier } from "./lights";
 import { type Season, snowCapped } from "./seasons";
 
 /**
@@ -35,7 +36,7 @@ const AWNINGS: Rgb[] = [0xd9534f, 0x2f7fd8, 0x3fa96b, 0xf2b134];
 const WORK_WALLS: Rgb[] = [0x9a8f84, 0x7d8590, 0xa0674b, 0x8b7b6b];
 const WORK_ROOF = 0x6d747b;
 /** Lit windows at night, warm and a little varied. */
-const LIT: Rgb[] = [0xffd87a, 0xffe6a3, 0xffc861];
+export const LIT: Rgb[] = [0xffd87a, 0xffe6a3, 0xffc861];
 
 /**
  * How the building being drawn is coloured. By day colours are as they are; the night drawing darkens
@@ -43,6 +44,8 @@ const LIT: Rgb[] = [0xffd87a, 0xffe6a3, 0xffc861];
  */
 let paint: (c: Rgb) => Rgb = (c) => c;
 let night = false;
+/** The building's place in the evening's lighting (see lights.ts), while its night drawing is made. */
+let lamp: Lamp | undefined;
 /** Roofs and the tops of blocks under the season's snow. */
 let roofing: (c: Rgb) => Rgb = (c) => c;
 
@@ -134,8 +137,9 @@ function windows(g: Graphics, b: Box, lo: number, hi: number, storey: number, co
         const [bx, by] = p(u1);
         const top = z + storey * 0.45;
         const pane = [...at(ax, ay, z), ...at(bx, by, z), ...at(bx, by, top), ...at(ax, ay, top)];
-        // At night about two windows in three are lit, picked by position so they stay put.
-        if (night && windowHash(ax + ay * 7 + z * 13 + k++) % 3 !== 0) lit.push(pane);
+        // At night about two windows in three are lit (fewer in a town no train serves, more in a
+        // well-served one), picked by position so they stay put.
+        if (night && paneLit(windowHash(ax + ay * 7 + z * 13 + k++), lamp?.tier ?? "lit")) lit.push(pane);
         else {
           g.poly(pane);
           dark++;
@@ -143,7 +147,7 @@ function windows(g: Graphics, b: Box, lo: number, hi: number, storey: number, co
       }
     }
     if (dark > 0) g.fill(paint(face.color));
-    for (const [i, pane] of lit.entries()) g.poly(pane).fill(LIT[i % LIT.length]!);
+    for (const [i, pane] of lit.entries()) g.poly(pane).fill(litPane(LIT[i % LIT.length]!, lamp));
   }
 }
 
@@ -163,6 +167,29 @@ function footprint(x: number, y: number, w: number, d: number, pick: (k: number,
   return { x0, y0, x1: x0 + w, y1: y0 + d };
 }
 
+/** Whether a window with hash `h` is lit at night in a town of `tier`: 1 in 6, 1 in 3, 2 in 3 or 3 in 4. */
+export function paneLit(h: number, tier: Tier): boolean {
+  switch (tier) {
+    case "dark":
+      return h % 6 === 1;
+    case "dim":
+      return h % 3 === 1;
+    case "bright":
+      return h % 4 !== 0;
+    default:
+      return h % 3 !== 0;
+  }
+}
+
+/**
+ * A lit window's colour in the night drawing: full red, the green of its warm `color`, and the
+ * building's turn to light (0–63, see lights.ts) carried in the blue, which stays in the warm range
+ * the windows have always had. The dusk filter reads the turn back to light it in its time.
+ */
+export function litPane(color: Rgb, of: Lamp | undefined): Rgb {
+  return of ? 0xff0000 | (color & 0xff00) | (0x60 + of.code) : color;
+}
+
 function windowHash(v: number): number {
   let h = Math.imul(Math.round(v * 1000) | 0, 0x9e3779b1);
   h ^= h >>> 15;
@@ -172,11 +199,12 @@ function windowHash(v: number): number {
 /**
  * Draws the building on `tile`, at view tile (x, y): a home by its height, a shop, or a workplace,
  * its roofs under the season's snow. With `nightTint`, its colours are darkened by that tint and
- * most of its windows are lit, for the map's night drawing.
+ * most of its windows are lit, for the map's night drawing, with `light` saying how many and when.
  */
-export function drawBuilding(g: Graphics, x: number, y: number, tile: number, level: number, use: BuildingUse, season: Season, nightTint?: Rgb): void {
+export function drawBuilding(g: Graphics, x: number, y: number, tile: number, level: number, use: BuildingUse, season: Season, nightTint?: Rgb, light?: Lamp): void {
   const pick = hasher(tile);
   night = nightTint !== undefined;
+  lamp = night ? light : undefined;
   paint = nightTint === undefined ? (c) => c : (c) => multiply(c, nightTint);
   roofing = (c) => snowCapped(c, season);
   try {
@@ -195,6 +223,7 @@ export function drawBuilding(g: Graphics, x: number, y: number, tile: number, le
     }
   } finally {
     night = false;
+    lamp = undefined;
     paint = (c) => c;
     roofing = (c) => c;
   }
@@ -368,8 +397,9 @@ const SIGN: Record<"shop" | "hotel" | "office", Rgb> = { shop: 0xe94f3d, hotel: 
  * panel. Drawn with the night colours and lit windows when `nightTint` is given, like the town's
  * buildings.
  */
-export function drawBusiness(g: Graphics, x: number, y: number, kind: "shop" | "hotel" | "office", season: Season, nightTint?: Rgb): void {
+export function drawBusiness(g: Graphics, x: number, y: number, kind: "shop" | "hotel" | "office", season: Season, nightTint?: Rgb, light?: Lamp): void {
   night = nightTint !== undefined;
+  lamp = night ? light : undefined;
   paint = nightTint === undefined ? (c) => c : (c) => multiply(c, nightTint);
   roofing = (c) => snowCapped(c, season);
   try {
@@ -378,6 +408,7 @@ export function drawBusiness(g: Graphics, x: number, y: number, kind: "shop" | "
     else office(g, x, y);
   } finally {
     night = false;
+    lamp = undefined;
     paint = (c) => c;
     roofing = (c) => c;
   }

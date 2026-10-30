@@ -74,7 +74,7 @@ export function mapIssues(world: World): Issues {
 }
 
 /** Ids of the stations one of the player's trains of the station's own kind calls at. */
-function calledAt(world: World): Set<number> {
+export function calledAt(world: World): Set<number> {
   const ids = new Set<number>();
   for (const train of world.trains) {
     if (train.railway) continue;
