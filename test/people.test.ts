@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { setView } from "../src/render/iso";
 import { MAX_FIGURES } from "../src/render/figures";
-import { People, departureAfter, figureShares, hash32, slotPoint, walkDelay, walkIn, walksFromTown } from "../src/render/people";
+import { People, alightersFor, departureAfter, figureShares, hash32, slotPoint, walkDelay, walkIn, walksFromTown } from "../src/render/people";
+import { MINUTES_PER_DAY } from "../src/sim/time";
 import { World } from "../src/sim/world";
 
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
@@ -139,5 +140,62 @@ describe("riders turned away", () => {
     const last = world.moments.at(-1)!;
     expect(last).toEqual(expect.objectContaining({ kind: "lost", stationId: station.id, riders: 7 }));
     expect("full" in last).toBe(false);
+  });
+});
+
+/** Two towns of houses with a station each and a train running between them all day. */
+function line() {
+  const { world, station } = townAndStation();
+  const other = [...world.stations.values()].find((s) => s.id !== station.id)!;
+  world.towns[0]!.residents = 1500;
+  world.towns[1]!.residents = 600;
+  world.money = 1_000_000;
+  const train = unwrap(world.addTrain(station.id, 2));
+  unwrap(
+    world.setTimetable(train.id, [
+      { stationId: station.id, dwell: 2, departures: [] },
+      { stationId: other.id, dwell: 2, departures: [] },
+    ]),
+  );
+  return { world, station, other };
+}
+
+describe("riders getting off", () => {
+  it("are told to the map as many as the town counts arriving, station by station", () => {
+    const { world } = line();
+    const arrived = new Map<number, number>();
+    const told = new Map<number, number>();
+    let seen = world.nextMomentId;
+    for (let t = 0; t < MINUTES_PER_DAY; t += 0.25) {
+      const before = new Map([...world.stations.values()].map((s) => [s.id, s.arrived.riders]));
+      const hour = Math.floor(world.time / 60);
+      world.step(0.25);
+      // Arrivals are counted afresh each hour, at the hour's close, before trains are worked.
+      const crossed = Math.floor(world.time / 60) !== hour;
+      for (const s of world.stations.values()) arrived.set(s.id, (arrived.get(s.id) ?? 0) + s.arrived.riders - (crossed ? 0 : before.get(s.id)!));
+      for (const m of world.moments) {
+        if (m.id < seen || m.kind !== "alighted") continue;
+        told.set(m.stationId, (told.get(m.stationId) ?? 0) + m.riders);
+      }
+      seen = world.nextMomentId;
+    }
+    expect([...told.values()].reduce((a, b) => a + b, 0)).toBeGreaterThan(0);
+    for (const s of world.stations.values()) expect(told.get(s.id) ?? 0).toBe(arrived.get(s.id) ?? 0);
+  });
+
+  it("change nothing the game keeps: two runs of the same map end the same", () => {
+    const run = () => {
+      const { world } = line();
+      for (let t = 0; t < MINUTES_PER_DAY; t += 0.25) world.step(0.25);
+      return { money: world.money, stations: [...world.stations.values()].map((s) => ({ waiting: s.waiting, arrived: s.arrived })) };
+    };
+    expect(run()).toEqual(run());
+  });
+
+  it("show one figure for every ten or part, more at a big town", () => {
+    expect([9, 10, 11, 95].map((r) => alightersFor(r, 5000))).toEqual([1, 1, 2, 8]);
+    expect(alightersFor(500, 999)).toBe(4);
+    expect(alightersFor(500, 2999)).toBe(6);
+    expect(alightersFor(500, 3000)).toBe(8);
   });
 });

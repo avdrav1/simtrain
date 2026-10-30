@@ -375,13 +375,15 @@ export class People {
     while (i > 0 && moments[i - 1]!.id > this.seen) i--;
     for (; i < moments.length; i++) {
       const m = moments[i]!;
-      if (this.zoom < WALK_ZOOM || m.kind !== "lost") continue;
+      if (this.zoom < WALK_ZOOM || (m.kind !== "lost" && m.kind !== "alighted")) continue;
       const station = this.world.stations.get(m.stationId);
       if (!station || station.kind !== "passenger" || station.townId === null) continue;
       const geo = this.platform(station);
       if (geo.midX < view.left || geo.midX > view.right || geo.midY < view.top || geo.midY > view.bottom) continue;
       const paths = this.pathsFor(station);
-      if (paths && paths.doors.length > 0) this.addLeaving(station, paths, m.id, m.riders, m.full === true);
+      // Riders getting off show even where no door is in reach: they step down and go no further.
+      if (m.kind === "alighted") this.addAlighting(station, paths, m.id, m.trainId, m.riders);
+      else if (paths && paths.doors.length > 0) this.addLeaving(station, paths, m.id, m.riders, m.full === true);
     }
     this.seen = this.world.nextMomentId - 1;
 

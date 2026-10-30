@@ -515,7 +515,9 @@ export type MomentInput =
   /** A gold word over a station: "Paid off!", "First steel!" and the like. */
   | { kind: "cheer"; stationId: number; text: string }
   /** Riders who stepped aboard a train at a station just now. */
-  | { kind: "boarded"; stationId: number; riders: number };
+  | { kind: "boarded"; stationId: number; riders: number }
+  /** Riders who got off a train here, bound for this town (riders changing trains are not counted). */
+  | { kind: "alighted"; stationId: number; trainId: number; riders: number };
 /** Something the map shows for a moment. Not saved. */
 export type MapMoment = MomentInput & { id: number };
 
@@ -3827,6 +3829,7 @@ export class World implements TrainWorld {
       const alights = (g: RiderGroup) =>
         changes(g) || (g.via === null && (g.to === null ? this.stations.get(g.from)?.townId !== here : g.to === here));
       let earned = 0;
+      let stayed = 0;
       for (const group of train.passengers.filter(alights)) {
         const from = this.stations.get(group.from);
         const distance = from ? this.stationDistance(from, station) : 0;
@@ -3845,6 +3848,7 @@ export class World implements TrainWorld {
         }
         station.arrived.riders += group.count;
         station.arrived.riderTiles += group.count * distance;
+        stayed += group.count;
         if (!train.railway) this.countQuota("riders", group.count);
       }
       train.passengers = train.passengers.filter((g) => !alights(g));
@@ -3852,6 +3856,8 @@ export class World implements TrainWorld {
         this.moment({ kind: "earned", stationId: station.id, trainId: train.id, amount: earned, freight: false, first: this.takings() === earned, hard: hardTimes(this) });
         this.checkPaidOff(train, station);
       }
+      // Off before on, for the map: the riders who stay in this town step down before others board.
+      if (stayed > 0) this.moment({ kind: "alighted", stationId: station.id, trainId: train.id, riders: stayed });
       const takes = this.boards(train, train.stopIndex, here);
       const boardedBefore = train.stats.today.boarded;
       let free = this.seats(train) - this.ridersAboard(train);
