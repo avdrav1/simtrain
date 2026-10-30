@@ -83,6 +83,23 @@ describe("dusk through the year", () => {
   });
 });
 
+describe("the first lights of the evening", () => {
+  it("come on once the dusk is plain to see, the lamps a few minutes before the windows, all year", () => {
+    for (let month = -1; month < 12; month++) {
+      const { duskStart, lampsOn, lightsOn } = duskTimes(month);
+      expect(duskStart).toBe(17 * 60 + duskShift(month));
+      // About a quarter of the day's light gone: the street lights up against the dark, not over a daylit town.
+      expect(daylight(lightsOn, month)).toBeGreaterThan(0.7);
+      expect(daylight(lightsOn, month)).toBeLessThan(0.8);
+      expect(lampsOn).toBeLessThan(lightsOn);
+      expect(daylight(lampsOn, month)).toBeLessThan(0.85);
+      // The whole wave, served and unserved, is over before full night.
+      expect(late(lightsOn + 60, month)).toBeGreaterThanOrEqual(1);
+      expect(daylight(lightsOn + 60, month)).toBeGreaterThan(0);
+    }
+  });
+});
+
 describe("the order windows light in", () => {
   it("runs out from the platforms for a served town, late and scattered for one with no service", () => {
     for (let d = 0; d <= 20; d++) {

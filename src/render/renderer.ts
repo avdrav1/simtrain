@@ -272,8 +272,9 @@ export class Renderer {
   private readonly effects: Effects;
   /** Riders walking between their town and its platforms, and getting off trains (see people.ts). */
   private readonly people: People;
-  /** Whether the game is paused: people walking on real time stand still with it. */
+  /** Whether the game is paused, and how fast it runs: people walking on real time stand still with it, and hurry when it is sped up. */
   paused = false;
+  speed = 1;
 
   constructor(private readonly world: World) {
     this.effects = new Effects(world);
@@ -438,7 +439,7 @@ export class Renderer {
     // Scenery is a picture: no names, status badges or takings over it.
     for (const layer of [this.labelLayer, this.markers.layer, this.effects.floats]) if (layer.visible === (scenery !== null)) layer.visible = scenery === null;
     this.drawMaterials();
-    this.people.frame(performance.now(), zoom, this.paused);
+    this.people.frame(performance.now(), zoom, this.paused, this.speed);
     this.drawCrowds();
     this.people.update(this.viewRect(128));
     this.drawSignals();
@@ -488,9 +489,11 @@ export class Renderer {
   /** Shades the map for `light`, from 0 at night to 1 by day (see drawSky). */
   private shadeFor(light: number): void {
     const tint = skyTint(light);
-    for (const layer of [this.terrainLayer, this.stationLayer, this.trackLayer, this.plotLayer, this.objectLayer, this.materialLayer, this.crowdLayer, this.people.layer, this.effects.walkers, this.trainLayer]) {
+    for (const layer of [this.terrainLayer, this.stationLayer, this.trackLayer, this.plotLayer, this.objectLayer, this.materialLayer, this.crowdLayer, this.effects.walkers, this.trainLayer]) {
       if (layer.tint !== tint) layer.tint = tint;
     }
+    // People walking take the tint in their colours, so riders getting off can take less of it.
+    this.people.sky(tint);
     const dark = 1 - light;
     this.cull(dark > 0);
     this.nightObjectLayer.visible = dark > 0;
@@ -523,6 +526,9 @@ export class Renderer {
     this.nightObjectLayer.visible = false;
     for (const label of this.townLabels) label.scale.set(1);
     for (const label of this.stationLabels) label.visible = true;
+    // Every platform's crowd, standing still, not just the ones on screen; the next frame draws them as before.
+    this.drawCrowds(true);
+    this.drawSignals();
     const { width, height } = this.world;
     const corners = [toScreen(0, 0), toScreen(width, 0), toScreen(width, height), toScreen(0, height)];
     const left = Math.min(...corners.map((p) => p.x)) - 40;
@@ -1135,9 +1141,10 @@ export class Renderer {
    * has waited: green, then amber, then red as they near giving up, or when some have just given up.
    * The figures stand in fixed slots, and the hour's riders walk there from town (see people.ts);
    * only platforms on screen are drawn. Each town's service shows in its status marker (see
-   * markers.ts), which also says what a crowd means when pointed at.
+   * markers.ts), which also says what a crowd means when pointed at. `whole` draws every platform's
+   * crowd, all standing, for a picture of the map.
    */
-  private drawCrowds(): void {
+  private drawCrowds(whole = false): void {
     const g = this.crowdLayer.clear();
     // A roof over each platform tile of an upgraded station, on two posts at its front corners.
     for (const station of this.world.stations.values()) {
@@ -1158,9 +1165,16 @@ export class Renderer {
       // Off screen, nobody need be drawn: the platform's ends, and the figures standing up from it.
       const a = this.tileCorners(station.tiles[0]!);
       const b = this.tileCorners(station.tiles[station.tiles.length - 1]!);
-      const xs = [...a, ...b].map((p) => p.x);
-      const ys = [...a, ...b].map((p) => p.y);
-      if (Math.max(...xs) < view.left || Math.min(...xs) > view.right || Math.max(...ys) < view.top || Math.min(...ys) - 20 > view.bottom) continue;
+      let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity];
+      for (const corners of [a, b]) {
+        for (const p of corners) {
+          x0 = Math.min(x0, p.x);
+          x1 = Math.max(x1, p.x);
+          y0 = Math.min(y0, p.y);
+          y1 = Math.max(y1, p.y);
+        }
+      }
+      if (!whole && (x1 < view.left || x0 > view.right || y1 < view.top || y0 - 20 > view.bottom)) continue;
       const count = this.world.waitingAt(station);
       const waited = (this.world.time - station.waiting[0]!.since) / this.world.patience(station);
       const lost = this.effects.recentlyLost(station.id, performance.now());
@@ -1169,7 +1183,7 @@ export class Renderer {
       const riders = `${count.toLocaleString("en-US")} ${count === 1 ? "rider" : "riders"}`;
       const mood = lost ? `${riders} waiting; some just gave up` : waited >= 0.8 ? `${riders} waiting, about to give up` : waited < 0.5 ? `${riders} waiting for a train` : `${riders} waiting, growing impatient`;
       const crowd = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity, text: count >= this.world.waitingRoom(station) ? `${mood}. Platform full` : mood };
-      this.people.drawStanding(g, station, color, crowd);
+      this.people.drawStanding(g, station, color, crowd, whole);
       if (crowd.x0 <= crowd.x1) crowds.push(crowd);
     }
     this.markers.crowds = crowds;

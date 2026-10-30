@@ -1,8 +1,10 @@
 import { Graphics } from "pixi.js";
+import { E, N, S, W, bit } from "../sim/dir";
 import { COMMUTE_BACK, COMMUTE_OUT, FACTORY_JOBS } from "../sim/economy";
 import { FACTORY_SIZE } from "../sim/industry";
 import { minuteOfDay } from "../sim/time";
 import type { Station, WaitingGroup, World } from "../sim/world";
+import { multiply } from "./daylight";
 import { CROWD_ARRIVED, CROWD_CALM, CROWD_LEAVING, CROWD_RESTLESS, MAX_FIGURES, WALK_ZOOM, drawFigure } from "./figures";
 import { fromView, project, toView, viewBox, viewTurns } from "./iso";
 import { mix } from "./seasons";
@@ -21,8 +23,17 @@ import { mix } from "./seasons";
 
 /** Walking in from town, in tiles per game minute (1 tile a second at 1×). */
 const WALK_PACE = 0.5;
-/** Getting off, giving up and turning back, in tiles per real second. */
+/** Getting off, giving up and turning back, in tiles per real second; riders who gave up trudge slower. */
 const STEP_PACE = 0.8;
+const TRUDGE_PACE = 0.6;
+/**
+ * The real-time walks run this many times faster at most when the game is sped up, so at 4× and 8×
+ * riders who gave up or got off are gone in a few seconds rather than lingering for game hours
+ * among the next crowd; any faster and they would scurry.
+ */
+const MAX_HURRY = 4;
+/** Riders who gave up stand a moment, red, before setting off, a little apart from each other. */
+const HESITATE = 300;
 /** How far a door may be from the platform's gates, in steps of path; works may be further. */
 const HOME_REACH = 10;
 const WORKS_REACH = 14;
@@ -38,8 +49,12 @@ const MAX_LEAVING = 24;
 const MAX_DOORS = 12;
 /** A station sends a new knot off its trains at most this often, in real ms, as boarding does. */
 const ALIGHT_GAP = 400;
-/** The ten columns along a platform in the order they fill, so a thin crowd spreads along the front. */
-const COLUMN_ORDER = [5, 2, 7, 1, 4, 8, 0, 3, 6, 9];
+/**
+ * The ten columns along a platform in the order they fill, so a thin crowd spreads along the front:
+ * chosen so every count up to ten stands as evenly as it can (five figures every other column),
+ * not in pairs.
+ */
+const COLUMN_ORDER = [4, 8, 0, 6, 2, 9, 3, 5, 1, 7];
 /** How far across the platform each of the three rows stands, as a share of its width from the back. */
 const ROW_ACROSS = [0.82, 0.72, 0.92];
 /** Where riders getting off stand once down from the train. */
@@ -193,6 +208,12 @@ interface Door {
   cum: Float32Array;
   /** 1 where a tall building, business or factory stands in front of the point as the view shows it. */
   hidden: Uint8Array;
+  /** The track tile each point is on, or -1: a figure there is hidden while a train stands on it. */
+  rail: Int32Array;
+  /** Whether the door is nearer the town's middle than the platform is: riders who give up head that way. */
+  townward: boolean;
+  /** Which way (screen x, -1 or 1) the door lies from the platform: a figure walking there leans that way. */
+  lean: number;
   length: number;
   /** Tiles along the platform (view space) of the platform tile it steps onto. */
   gateAlong: number;
@@ -236,8 +257,10 @@ interface Mover {
   /** Where on the platform it starts, view tiles along and share across. */
   along: number;
   across: number;
-  /** ms it stands before walking off (getting off). */
+  /** ms it stands before walking off (getting off, giving up). */
   pause: number;
+  /** Tiles of its way it skips: riders giving up at speed set off from the platform's edge, clear of the crowd. */
+  skip: number;
 }
 
 /** Scratch for one figure walking in this frame. */
@@ -264,8 +287,17 @@ export class People {
   private now = 0;
   private last: number | null = null;
   private zoom = 1;
+  private speed = 1;
   private seen: number;
-  private key = "";
+  /** What the cached paths were built for: the map's versions, the view's turn and the map's size. */
+  private builtFor = [-1, -1, -1, -1];
+  /** Tiles trains stand on this frame, gathered the first time a walker is on track; null until then. */
+  private trainTiles: Set<number> | null = null;
+  /** The figures' colours under this frame's sky (the layer is not tinted: riders getting off are tinted less, so they read at night). */
+  private calm = CROWD_CALM;
+  private leaving = CROWD_LEAVING;
+  private arrived = CROWD_ARRIVED;
+  private tint = 0xffffff;
   private readonly cache = new Map<number, StationPaths | null>();
   private readonly platforms = new Map<number, Platform>();
   private movers: Mover[] = [];
@@ -283,33 +315,51 @@ export class People {
     this.seen = world.nextMomentId - 1;
   }
 
-  /** Starts a frame: moves the people clock on unless paused, and forgets last frame's walkers. */
-  frame(now: number, zoom: number, paused: boolean): void {
+  /**
+   * Starts a frame: moves the people clock on unless paused (faster when the game is sped up, up to
+   * MAX_HURRY), and forgets last frame's walkers.
+   */
+  frame(now: number, zoom: number, paused: boolean, speed = 1): void {
     // A long gap (a hidden tab) is not walked through all at once.
-    if (this.last !== null && !paused) this.now += Math.min(250, Math.max(0, now - this.last));
+    if (this.last !== null && !paused) this.now += Math.min(250, Math.max(0, now - this.last)) * Math.min(MAX_HURRY, Math.max(1, speed));
     this.last = now;
     this.zoom = zoom;
+    this.speed = speed;
     this.walking = 0;
+    this.trainTiles = null;
     const w = this.world;
-    const key = `${w.version}:${w.buildingsVersion}:${viewTurns()}:${w.width}x${w.height}`;
-    if (key !== this.key) {
-      this.key = key;
+    const b = this.builtFor;
+    if (b[0] !== w.version || b[1] !== w.buildingsVersion || b[2] !== viewTurns() || b[3] !== w.width * 65536 + w.height) {
+      b[0] = w.version;
+      b[1] = w.buildingsVersion;
+      b[2] = viewTurns();
+      b[3] = w.width * 65536 + w.height;
       this.cache.clear();
       this.platforms.clear();
     }
+  }
+
+  /** The sky's tint this frame (white by day): everyone takes it, riders getting off only half of it. */
+  sky(tint: number): void {
+    if (tint === this.tint) return;
+    this.tint = tint;
+    this.calm = multiply(CROWD_CALM, tint);
+    this.leaving = multiply(CROWD_LEAVING, tint);
+    this.arrived = multiply(CROWD_ARRIVED, mix(tint, 0xffffff, 0.5));
   }
 
   /**
    * One station's waiting riders in their slots on the platform, into `g`, `color` showing their mood;
    * `box` grows to hold every figure standing. Figures still walking in are kept for `update` to draw.
    */
-  drawStanding(g: Graphics, station: Station, color: number, box: { x0: number; x1: number; y0: number; y1: number }): void {
+  drawStanding(g: Graphics, station: Station, color: number, box: { x0: number; x1: number; y0: number; y1: number }, still = false): void {
     const world = this.world;
     const room = world.waitingRoom(station);
     const count = world.waitingAt(station);
     const figures = Math.min(MAX_FIGURES, Math.ceil((MAX_FIGURES * count) / room));
     const perFigure = room / MAX_FIGURES;
-    const moving = this.zoom >= WALK_ZOOM;
+    // `still` (a picture of the map): everyone stands in their slot, nobody walking or shuffling.
+    const moving = !still && this.zoom >= WALK_ZOOM;
     const paths = moving ? this.pathsFor(station) : null;
     const geo = paths ?? this.platform(station);
     const shares = figureShares(station.waiting, figures, perFigure, this.shares);
@@ -391,7 +441,7 @@ export class People {
     if (this.zoom < WALK_ZOOM) {
       if (!this.cleared) g.clear();
       this.cleared = true;
-      this.movers = this.movers.filter((m) => this.now - m.born < 15_000);
+      if (this.movers.length > 0) this.movers = this.movers.filter((m) => this.now - m.born < 15_000);
       return;
     }
     g.clear();
@@ -421,13 +471,32 @@ export class People {
       const alpha = pt.alpha * Math.min(1, w.at / 0.3);
       if (alpha <= 0.02) continue;
       const bob = 1.2 * Math.abs(Math.sin((Math.PI * w.at) / 0.18));
-      drawFigure(g, pt.x, pt.y - bob, CROWD_CALM, alpha);
+      drawFigure(g, pt.x, pt.y - bob, this.calm, alpha);
     }
   }
 
+  /** Draws everyone getting off, giving up or turned away, dropping those who have gone indoors. */
   private drawMovers(g: Graphics): void {
     const now = this.now;
-    this.movers = this.movers.filter((m) => this.drawMover(g, m, now));
+    const movers = this.movers;
+    let kept = 0;
+    for (let k = 0; k < movers.length; k++) {
+      const m = movers[k]!;
+      if (this.drawMover(g, m, now)) movers[kept++] = m;
+    }
+    movers.length = kept;
+  }
+
+  /** Whether a train stands on track `tile` (-1 for none): walkers there are hidden under it rather than drawn over it. */
+  private underTrain(tile: number): boolean {
+    if (tile < 0) return false;
+    if (!this.trainTiles) {
+      this.trainTiles = new Set();
+      for (const list of [this.world.trains, this.world.rivalTrains]) {
+        for (const t of list) if (t.status !== "away") for (const s of t.path) this.trainTiles.add(s.tile);
+      }
+    }
+    return this.trainTiles.has(tile);
   }
 
   /** Draws one mover; false once it has gone indoors (or its station or door has gone). */
@@ -451,7 +520,7 @@ export class People {
         const back = 1 + (c1 + 1) * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
         const across = 0.5 + (m.across - 0.5) * (1 - Math.pow(1 - t, 2));
         const pt = this.platformPoint(geo, m.along, across);
-        drawFigure(g, pt.x, pt.y - 6 * (1 - back), CROWD_ARRIVED, Math.min(1, age / 120));
+        drawFigure(g, pt.x, pt.y - 6 * (1 - back), this.arrived, Math.min(1, age / 120));
         return true;
       }
       const standing = age - 260;
@@ -461,7 +530,7 @@ export class People {
         const alpha = !door && standing > pause ? 1 - (standing - pause) / 400 : 1;
         const pt = this.platformPoint(geo, m.along, m.across);
         const shift = Math.floor(standing / 400) % 2 === 1 && (hash32(m.door, m.born) & 1) === 1 ? 1 : 0;
-        drawFigure(g, pt.x + shift, pt.y, CROWD_ARRIVED, alpha);
+        drawFigure(g, pt.x + shift, pt.y, this.arrived, alpha);
         return true;
       }
       const total = door.length + this.legLength(paths, door, m.along, m.across);
@@ -470,36 +539,39 @@ export class People {
       const p = walked / total;
       const pt = this.routePoint(paths, door, total - walked, m.along, m.across, 0);
       const alpha = pt.alpha * (p < 0.75 ? 1 : 1 - (p - 0.75) / 0.25);
-      if (alpha > 0.02) drawFigure(g, pt.x, pt.y - 1.2 * Math.abs(Math.sin((Math.PI * walked) / 0.18)), CROWD_ARRIVED, alpha);
+      if (alpha > 0.02) drawFigure(g, pt.x, pt.y - 1.2 * Math.abs(Math.sin((Math.PI * walked) / 0.18)), this.arrived, alpha);
       return true;
     }
     if (!door || !paths) return false;
     const walked = (age / 1000) * STEP_PACE;
     if (m.kind === "leave") {
-      if (age > 10_000) return false;
+      if (age > 12_000) return false;
       const total = door.length + this.legLength(paths, door, m.along, m.across);
-      if (walked >= total) return false;
-      const p = walked / total;
-      const pt = this.routePoint(paths, door, total - walked, m.along, m.across, 0);
-      const alpha = pt.alpha * (1 - smoothstep((p - 0.6) / 0.4));
-      if (alpha > 0.02) drawFigure(g, pt.x, pt.y - 1.2 * Math.abs(Math.sin((Math.PI * walked) / 0.18)), CROWD_LEAVING, alpha);
+      // A moment standing, head turned for home; then a slower walk, still leaning that way.
+      const gone = m.skip + (Math.max(0, age - m.pause) / 1000) * TRUDGE_PACE;
+      if (gone >= total) return false;
+      const p = gone / total;
+      const pt = this.routePoint(paths, door, total - gone, m.along, m.across, 0);
+      const alpha = pt.alpha * (1 - smoothstep((p - 0.6) / 0.4)) * (m.skip > 0 ? Math.min(1, age / 200) : 1);
+      const bob = age < m.pause ? 0 : 1.2 * Math.abs(Math.sin((Math.PI * gone) / 0.18));
+      if (alpha > 0.02) drawFigure(g, pt.x, pt.y - bob, this.leaving, alpha, door.lean);
       return true;
     }
     // Turned away: out from the door towards the station, a stop as they see it is full, then home again.
     const out = 0.55 * door.length;
     const turnAt = (out / STEP_PACE) * 1000;
     let at: number;
-    let color = CROWD_CALM;
+    let color = this.calm;
     let alpha = 1;
     if (age < turnAt) at = walked;
     else if (age < turnAt + 300) {
       at = out;
-      color = mix(CROWD_CALM, CROWD_LEAVING, (age - turnAt) / 300);
+      color = mix(this.calm, this.leaving, (age - turnAt) / 300);
     } else {
       const back = ((age - turnAt - 300) / 1000) * STEP_PACE;
       if (back >= out) return false;
       at = out - back;
-      color = CROWD_LEAVING;
+      color = this.leaving;
       const p = back / out;
       alpha = p < 0.75 ? 1 : 1 - (p - 0.75) / 0.25;
     }
@@ -509,17 +581,36 @@ export class People {
     return true;
   }
 
-  /** Riders who gave up walk home from the front slots; riders turned away from a full platform come out and go back. */
+  /**
+   * Riders who gave up walk home from the front slots, at least two of them so it shows, towards the
+   * town; riders turned away from a full platform come out and go back.
+   */
   private addLeaving(station: Station, paths: StationPaths, momentId: number, riders: number, full: boolean): void {
     const perFigure = this.world.waitingRoom(station) / MAX_FIGURES;
-    const pool = this.pool(paths, batchKind(full ? this.world.time : this.world.time + 1));
-    const n = Math.min(full ? 3 : 8, Math.ceil(riders / perFigure));
+    const kindPool = this.pool(paths, batchKind(full ? this.world.time : this.world.time + 1));
+    // Home lies in town: not across the line, and not out past the platform's far end.
+    const townward = full ? kindPool : kindPool.filter((k) => paths.doors[k]!.townward);
+    const pool = townward.length > 0 ? townward : kindPool;
+    const n = full ? Math.min(3, Math.ceil(riders / perFigure)) : Math.min(8, Math.max(2, Math.ceil(riders / perFigure)));
+    // Sped up, they set off from the platform's edge, so they never stand among the next crowd.
+    const fast = this.speed > 2;
+    let born = this.now;
     for (let k = 0; k < n; k++) {
       const h = hash32(station.id, momentId, k);
       const door = paths.doors[pool[h % pool.length]!]!;
       const slot = slotPoint(k, paths.length);
-      // Turned-away riders set out a little apart, so they don't walk as one.
-      this.movers.push({ kind: full ? "turned" : "leave", stationId: station.id, door: door.tile, born: this.now + (full ? k * 350 : k * 60), along: slot.along, across: slot.across, pause: 0 });
+      // They set out a little apart, so they don't walk as one.
+      this.movers.push({
+        kind: full ? "turned" : "leave",
+        stationId: station.id,
+        door: door.tile,
+        born,
+        along: slot.along,
+        across: slot.across,
+        pause: full || fast ? 0 : HESITATE,
+        skip: !full && fast ? this.legLength(paths, door, slot.along, slot.across) : 0,
+      });
+      born += full ? 350 : 200 + (h % 150);
     }
     const leaving = this.movers.filter((m) => m.kind !== "alight");
     if (leaving.length > MAX_LEAVING) {
@@ -557,7 +648,7 @@ export class People {
       if (paths && k >= n - toWorks) door = paths.doors[paths.works[h % paths.works.length]!]!.tile;
       else if (paths && fallback.length > 0) door = paths.doors[fallback[h % fallback.length]!]!.tile;
       const along = length / 2 - span / 2 + ((k + 0.5) * span) / n;
-      this.movers.push({ kind: "alight", stationId: station.id, door, born: this.now + k * 90, along, across: ALIGHT_ACROSS, pause: 350 + (h % 200) });
+      this.movers.push({ kind: "alight", stationId: station.id, door, born: this.now + k * 90, along, across: ALIGHT_ACROSS, pause: 350 + (h % 200), skip: 0 });
     }
     const alighting = this.movers.filter((m) => m.kind === "alight");
     if (alighting.length > MAX_ALIGHTING) {
@@ -632,8 +723,9 @@ export class People {
       const p = project(v.x, v.y);
       out.x = p.x;
       out.y = p.y;
-      // Fades behind a tall building over the stretch between a point in the open and one hidden.
-      out.alpha = 1 - (hidden[k - 1]! * (1 - t) + hidden[k]! * t);
+      // Fades behind a tall building over the stretch between a point in the open and one hidden;
+      // gone while a train stands on the track it is crossing.
+      out.alpha = this.underTrain(door.rail[k - 1]!) || this.underTrain(door.rail[k]!) ? 0 : 1 - (hidden[k - 1]! * (1 - t) + hidden[k]! * t);
       return out;
     }
     const end = toView(door.xs[door.xs.length - 1]!, door.ys[door.ys.length - 1]!);
@@ -745,8 +837,9 @@ function buildPaths(world: World, station: Station, people: People): StationPath
     tryGate(xs[0]! - along[0]!, ys[0]! - along[1]!, station.tiles[0]!);
     tryGate(xs[last]! + along[0]!, ys[last]! + along[1]!, station.tiles[last]!);
   }
-  // Cheapest paths out from the gates (a bucket queue over small costs): open ground costs least,
-  // so people cross the line where they must rather than walk along it.
+  // Cheapest paths out from the gates (a bucket queue over small costs). Track and yards cost far
+  // more than open ground, and a walker on a rail never steps on along it to the next rail: people
+  // cross the line where they must, square on, and never walk down it.
   const buckets: number[][] = [];
   for (const gate of gateOf.keys()) {
     const l = local(gate % width, Math.floor(gate / width));
@@ -764,12 +857,17 @@ function buildPaths(world: World, station: Station, people: People): StationPath
       if (dist[l] !== c || steps[l]! >= WORKS_REACH) continue;
       const x = wx0 + (l % ww);
       const y = wy0 + Math.floor(l / ww);
-      for (const [dx, dy] of NEIGHBOURS) {
+      const here = world.index(x, y);
+      const onRail = isRail(world, here);
+      for (let d = 0; d < 4; d++) {
+        const [dx, dy] = NEIGHBOURS[d]!;
         const n = local(x + dx, y + dy);
         if (n < 0) continue;
         const tile = world.index(x + dx, y + dy);
         if (!walkable(world, tile)) continue;
-        const cost = c + (world.track[tile] !== 0 || world.yardOf[tile] !== -1 ? TRACK_COST : GROUND_COST);
+        const rail = isRail(world, tile);
+        if (onRail && rail && (world.track[here]! & STEP_BIT[d]!) !== 0) continue;
+        const cost = c + (rail ? TRACK_COST : GROUND_COST);
         if (dist[n]! >= 0 && dist[n]! <= cost) continue;
         dist[n] = cost;
         steps[n] = steps[l]! + 1;
@@ -790,17 +888,28 @@ function buildPaths(world: World, station: Station, people: People): StationPath
     }
     return best;
   };
+  /** How many lines (runs of track or yard) the way from local cell `l` back to its gate crosses. */
+  const crossings = (l: number): number => {
+    let count = 0;
+    let wasRail = false;
+    for (; l >= 0; l = parent[l]!) {
+      const rail = isRail(world, world.index(wx0 + (l % ww), wy0 + Math.floor(l / ww)));
+      if (rail && !wasRail) count++;
+      wasRail = rail;
+    }
+    return count;
+  };
   const candidates: Array<{ tile: number; via: number; use: Use }> = [];
   for (const tile of town.buildings) {
     if (local(tile % width, Math.floor(tile / width)) < 0 || world.buildingOf[tile] !== town.id) continue;
     const via = reached(tile, HOME_REACH);
-    if (via >= 0) candidates.push({ tile, via, use: USE_OF[world.buildingUse[tile]!] ?? "home" });
+    if (via >= 0 && crossings(via) <= 1) candidates.push({ tile, via, use: USE_OF[world.buildingUse[tile]!] ?? "home" });
   }
   for (const business of world.businesses) {
     if (business.townId !== town.id) continue;
     for (const tile of business.tiles) {
       const via = reached(tile, HOME_REACH);
-      if (via >= 0) candidates.push({ tile, via, use: "shop" });
+      if (via >= 0 && crossings(via) <= 1) candidates.push({ tile, via, use: "shop" });
     }
   }
   candidates.sort((a, b) => dist[a.via]! - dist[b.via]! || a.tile - b.tile);
@@ -816,7 +925,7 @@ function buildPaths(world: World, station: Station, people: People): StationPath
         const tile = world.index(f.x + ox, f.y + oy);
         if (tile < 0) continue;
         const via = reached(tile, WORKS_REACH);
-        if (via >= 0 && (!best || dist[via]! < dist[best.via]!)) best = { tile, via };
+        if (via >= 0 && crossings(via) <= 1 && (!best || dist[via]! < dist[best.via]!)) best = { tile, via };
       }
     }
     if (best) {
@@ -858,6 +967,9 @@ function buildPaths(world: World, station: Station, people: People): StationPath
       ys: new Float32Array(n),
       cum: new Float32Array(n),
       hidden: new Uint8Array(n),
+      rail: new Int32Array(n),
+      townward: Math.hypot((c.tile % width) - town.x, Math.floor(c.tile / width) - town.y) < Math.hypot(xs[mid]! - town.x, ys[mid]! - town.y),
+      lean: 0,
       length: 0,
       gateAlong: 0,
     };
@@ -865,6 +977,8 @@ function buildPaths(world: World, station: Station, people: People): StationPath
       door.xs[k] = pts[2 * k]!;
       door.ys[k] = pts[2 * k + 1]!;
       if (k > 0) door.cum[k] = door.cum[k - 1]! + Math.hypot(door.xs[k]! - door.xs[k - 1]!, door.ys[k]! - door.ys[k - 1]!);
+      const on = world.index(Math.floor(door.xs[k]!), Math.floor(door.ys[k]!));
+      door.rail[k] = on >= 0 && isRail(world, on) ? on : -1;
       const v = toView(door.xs[k]!, door.ys[k]!);
       const fx = Math.floor(v.x);
       const fy = Math.floor(v.y);
@@ -875,6 +989,8 @@ function buildPaths(world: World, station: Station, people: People): StationPath
       }
     }
     door.length = door.cum[n - 1]!;
+    const front = toView(door.xs[0]!, door.ys[0]!);
+    door.lean = project(front.x, front.y).x >= geo.midX ? 1 : -1;
     const pv = toView(px + 0.5, py + 0.5);
     door.gateAlong = geo.alongViewX ? pv.x - geo.vx0 : pv.y - geo.vy0;
     doors.push(door);
@@ -901,9 +1017,9 @@ function buildPaths(world: World, station: Station, people: People): StationPath
   };
 }
 
-/** What a step costs in the search for paths: over open ground, and along or across track and yards. */
+/** What a step costs in the search for paths: over open ground, and onto track or a yard (a crossing is a long way round's worth). */
 const GROUND_COST = 2;
-const TRACK_COST = 6;
+const TRACK_COST = 40;
 
 const NEIGHBOURS: ReadonlyArray<readonly [number, number]> = [
   [1, 0],
@@ -911,6 +1027,13 @@ const NEIGHBOURS: ReadonlyArray<readonly [number, number]> = [
   [0, 1],
   [0, -1],
 ];
+/** The track edge each of NEIGHBOURS leaves by: east, west, south, north. */
+const STEP_BIT = [bit(E), bit(W), bit(S), bit(N)];
+
+/** Whether trains run over `tile`: track, a yard, or the rival's line. */
+function isRail(world: World, tile: number): boolean {
+  return world.track[tile] !== 0 || world.yardOf[tile] !== -1 || world.rivalAt(tile);
+}
 /** The view tiles in front of a point: what stands there is drawn over it. */
 const FRONT: ReadonlyArray<readonly [number, number]> = [
   [1, 0],

@@ -55,6 +55,11 @@ describe("waiting crowds", () => {
     const columns = new Set(Array.from({ length: 10 }, (_, i) => slotPoint(i, 3).along));
     expect(columns.size).toBe(10);
     expect(slotPoint(4, 3)).toEqual(slotPoint(4, 3));
+    // A thin crowd spreads out rather than standing in pairs: up to five, no two in neighbouring columns.
+    for (let n = 2; n <= 5; n++) {
+      const cols = Array.from({ length: n }, (_, i) => Math.round(slotPoint(i, 10).along - 0.5)).sort((a, b) => a - b);
+      for (let k = 1; k < n; k++) expect(cols[k]! - cols[k - 1]!).toBeGreaterThan(1);
+    }
     // Three rows deep, the front row first.
     expect(new Set(Array.from({ length: 30 }, (_, i) => slotPoint(i, 3).across)).size).toBe(3);
   });
@@ -110,6 +115,30 @@ describe("paths from town to platform", () => {
     const { world, station } = townAndStation(true);
     setView(0, world.width, world.height);
     expect(station.townId).not.toBeNull();
+    expect(new People(world).doorsOf(station)).toEqual([]);
+  });
+
+  it("cross a line between town and station once, square on, and never walk along the rails", () => {
+    const { world, station } = townAndStation();
+    // A double line between the town (rows 7–8) and the station's line (row 14).
+    unwrap(world.layTrack(World.trackPath(2, 11, 40, 11)));
+    unwrap(world.layTrack(World.trackPath(2, 12, 40, 12)));
+    setView(0, world.width, world.height);
+    const doors = new People(world).doorsOf(station);
+    expect(doors.length).toBeGreaterThan(0);
+    for (const door of doors) {
+      const rails = new Set(door.points.map(([x, y]) => world.index(Math.floor(x), Math.floor(y))).filter((t) => world.track[t] !== 0 && world.stationOf[t] === -1));
+      // One tile of each track, in one column: straight across.
+      expect(rails.size).toBe(2);
+      expect(new Set([...rails].map((t) => t % world.width)).size).toBe(1);
+    }
+  });
+
+  it("are dropped where the town lies beyond two separate lines", () => {
+    const { world, station } = townAndStation();
+    unwrap(world.layTrack(World.trackPath(2, 10, 40, 10)));
+    unwrap(world.layTrack(World.trackPath(2, 12, 40, 12)));
+    setView(0, world.width, world.height);
     expect(new People(world).doorsOf(station)).toEqual([]);
   });
 
