@@ -507,7 +507,8 @@ const NEWS_KEPT = 20;
 /** Something the map shows for a moment: takings at a station, riders giving up, a town building. */
 export type MomentInput =
   | { kind: "earned"; stationId: number; trainId: number; amount: number; freight: boolean; first: boolean; tonnes?: number; cargo?: Cargo; hard?: boolean }
-  | { kind: "lost"; stationId: number; riders: number }
+  /** Riders who gave up waiting; `full`: riders turned away at a full platform, who never stood on it. */
+  | { kind: "lost"; stationId: number; riders: number; full?: true }
   /** `from`: the freight station whose materials paid for most of it, and what they were; null for a town built without them. */
   | { kind: "built"; tile: number; from: number | null; cargo: Cargo | null }
   | { kind: "land"; tile: number; amount: number }
@@ -3507,7 +3508,7 @@ export class World implements TrainWorld {
   }
 
   /** The town whose centre is nearest (x, y), the lowest id on a tie. */
-  private nearestTown(x: number, y: number): Town | undefined {
+  nearestTown(x: number, y: number): Town | undefined {
     let best: { town: Town; dist: number } | undefined;
     for (const town of this.towns) {
       const dist = Math.hypot(x - town.x, y - town.y);
@@ -3640,7 +3641,7 @@ export class World implements TrainWorld {
       if (staying > 0) station.waiting.push({ count: staying, since: at, to, via });
       town.lost += share - staying;
       town.lostToday += share - staying;
-      if (share - staying > 0) this.moment({ kind: "lost", stationId: station.id, riders: share - staying });
+      if (share - staying > 0) this.moment({ kind: "lost", stationId: station.id, riders: share - staying, full: true });
     }
   }
 

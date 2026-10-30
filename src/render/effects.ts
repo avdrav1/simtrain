@@ -2,7 +2,7 @@ import { Container, Graphics, Text } from "pixi.js";
 import { CARGO_INFO, type Cargo } from "../sim/industry";
 import type { Station, World } from "../sim/world";
 import { CARGO_COLORS } from "./colors";
-import { CROWD_CALM, drawFigure } from "./figures";
+import { CROWD_CALM, WALK_ZOOM, drawFigure } from "./figures";
 import { project, toScreen, viewBox } from "./iso";
 
 /** The font of every label on the map. */
@@ -60,8 +60,6 @@ const TRAIL_CUBE = 6;
 const WALK_LIFE = 600;
 const WALK_GAP = 400;
 const MAX_WALKERS = 32;
-/** Below this zoom riders are too small to see stepping aboard. */
-const WALK_ZOOM = 0.6;
 
 /** How many figures step aboard for `riders` boarding: one for each ten or part, at most four. */
 export function walkersFor(riders: number): number {

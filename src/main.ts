@@ -494,6 +494,7 @@ app.ticker.add((ticker) => {
     }
     if (steps === MAX_STEPS_PER_FRAME) pending = 0;
   }
+  renderer.paused = ui.paused;
   renderer.render(controller.overlay());
   // Nothing of the game's (year reports, offers, messages) comes up over the intro.
   if (!intro?.active) hud.update();
