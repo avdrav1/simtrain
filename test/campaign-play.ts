@@ -83,13 +83,17 @@ export function passingLoop(world: World, line: readonly number[]): void {
   unwrap(world.layTrack([tiles[0]!, ...side, tiles.at(-1)!].map(at)));
 }
 
-/** A freight station serving `town` and collecting from no factory, as near `toward` as it can be. */
+/**
+ * A freight station serving `town` and collecting from no factory, as near `toward` as it can be. Within
+ * a new town's square (CATCHMENT), however far the town has grown: the plays then build where they always have.
+ */
 function townFreightStation(world: World, town: Town, toward: { x: number; y: number }): Station {
   const reach = CATCHMENT + 1;
+  const inFloor = (t: number) => Math.max(Math.abs((t % world.width) - town.x), Math.abs(Math.floor(t / world.width) - town.y)) <= CATCHMENT;
   return placeNear(
     world,
     { x0: town.x - reach, y0: town.y - reach, x1: town.x + reach, y1: town.y + reach },
-    (tiles) => world.townNear(tiles)?.id === town.id && !world.factoryNear(tiles),
+    (tiles) => tiles.some(inFloor) && world.townNear(tiles)?.id === town.id && !world.factoryNear(tiles),
     toward,
   );
 }

@@ -8,6 +8,7 @@ import { createScenario } from "../src/sim/scenario";
 import { MINUTES_PER_DAY } from "../src/sim/time";
 import { World } from "../src/sim/world";
 import { lessonFor } from "../src/ui/lesson";
+import { adoptionsOf } from "./catchment-maps";
 import { playSteel } from "./steel-play";
 
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
@@ -48,6 +49,7 @@ describe("the steel mission", () => {
 
   it("can be won within its budget, with a month to spare, by a plain freight network", () => {
     const world = createMission("steel");
+    const adopted = adoptionsOf(world);
     playSteel(world);
     const built = mission.funds - world.money!;
     let lowest = world.money!;
@@ -63,6 +65,8 @@ describe("the steel mission", () => {
     expect(world.goal!.endedAt!).toBeLessThanOrEqual((mission.config.deadlineDay - 2) * MINUTES_PER_DAY);
     expect(built).toBeLessThan(mission.funds * 0.8);
     expect(missionStars(world)).toEqual({ count: 3, early: true, kept: true });
+    // No yard or interchange of the play's comes to serve a town as the towns grow.
+    expect(adopted).toEqual([]);
   });
 
   it("can't be won by making steel without selling it: the works' yard fills first", () => {

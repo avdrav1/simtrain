@@ -1,0 +1,771 @@
+{
+ "scenario small 1": {
+  "hash": "276559471f95a6ca9b261e6ded54cbfbbe3504b203683e0f3056f046bace08bf"
+ },
+ "scenario small 2": {
+  "hash": "62622d6605096a2ebdd9ba1fe8171e5098c26e96379774992aeea7f3c0d34d29"
+ },
+ "scenario small 3": {
+  "hash": "e58f3f8ae0159f4c6ed411ea8e6c628763456da6e8c648da42090521be60659b"
+ },
+ "scenario small 4": {
+  "hash": "a7db0073eba991b3517d257069008f204ef92a1cfcc0b6da8e75e1942ae19b64"
+ },
+ "scenario small 5": {
+  "hash": "040a52a93d27c3da059ce4a87311d935279861d4f74bb69fca994142e2287727"
+ },
+ "scenario normal 1": {
+  "hash": "25c3754321d29dfde7cf66f164964f3d544a5a7ca3c38da26041ecf4cc0d5737"
+ },
+ "scenario normal 2": {
+  "hash": "c69f9d6d3f18a4f19ac479c250db8e0a38752deb996099b403435f474305f3c5"
+ },
+ "scenario normal 3": {
+  "hash": "f5d4a3e0766569927d09239780aa6a5908a9136353f1bd5ebcaf291ce7e5cfe0"
+ },
+ "scenario normal 4": {
+  "hash": "e7090978e116df779ed3267f7073888b6446d35f8dc8623a131292f3011b02db"
+ },
+ "scenario normal 5": {
+  "hash": "4ebeafc9d91e14b02f31460fb9fd0e23315962e12bb4308972a0f9fb72a468f4"
+ },
+ "scenario large 1": {
+  "hash": "d5f4480a1f27af10ea58f025827d30a0934fe5414d60e8413f41edf82393e204"
+ },
+ "scenario large 2": {
+  "hash": "d75cb3f064152212fabd2e6a80b4176c8b6b1eb7095d368d5dcd4b6984c0ba0e"
+ },
+ "scenario large 3": {
+  "hash": "3408c8c21f35a0694485686b48ca520f9a01e50d0d9f2b53feac948b8e6860f1"
+ },
+ "scenario large 4": {
+  "hash": "4c9715b715204bae152f353a99490e20ac2100d6361dedde82fa76aacadcb25e"
+ },
+ "scenario large 5": {
+  "hash": "96637cf97c93f20e519e0851f08b57d716b663543a97ad70cbe65ef039b1d8ca"
+ },
+ "scenario huge 1": {
+  "hash": "4ef549141585365356bb55b4111bbc80fb83b1b5216964775fa1d9435a9ba9a1"
+ },
+ "scenario huge 2": {
+  "hash": "ac6702d7c74c0b1078481fe905becca42614d9e88135f308e0e198ac7fbcf709"
+ },
+ "scenario huge 3": {
+  "hash": "d1a166fca10dadad69cd6be8ddec14ab51a9053e5ddf1094d1e65f8630c97853"
+ },
+ "scenario huge 4": {
+  "hash": "39ecac673fb06feb44fe2d357b0c3fda9d9dad5b5a9d3b631a9f64d88ed6a481"
+ },
+ "scenario huge 5": {
+  "hash": "3e07eb3a57bee8d2549441b6e0a1acda1628b8085cca5b43a11696f33aed5234"
+ },
+ "showcase plain normal 2": {
+  "hash": "85ad59f5ed13ed3082435d60623fbe367e47d2dc8eb9f61d73d34087d8afff9d"
+ },
+ "showcase developed normal 2": {
+  "hash": "129de67d0bdebe20748597fa0621a878479d8f7fa8240ff5da6562e6d48618c0",
+  "stations": [
+   [
+    1,
+    null,
+    "West line"
+   ],
+   [
+    2,
+    null,
+    "East line"
+   ],
+   [
+    3,
+    null,
+    "Main Line Depot"
+   ],
+   [
+    4,
+    1,
+    "Queensferry"
+   ],
+   [
+    5,
+    2,
+    "Brookvale"
+   ],
+   [
+    6,
+    4,
+    "Northcliff"
+   ],
+   [
+    7,
+    5,
+    "Oakridge"
+   ],
+   [
+    8,
+    3,
+    "Glenrock"
+   ],
+   [
+    9,
+    null,
+    "Northcliff Cement Works"
+   ],
+   [
+    10,
+    null,
+    "Glenrock Brickworks"
+   ],
+   [
+    11,
+    null,
+    "Main Line Interchange"
+   ],
+   [
+    12,
+    1,
+    "Queensferry Freight"
+   ],
+   [
+    13,
+    2,
+    "Brookvale Freight"
+   ],
+   [
+    14,
+    3,
+    "Glenrock Freight"
+   ],
+   [
+    15,
+    4,
+    "Northcliff Freight"
+   ],
+   [
+    16,
+    5,
+    "Oakridge Freight"
+   ],
+   [
+    17,
+    null,
+    "Queensferry Colliery"
+   ],
+   [
+    18,
+    null,
+    "Glenrock Steel Works"
+   ],
+   [
+    19,
+    null,
+    "Queensferry Iron Mine"
+   ],
+   [
+    20,
+    null,
+    "Glenrock Steel Works 2"
+   ]
+  ]
+ },
+ "showcase plain normal 3": {
+  "hash": "e5657748e80cac8de3adf3dd9286bb7d5e0cf5f4b3c9a9d5fcdee8bbf6e47e8b"
+ },
+ "showcase developed normal 3": {
+  "hash": "19e119c9cfbad60d6f9c08f966a263f6cb0131ac97cb3298695c212a6d799804",
+  "stations": [
+   [
+    1,
+    null,
+    "West line"
+   ],
+   [
+    2,
+    null,
+    "East line"
+   ],
+   [
+    3,
+    null,
+    "Main Line Depot"
+   ],
+   [
+    4,
+    1,
+    "Elmstead"
+   ],
+   [
+    5,
+    4,
+    "Harrowgate"
+   ],
+   [
+    6,
+    2,
+    "Queensferry"
+   ],
+   [
+    7,
+    5,
+    "Millbrook"
+   ],
+   [
+    8,
+    3,
+    "Brookvale"
+   ],
+   [
+    9,
+    null,
+    "Millbrook Sawmill"
+   ],
+   [
+    10,
+    null,
+    "Elmstead Timber Yard"
+   ],
+   [
+    11,
+    null,
+    "Main Line Interchange"
+   ],
+   [
+    12,
+    1,
+    "Elmstead Freight"
+   ],
+   [
+    13,
+    2,
+    "Queensferry Freight"
+   ],
+   [
+    14,
+    3,
+    "Brookvale Freight"
+   ],
+   [
+    15,
+    4,
+    "Harrowgate Freight"
+   ],
+   [
+    16,
+    5,
+    "Millbrook Freight"
+   ],
+   [
+    17,
+    null,
+    "Elmstead Colliery"
+   ],
+   [
+    18,
+    null,
+    "Elmstead Steel Works"
+   ]
+  ]
+ },
+ "showcase plain huge 2": {
+  "hash": "fa228047a28a099cd326fa2338d52b6ecf7e04c6c6ff883cc370f5cb0fd45a13"
+ },
+ "showcase developed huge 2": {
+  "hash": "9b35c9152424c6d341665528f9c1c3ff7ee529aa118d4784544093f1863dd91b",
+  "stations": [
+   [
+    1,
+    null,
+    "North line"
+   ],
+   [
+    2,
+    null,
+    "South line"
+   ],
+   [
+    3,
+    null,
+    "Main Line Depot"
+   ],
+   [
+    4,
+    1,
+    "Elmstead"
+   ],
+   [
+    5,
+    5,
+    "Thornbury"
+   ],
+   [
+    6,
+    9,
+    "Stonebridge"
+   ],
+   [
+    7,
+    4,
+    "Brookvale"
+   ],
+   [
+    8,
+    6,
+    "Ashford"
+   ],
+   [
+    9,
+    6,
+    "Ashford 2"
+   ],
+   [
+    10,
+    11,
+    "Kingsbury"
+   ],
+   [
+    11,
+    2,
+    "Ivybridge"
+   ],
+   [
+    12,
+    3,
+    "Fairhaven"
+   ],
+   [
+    13,
+    3,
+    "Fairhaven 2"
+   ],
+   [
+    14,
+    7,
+    "Juniper Falls"
+   ],
+   [
+    15,
+    10,
+    "Oakridge"
+   ],
+   [
+    16,
+    12,
+    "Millbrook"
+   ],
+   [
+    17,
+    8,
+    "Riverton"
+   ],
+   [
+    18,
+    null,
+    "Brookvale Cement Works"
+   ],
+   [
+    19,
+    null,
+    "Thornbury Brickworks"
+   ],
+   [
+    20,
+    null,
+    "Fairhaven Quarry"
+   ],
+   [
+    21,
+    null,
+    "Millbrook Timber Yard"
+   ],
+   [
+    22,
+    null,
+    "Fairhaven Sawmill"
+   ],
+   [
+    23,
+    null,
+    "Main Line Interchange"
+   ],
+   [
+    24,
+    1,
+    "Elmstead Freight"
+   ],
+   [
+    25,
+    2,
+    "Ivybridge Freight"
+   ],
+   [
+    26,
+    3,
+    "Fairhaven Freight"
+   ],
+   [
+    27,
+    3,
+    "Fairhaven Freight 2"
+   ],
+   [
+    28,
+    4,
+    "Brookvale Freight"
+   ],
+   [
+    29,
+    5,
+    "Thornbury Freight"
+   ],
+   [
+    30,
+    6,
+    "Ashford Freight"
+   ],
+   [
+    31,
+    7,
+    "Juniper Falls Freight"
+   ],
+   [
+    32,
+    8,
+    "Riverton Freight"
+   ],
+   [
+    33,
+    8,
+    "Riverton Freight 2"
+   ],
+   [
+    34,
+    9,
+    "Stonebridge Freight"
+   ],
+   [
+    35,
+    10,
+    "Oakridge Freight"
+   ],
+   [
+    36,
+    11,
+    "Kingsbury Freight"
+   ],
+   [
+    37,
+    12,
+    "Millbrook Freight"
+   ],
+   [
+    38,
+    12,
+    "Millbrook Freight 2"
+   ],
+   [
+    39,
+    null,
+    "Stonebridge Coal Mine"
+   ],
+   [
+    40,
+    null,
+    "Stonebridge Steel Works"
+   ],
+   [
+    41,
+    null,
+    "Thornbury Iron Mine"
+   ],
+   [
+    42,
+    null,
+    "Stonebridge Steel Works 2"
+   ],
+   [
+    45,
+    null,
+    "Stonebridge Coal Mine 2"
+   ],
+   [
+    46,
+    null,
+    "Thornbury Steel Works"
+   ]
+  ]
+ },
+ "showcase plain huge 3": {
+  "hash": "c4578ff4f51b0f04f465f702b3ca3f1ec04731d5fe2a8110048852e0bf7ea5d1"
+ },
+ "showcase developed huge 3": {
+  "hash": "e61d3f1c871641276d9b3a2bec29ff01112f1f9ce279b25afd3ff807626861c2",
+  "stations": [
+   [
+    1,
+    null,
+    "West line"
+   ],
+   [
+    2,
+    null,
+    "East line"
+   ],
+   [
+    3,
+    null,
+    "Main Line Depot"
+   ],
+   [
+    4,
+    1,
+    "Glenrock"
+   ],
+   [
+    5,
+    5,
+    "Ivybridge"
+   ],
+   [
+    6,
+    4,
+    "Harrowgate"
+   ],
+   [
+    7,
+    7,
+    "Queensferry"
+   ],
+   [
+    8,
+    10,
+    "Thornbury"
+   ],
+   [
+    9,
+    10,
+    "Thornbury 2"
+   ],
+   [
+    10,
+    8,
+    "Cedar Hill"
+   ],
+   [
+    11,
+    6,
+    "Oakridge"
+   ],
+   [
+    12,
+    12,
+    "Juniper Falls"
+   ],
+   [
+    13,
+    12,
+    "Juniper Falls 2"
+   ],
+   [
+    14,
+    3,
+    "Dunmore"
+   ],
+   [
+    15,
+    11,
+    "Riverton"
+   ],
+   [
+    16,
+    2,
+    "Millbrook"
+   ],
+   [
+    17,
+    9,
+    "Northcliff"
+   ],
+   [
+    18,
+    null,
+    "Oakridge Cement Works"
+   ],
+   [
+    19,
+    null,
+    "Queensferry Timber Yard"
+   ],
+   [
+    20,
+    null,
+    "Cedar Hill Sawmill"
+   ],
+   [
+    21,
+    null,
+    "Oakridge Brickworks"
+   ],
+   [
+    22,
+    null,
+    "Cedar Hill Quarry"
+   ],
+   [
+    23,
+    null,
+    "Main Line Interchange"
+   ],
+   [
+    24,
+    1,
+    "Glenrock Freight"
+   ],
+   [
+    25,
+    2,
+    "Millbrook Freight"
+   ],
+   [
+    26,
+    3,
+    "Dunmore Freight"
+   ],
+   [
+    27,
+    4,
+    "Harrowgate Freight"
+   ],
+   [
+    28,
+    5,
+    "Ivybridge Freight"
+   ],
+   [
+    29,
+    6,
+    "Oakridge Freight"
+   ],
+   [
+    30,
+    6,
+    "Oakridge Freight 2"
+   ],
+   [
+    31,
+    7,
+    "Queensferry Freight"
+   ],
+   [
+    32,
+    8,
+    "Cedar Hill Freight"
+   ],
+   [
+    33,
+    8,
+    "Cedar Hill Freight 2"
+   ],
+   [
+    34,
+    9,
+    "Northcliff Freight"
+   ],
+   [
+    35,
+    10,
+    "Thornbury Freight"
+   ],
+   [
+    36,
+    11,
+    "Riverton Freight"
+   ],
+   [
+    37,
+    12,
+    "Juniper Falls Freight"
+   ],
+   [
+    38,
+    12,
+    "Juniper Falls Freight 2"
+   ],
+   [
+    39,
+    null,
+    "Thornbury Coal Mine"
+   ],
+   [
+    40,
+    null,
+    "Queensferry Steel Works"
+   ],
+   [
+    41,
+    null,
+    "Queensferry Iron Mine"
+   ],
+   [
+    42,
+    null,
+    "Queensferry Steel Works 2"
+   ],
+   [
+    43,
+    null,
+    "Main Line Interchange 2"
+   ],
+   [
+    44,
+    null,
+    "Queensferry Steel Works 3"
+   ],
+   [
+    47,
+    null,
+    "Queensferry Iron Mine 2"
+   ],
+   [
+    48,
+    null,
+    "Glenrock Steel Works"
+   ],
+   [
+    49,
+    null,
+    "Main Line Interchange 3"
+   ],
+   [
+    50,
+    null,
+    "Glenrock Steel Works 2"
+   ]
+  ]
+ },
+ "campaign 1": {
+  "hash": "a756423cc354200a746c060dd252c81254af550a83f622b184057cf7dd4f48e9"
+ },
+ "campaign 2": {
+  "hash": "79bafd94ef9a44087ad66e45131e796b788fbd071430d52445bce12c3588f23d"
+ },
+ "campaign 3": {
+  "hash": "e41130b5f4282f0ed2c567831287254ee267a1383c63036290bf63718cb0c107"
+ },
+ "campaign 4": {
+  "hash": "59089647200dd3133215e146243aa55cb35691ed7d50a9698c2429b20a2ffc40"
+ },
+ "campaign 5": {
+  "hash": "a21ee4cbaaa12d420e1659dea60070f6b36559cd44ebc9f5b6995d446cd1381b"
+ },
+ "campaign 6": {
+  "hash": "cecfcd2e33ec754d38515ad78674315b8ffbec57cbaadbb4de6dc3c35ae4b0fe"
+ },
+ "campaign 7": {
+  "hash": "0d9beea3adbac192266d24ac60a3f07de9a9968b050cd10abcce5e0f4b75cd43"
+ },
+ "mission steel": {
+  "hash": "f12abe2379f9825e44f2fae58093f34c94c20138f76b3407e5a486e50a8f4436"
+ },
+ "daily 2026-10-07": {
+  "hash": "db1a79f5992cb90f857e37e348b5716c4fc2b0ddfe3ee2687be7a1cd80c9ab52"
+ }
+}

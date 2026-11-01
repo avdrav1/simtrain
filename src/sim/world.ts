@@ -174,7 +174,7 @@ const JAM_MINUTES = 3;
 
 /**
  * A freight station with a platform tile within this many tiles of a depot's platform takes its
- * materials: a wider reach than a town's (CATCHMENT) or a factory's (FACTORY_CATCHMENT).
+ * materials: a wider reach than a new town's catchment (World.catchment) or a factory's (FACTORY_CATCHMENT).
  */
 export const INTERCHANGE_REACH = 6;
 /** Metal sold at an interchange is paid as if carried this many tiles further, on to the eastern market. */
@@ -203,8 +203,17 @@ export function yardSides(axis: Axis): [Dir, Dir] {
 
 /** Platform length in tiles. */
 export const STATION_LENGTH = 3;
-/** A station serves a town when any platform tile is within this many tiles (Chebyshev) of its centre. */
+/**
+ * A station serves a town when any platform tile is within the town's catchment (World.catchment) of
+ * its centre, Chebyshev: a square. This is the least it is, a new town's (9 tiles across).
+ */
 export const CATCHMENT = 4;
+/** How far past most of a town's houses its catchment reaches, so a station at the edge of a grown town still serves it. */
+export const CATCHMENT_MARGIN = 2;
+/** The most a catchment reaches: a town never builds further than GROWTH_RADIUS out, and its edge houses are the ragged last few. */
+export const CATCHMENT_MAX = GROWTH_RADIUS - 2;
+/** Percentage of a town's buildings its catchment takes in before the margin: past the stragglers, round the bulk of the town. */
+const CATCHMENT_PERCENT = 90;
 /**
  * Generated towns keep their centres at least this many tiles (Chebyshev) clear of the reach of a
  * factory or a depot: about as far as an average town grows, so a town doesn't grow into either.
@@ -672,6 +681,14 @@ export class World implements TrainWorld {
   moments: MapMoment[] = [];
   nextMomentId = 1;
   private nextNewsId = 1;
+  /** Each town's catchment by id, and the counts it was worked out at (see catchment). Not saved: it follows from what is. */
+  private catchmentCache: { buildings: number; factories: number; towns: number; stations: number; radius: Map<number, number> } = {
+    buildings: -1,
+    factories: -1,
+    towns: -1,
+    stations: -1,
+    radius: new Map(),
+  };
   /**
    * Bumped on every change views draw from cached layers (terrain, track, stations, towns, factories,
    * trains, goal). Stockpiles and cargo change without bumping it; views read those every frame.
@@ -941,16 +958,83 @@ export class World implements TrainWorld {
     return town;
   }
 
-  /** The town whose centre is nearest any of `tiles`, if one is within the catchment. */
+  /**
+   * The town whose centre is nearest any of `tiles`, if one is within its catchment square (catchment).
+   * Squares never overlap, so the nearest-centre rule only stands guard.
+   */
   townNear(tiles: readonly number[]): Town | undefined {
     let best: { town: Town; dist: number } | undefined;
     for (const town of this.towns) {
+      const reach = this.catchment(town);
       for (const tile of tiles) {
         const dist = Math.max(Math.abs((tile % this.width) - town.x), Math.abs(Math.floor(tile / this.width) - town.y));
-        if (dist <= CATCHMENT && (!best || dist < best.dist)) best = { town, dist };
+        if (dist <= reach && (!best || dist < best.dist)) best = { town, dist };
       }
     }
     return best?.town;
+  }
+
+  /**
+   * How far (Chebyshev) from its centre a station's platform serves `town`: CATCHMENT_MARGIN past most
+   * of its buildings (catchmentWanted), so the square grows and shrinks with the town, but never under
+   * CATCHMENT and never past catchmentCap. Read every frame by the outline and many times over by site
+   * searches, so it is kept until the buildings, factories, towns or stations change.
+   */
+  catchment(town: Town): number {
+    const cache = this.catchmentCache;
+    if (
+      cache.buildings !== this.buildingsVersion ||
+      cache.factories !== this.factories.length ||
+      cache.towns !== this.towns.length ||
+      cache.stations !== this.nextStationId
+    ) {
+      // A new station may be a depot, which moves a cap; it is a cheap recompute either way.
+      this.catchmentCache = { buildings: this.buildingsVersion, factories: this.factories.length, towns: this.towns.length, stations: this.nextStationId, radius: new Map() };
+    }
+    let reach = this.catchmentCache.radius.get(town.id);
+    if (reach === undefined) {
+      reach = Math.max(CATCHMENT, Math.min(this.catchmentWanted(town), this.catchmentCap(town)));
+      this.catchmentCache.radius.set(town.id, reach);
+    }
+    return reach;
+  }
+
+  /**
+   * How far a town's catchment would reach left to grow: CATCHMENT_MARGIN past CATCHMENT_PERCENT of its
+   * buildings, so the ragged last few houses at its edge don't stretch it. Before the floor and the cap.
+   */
+  catchmentWanted(town: Town): number {
+    const n = town.buildings.length;
+    if (n === 0) return CATCHMENT_MARGIN;
+    const dists = town.buildings.map((b) => Math.max(Math.abs((b % this.width) - town.x), Math.abs(Math.floor(b / this.width) - town.y)));
+    dists.sort((a, b) => a - b);
+    return dists[Math.ceil((n * CATCHMENT_PERCENT) / 100) - 1]! + CATCHMENT_MARGIN;
+  }
+
+  /**
+   * The furthest a town's catchment may reach. A platform's tiles are within STATION_LENGTH - 1 of each
+   * other, so one tile serving a town and another collecting from a factory need the factory within
+   * reach + FACTORY_CATCHMENT + STATION_LENGTH - 1 of the centre. The cap keeps every factory one tile
+   * further than that, open or closed (its old yards are still its own, and a square shouldn't jump
+   * when one shuts), and every depot tile likewise past INTERCHANGE_REACH: so no station both serves a
+   * town and collects from a factory or takes from a depot, as the generator's FACTORY_TOWN_GAP and
+   * DEPOT_TOWN_GAP promise. Two towns' squares stay apart, so no station could serve both. Generated
+   * maps leave every cap at CATCHMENT or more (test/catchment-generation.test.ts), so the floor never
+   * has to override it there.
+   */
+  catchmentCap(town: Town): number {
+    let cap = CATCHMENT_MAX;
+    for (const f of this.factories) cap = Math.min(cap, distanceToFactory(f.x, f.y, town.x, town.y) - FACTORY_CATCHMENT - STATION_LENGTH);
+    for (const depot of this.depots()) {
+      for (const d of depot.tiles) {
+        const dist = Math.max(Math.abs((d % this.width) - town.x), Math.abs(Math.floor(d / this.width) - town.y));
+        cap = Math.min(cap, dist - INTERCHANGE_REACH - STATION_LENGTH);
+      }
+    }
+    for (const other of this.towns) {
+      if (other !== town) cap = Math.min(cap, Math.floor((Math.max(Math.abs(other.x - town.x), Math.abs(other.y - town.y)) - 1) / 2));
+    }
+    return cap;
   }
 
   // ---- factories ----
@@ -1999,18 +2083,19 @@ export class World implements TrainWorld {
     const depot = kind === "freight" && !railway && !town && !factory ? this.depotNear(tiles) : undefined;
     // Named after the town it serves, else the factory it collects from, else the depot it takes from;
     // later ones of the same kind get a number.
-    const namesake = town
-      ? kind === "freight" ? `${town.name} Freight` : town.name
-      : (factory?.name ?? (depot && `${depot.name.replace(/ Depot$/, "")} Interchange`));
+    const namesake = factory?.name ?? (depot && `${depot.name.replace(/ Depot$/, "")} Interchange`);
     const earlier = [...this.stations.values()].filter((s) =>
-      town
-        ? s.townId === town.id && s.kind === kind
-        : factory
-          ? s.townId === null && s.factoryId === factory.id
-          : depot !== undefined && s.townId === null && s.factoryId === null && this.depotNear(s.tiles)?.id === depot.id,
+      factory
+        ? s.townId === null && s.factoryId === factory.id
+        : depot !== undefined && s.townId === null && s.factoryId === null && this.depotNear(s.tiles)?.id === depot.id,
     ).length;
-    const name =
-      namesake === undefined ? `Station ${this.nextStationId}` : earlier === 0 ? namesake : `${namesake} ${earlier + 1}`;
+    const name = town
+      ? this.townStationName(town, kind)
+      : namesake === undefined
+        ? `Station ${this.nextStationId}`
+        : earlier === 0
+          ? namesake
+          : `${namesake} ${earlier + 1}`;
     const yardTiles = yard === null ? [] : tiles.map((t) => this.neighbor(t, yard));
     const restorer = this.tileRestorer([...tiles, ...yardTiles]);
     const station = this.buildStation(tiles, axis, {
@@ -2043,6 +2128,52 @@ export class World implements TrainWorld {
       });
     }
     return ok(station);
+  }
+
+  /**
+   * What a station of `kind` serving `town` is called: the town's name, "Freight" after it for a
+   * freight station, and a number for each after the first (not counting `except`, the station being
+   * named), skipping any number another station already has.
+   */
+  private townStationName(town: Town, kind: StationKind, except?: Station): string {
+    const namesake = kind === "freight" ? `${town.name} Freight` : town.name;
+    const others = [...this.stations.values()].filter((s) => s !== except);
+    let n = others.filter((s) => s.townId === town.id && s.kind === kind).length + 1;
+    const taken = (name: string) => others.some((s) => s.name === name);
+    let name = n === 1 ? namesake : `${namesake} ${n}`;
+    while (taken(name)) name = `${namesake} ${++n}`;
+    return name;
+  }
+
+  /**
+   * Gives each of the player's stations that serves no town, and collects from no factory or depot,
+   * to the town whose square has grown out to it, as if it had been built there now: it serves the town
+   * and, unless the player named it, takes the town's name. A station serving a town never stops,
+   * however the town shrinks. With `announce`, says so in the news. Returns the stations it gave.
+   */
+  adoptStations(announce: boolean): Station[] {
+    const adopted: Station[] = [];
+    for (const s of this.stations.values()) {
+      if (s.townId !== null || s.factoryId !== null || s.exit !== null || this.onMainLine(s)) continue;
+      // An interchange sells to the eastern market, not a town. No square reaches one, but it stays one.
+      if (s.kind === "freight" && this.depotNear(s.tiles)) continue;
+      const town = this.townNear(s.tiles);
+      if (!town) continue;
+      const before = s.name;
+      if (s.name === `Station ${s.id}`) s.name = this.townStationName(town, s.kind, s);
+      s.townId = town.id;
+      adopted.push(s);
+      if (announce) {
+        const renamed = s.name === before ? "" : `: it's now ${s.name}`;
+        this.announce(`${before} now serves ${town.name}, which has grown out to it${renamed}`, "good");
+      }
+    }
+    if (adopted.length > 0) {
+      // Riders' paths, lights, districts and routes all follow the stations a town has.
+      this.version++;
+      this.buildingsVersion++;
+    }
+    return adopted;
   }
 
   /** A station whose outer end is at the map edge, where the line runs off the map in direction `exit`. */
@@ -3933,6 +4064,8 @@ export class World implements TrainWorld {
 
   /** On the hour: new riders, running costs, and each town's service rating moves and may shrink it. */
   private closeHour(at: number): void {
+    // Towns grow every quarter hour; a square that has reached a spare station of yours serves it from the hour.
+    this.adoptStations(true);
     // A town first seen this year counts its growth from now.
     for (const town of this.towns) this.yearStartPopulation[town.id] ??= this.population(town);
     for (const train of this.trains) {

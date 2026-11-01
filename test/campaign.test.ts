@@ -8,6 +8,7 @@ import { MINUTES_PER_DAY } from "../src/sim/time";
 import { MAX_CARS } from "../src/sim/train";
 import type { World } from "../src/sim/world";
 import { lessonFor } from "../src/ui/lesson";
+import { adoptionsOf } from "./catchment-maps";
 import { lineThroughEveryTown, passengerLine, passengerTrain, playAcrossTheWater, playBuildingMaterials, playEveryHalfHour, playSharingTheLine, ringLine, ringTrains } from "./campaign-play";
 import { feedWorks } from "./steel-play";
 
@@ -79,9 +80,12 @@ describe("the campaign", () => {
     expect(again.towns.map((t) => [t.name, t.x, t.y])).toEqual(world.towns.map((t) => [t.name, t.x, t.y]));
     const { play, uses } = PLAYS[i]!;
     for (const feature of uses) expect(offers(world, feature)).toBe(true);
+    const adopted = adoptionsOf(world);
     play(world);
     const lowest = playOut(world);
     expect(world.goal!.status).toBe("won");
+    // Towns grow through the play, and their squares with them, but no station of the play's is left spare for one to take in.
+    expect(adopted).toEqual([]);
     // History waits until the goal is behind the company.
     expect(world.era.beats).toEqual([]);
     // Playing it the way the map teaches ticks off every one of its tips, so none is left standing.

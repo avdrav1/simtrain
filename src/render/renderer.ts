@@ -4,7 +4,7 @@ import { metalBuyers } from "../sim/buyers";
 import { CARGOES, type Cargo, FACTORY_CATCHMENT, FACTORY_SIZE, type Factory, factoryCargo, stockText } from "../sim/industry";
 import { MODELS } from "../sim/models";
 import { CAR_LENGTH, type Train, WAGON_CAPACITY, pointBehindHead, segPoint } from "../sim/train";
-import { CATCHMENT, INTERCHANGE_REACH, type Station, type Town, type World } from "../sim/world";
+import { INTERCHANGE_REACH, type Station, type Town, type World } from "../sim/world";
 import { type MarkerSpot, type MarkerTarget, Markers } from "./markers";
 import { drawBuilding, drawBusiness } from "./buildings";
 import { BUSINESSES, BUSINESS_REACH } from "../sim/business";
@@ -193,6 +193,15 @@ function shade(color: number, factor: number): number {
   const g = Math.min(255, Math.round(((color >> 8) & 0xff) * factor));
   const b = Math.min(255, Math.round((color & 0xff) * factor));
   return (r << 16) | (g << 8) | b;
+}
+
+/**
+ * The tile rectangle (x1, y1 exclusive) a town's catchment square covers: its centre tile and
+ * World.catchment tiles each way, which grows with the town.
+ */
+export function catchmentRect(world: World, town: Town): { x0: number; y0: number; x1: number; y1: number } {
+  const r = world.catchment(town);
+  return { x0: town.x - r, y0: town.y - r, x1: town.x + r + 1, y1: town.y + r + 1 };
 }
 
 /**
@@ -1227,8 +1236,10 @@ export class Renderer {
       const reach = FACTORY_CATCHMENT;
       outline(f.x - reach, f.y - reach, f.x + FACTORY_SIZE + reach, f.y + FACTORY_SIZE + reach, FACTORY_OUTLINE);
     };
+    // Drawn each frame from the town as it stands, so a square steps out as soon as the town grows past it.
     const townCatchment = (town: Town) => {
-      outline(town.x - CATCHMENT, town.y - CATCHMENT, town.x + CATCHMENT + 1, town.y + CATCHMENT + 1, TOWN_OUTLINE);
+      const r = catchmentRect(this.world, town);
+      outline(r.x0, r.y0, r.x1, r.y1, TOWN_OUTLINE);
     };
     // Where a freight station takes materials from the railway's depot.
     const depotReach = (depot: Station) => {

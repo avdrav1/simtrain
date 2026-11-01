@@ -6,14 +6,14 @@
  * a balance choice.
  */
 import { serviceOf } from "./economy";
-import { CARGO_INFO, type Cargo, FACTORY_KINDS, FACTORY_OUTPUT, FACTORY_SIZE, FACTORY_SPACING, type Factory, type FactoryKind, distanceToFactory, factoryCargo } from "./industry";
+import { CARGO_INFO, type Cargo, FACTORY_CATCHMENT, FACTORY_KINDS, FACTORY_OUTPUT, FACTORY_SIZE, FACTORY_SPACING, type Factory, type FactoryKind, distanceToFactory, factoryCargo } from "./industry";
 import { MESABI, MESABI_OUTPUT, worksEra } from "./history";
 import { createRng } from "./rng";
 import { inBusiness, mapSalt, sandboxOffers } from "./requests";
 import { rivalTowns } from "./rival";
 import { MINUTES_PER_DAY, YEAR_DAYS } from "./time";
 import { roll } from "./wear";
-import { FACTORY_TOWN_GAP, type World } from "./world";
+import { FACTORY_TOWN_GAP, STATION_LENGTH, type World } from "./world";
 
 /** What is going on for a while: a town's fair, a rival coach company in a town, a factory working double shifts, or a factory stopped. */
 export type EventKind = "festival" | "coaches" | "boom" | "strike";
@@ -250,6 +250,9 @@ export function openFactory(world: World, rng: () => number): Factory | null {
     [sites[i], sites[j]] = [sites[j]!, sites[i]!];
   }
   for (const [x, y] of sites.slice(0, OPENING_TRIES)) {
+    // Clear of every town's grown square by as much as a factory keeps from a new one's, so no square has to
+    // shrink for it and no station of a town's comes to collect from it (see World.catchmentCap).
+    if (world.towns.some((t) => distanceToFactory(x, y, t.x, t.y) < world.catchment(t) + FACTORY_CATCHMENT + STATION_LENGTH)) continue;
     if (!world.factoryStationSite(x, y)) continue;
     const town = [...world.towns].sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0]!;
     const first = Math.floor(rng() * kinds.length);
@@ -260,7 +263,7 @@ export function openFactory(world: World, rng: () => number): Factory | null {
     const factory = world.addFactory(kind, `${town.name} ${FACTORY_KINDS[kind].name}`, x, y);
     // A freight station of the player's that collects from nothing and now stands in reach collects from it.
     for (const s of world.stations.values()) {
-      if (s.kind === "freight" && s.factoryId === null && !world.onMainLine(s) && world.factoryNear(s.tiles)?.id === factory.id) s.factoryId = factory.id;
+      if (s.kind === "freight" && s.factoryId === null && s.townId === null && !world.onMainLine(s) && world.factoryNear(s.tiles)?.id === factory.id) s.factoryId = factory.id;
     }
     return factory;
   }

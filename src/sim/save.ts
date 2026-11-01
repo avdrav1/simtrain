@@ -937,6 +937,9 @@ export function deserializeWorld(json: unknown): Result<World> {
   restoreEngines(world, data);
   refreshEraMods(world);
   world.wornCount = wornIron(world).length;
+  // Squares follow the towns' buildings, so a save from before they grew gets them now: a spare station
+  // a town has grown out to serves it from the start.
+  world.adoptStations(false);
   world.version++;
   return { ok: true, value: world };
 }

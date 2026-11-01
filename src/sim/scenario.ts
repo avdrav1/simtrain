@@ -23,7 +23,6 @@ import { MAX_CARS, TRAIN_SPEED } from "./train";
 import { largestModel } from "./models";
 import {
   type Axis,
-  CATCHMENT,
   DEPOT_TOWN_GAP,
   FACTORY_TOWN_GAP,
   INTERCHANGE_REACH,
@@ -749,8 +748,9 @@ function stationSite(
   axes: readonly Axis[] = ["x", "y"],
 ): { x: number; y: number; axis: Axis } | null {
   let best: { x: number; y: number; axis: Axis; score: number } | null = null;
-  for (let oy = -CATCHMENT; oy <= CATCHMENT; oy++) {
-    for (let ox = -CATCHMENT; ox <= CATCHMENT; ox++) {
+  const reach = world.catchment(town);
+  for (let oy = -reach; oy <= reach; oy++) {
+    for (let ox = -reach; ox <= reach; ox++) {
       for (const axis of axes) {
         const x = town.x + ox;
         const y = town.y + oy;
@@ -1179,8 +1179,9 @@ function joinTown(
   toward: { x: number; y: number },
 ): Station | null {
   const sites: Array<{ x: number; y: number; axis: Axis; yard: Dir; dist: number }> = [];
-  for (let oy = -CATCHMENT; oy <= CATCHMENT; oy++) {
-    for (let ox = -CATCHMENT; ox <= CATCHMENT; ox++) {
+  const reach = world.catchment(town);
+  for (let oy = -reach; oy <= reach; oy++) {
+    for (let ox = -reach; ox <= reach; ox++) {
       for (const axis of ["x", "y"] as const) {
         const x = town.x + ox;
         const y = town.y + oy;
@@ -1723,4 +1724,6 @@ export function developTowns(world: World, seed: number): void {
     const base = DEVELOPED_JOBS[i < DEVELOPED_JOBS.length ? i : 1 + (i % (DEVELOPED_JOBS.length - 1))]!;
     world.developTown(town, Math.round(base * (0.85 + 0.3 * rng())));
   });
+  // Grown towns have grown squares: a spare station one now reaches serves it, as it would in play.
+  world.adoptStations(false);
 }
