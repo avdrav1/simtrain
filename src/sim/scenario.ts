@@ -23,6 +23,7 @@ import { MAX_CARS, TRAIN_SPEED } from "./train";
 import { largestModel } from "./models";
 import {
   type Axis,
+  CATCHMENT,
   DEPOT_TOWN_GAP,
   FACTORY_TOWN_GAP,
   INTERCHANGE_REACH,
@@ -737,7 +738,9 @@ export function buildReferenceNetwork(
 /**
  * Where a passenger station for `town` can go: in its catchment, off the main line and on the town's
  * side of it (`firstSide` marks one side; `townOnFirstSide` says whether the town is on it), nearest
- * `toward`, running along one of `axes`. Null if there is nowhere it can be built.
+ * `toward`, running along one of `axes`. In a grown town, among its houses: within CATCHMENT of the
+ * centre if anywhere there will do, else in the nearest ring out that has a site, not at the far edge
+ * of its square. Null if there is nowhere it can be built.
  */
 function stationSite(
   world: World,
@@ -749,18 +752,22 @@ function stationSite(
 ): { x: number; y: number; axis: Axis } | null {
   let best: { x: number; y: number; axis: Axis; score: number } | null = null;
   const reach = world.catchment(town);
-  for (let oy = -reach; oy <= reach; oy++) {
-    for (let ox = -reach; ox <= reach; ox++) {
-      for (const axis of axes) {
-        const x = town.x + ox;
-        const y = town.y + oy;
-        const tiles = world.stationTiles(x, y, axis);
-        if (!tiles || world.checkStation(x, y, axis) !== null) continue;
-        // On the main line, or across it from the town, a station would add a crossing of its own.
-        if (tiles.some((t) => world.mainLine.has(t) || (firstSide[t] === 1) !== townOnFirstSide)) continue;
-        if (world.townNear(tiles)?.id !== town.id) continue;
-        const score = Math.hypot(x - toward.x, y - toward.y);
-        if (!best || score < best.score) best = { x, y, axis, score };
+  // The whole of a new town's square first, then each ring further out of a grown one's.
+  for (let ring = CATCHMENT; ring <= reach && !best; ring++) {
+    for (let oy = -ring; oy <= ring; oy++) {
+      for (let ox = -ring; ox <= ring; ox++) {
+        if (ring > CATCHMENT && Math.max(Math.abs(ox), Math.abs(oy)) !== ring) continue;
+        for (const axis of axes) {
+          const x = town.x + ox;
+          const y = town.y + oy;
+          const tiles = world.stationTiles(x, y, axis);
+          if (!tiles || world.checkStation(x, y, axis) !== null) continue;
+          // On the main line, or across it from the town, a station would add a crossing of its own.
+          if (tiles.some((t) => world.mainLine.has(t) || (firstSide[t] === 1) !== townOnFirstSide)) continue;
+          if (world.townNear(tiles)?.id !== town.id) continue;
+          const score = Math.hypot(x - toward.x, y - toward.y);
+          if (!best || score < best.score) best = { x, y, axis, score };
+        }
       }
     }
   }

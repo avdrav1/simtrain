@@ -1239,7 +1239,8 @@ export class Renderer {
     // Drawn each frame from the town as it stands, so a square steps out as soon as the town grows past it.
     const townCatchment = (town: Town) => {
       const r = catchmentRect(this.world, town);
-      outline(r.x0, r.y0, r.x1, r.y1, TOWN_OUTLINE);
+      // A grown square by the edge stops at it, not out over the dark beyond the map.
+      outline(Math.max(0, r.x0), Math.max(0, r.y0), Math.min(this.world.width, r.x1), Math.min(this.world.height, r.y1), TOWN_OUTLINE);
     };
     // Where a freight station takes materials from the railway's depot.
     const depotReach = (depot: Station) => {

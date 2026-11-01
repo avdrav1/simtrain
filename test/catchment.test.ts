@@ -6,7 +6,7 @@ import { FACTORY_CATCHMENT, distanceToFactory } from "../src/sim/industry";
 import { createRng } from "../src/sim/rng";
 import { deserializeWorld, serializeWorld } from "../src/sim/save";
 import { MAP_SIZES, MAP_SIZE_NAMES, createScenario, createShowcase, suggestedStationTile } from "../src/sim/scenario";
-import { CATCHMENT, CATCHMENT_MARGIN, CATCHMENT_MAX, STATION_LENGTH, type Town, World } from "../src/sim/world";
+import { CATCHMENT, CATCHMENT_MARGIN, CATCHMENT_MAX, STATION_LENGTH, type Station, type Town, World } from "../src/sim/world";
 import { cheb, growAll, platformsByFactoriesAndDepots } from "./catchment-maps";
 
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
@@ -36,7 +36,7 @@ function expectedCatchment(world: World, town: Town): number {
   let cap = CATCHMENT_MAX;
   for (const f of world.factories) cap = Math.min(cap, distanceToFactory(f.x, f.y, town.x, town.y) - 6);
   for (const d of world.depots().flatMap((s) => s.tiles)) cap = Math.min(cap, cheb(world, d, town.x, town.y) - 9);
-  for (const o of world.towns) if (o !== town) cap = Math.min(cap, Math.floor((Math.max(Math.abs(o.x - town.x), Math.abs(o.y - town.y)) - 1) / 2));
+  for (const o of world.towns) if (o !== town) cap = Math.min(cap, Math.floor((Math.max(Math.abs(o.x - town.x), Math.abs(o.y - town.y)) - STATION_LENGTH) / 2));
   return Math.max(CATCHMENT, Math.min(p90 + 2, cap));
 }
 
@@ -76,7 +76,7 @@ describe("a town's catchment square", () => {
     expect(catchmentRect(world, town)).toEqual({ x0: 20, y0: 20, x1: 41, y1: 41 });
   });
 
-  it("stays at 5 for a town 11 from a factory, short of where a platform could reach both", () => {
+  it("stays at 5 for a town 11 from a factory, short of where a platform could reach both, on every side", () => {
     const world = new World(60, 60);
     const town = world.addTown("Westby", 30, 30, []);
     world.addFactory("sawmill", "Westby Sawmill", 41, 29);
@@ -84,6 +84,8 @@ describe("a town's catchment square", () => {
     houseRow(world, town, 8);
     expect(world.catchment(town)).toBe(5);
     expect(world.catchment(town)).toBe(expectedCatchment(world, town));
+    // The factory is east, the houses south: a city by a factory spreads past its square on the far side too.
+    expect(world.townNear([world.index(30, 38)])).toBeUndefined();
     // A closed factory's yards are still its own: it keeps holding the square back.
     world.factories[0]!.closed = true;
     world.buildingsVersion++;
@@ -108,6 +110,53 @@ describe("a town's catchment square", () => {
     houseRow(world, town, 5);
     expect(world.townNear(platform)?.id).toBe(town.id);
   });
+
+  it("steps back only once the town has pulled back two tiles, and then to a tile past it", () => {
+    const world = new World(60, 40);
+    const town = world.addTown("Westby", 20, 20, [world.index(20, 20)]);
+    const row = (d: number) => {
+      const from = town.buildings.length;
+      houseRow(world, town, d);
+      return town.buildings.slice(from);
+    };
+    const drop = (tiles: number[]) => {
+      town.buildings = town.buildings.filter((b) => !tiles.includes(b));
+      world.buildingsVersion++;
+    };
+    const six = row(6);
+    world.step(15);
+    expect(world.catchment(town)).toBe(8);
+    // Houses at the edge rebuilt a tile further in: the square holds.
+    drop(six);
+    const five = row(5);
+    world.step(15);
+    expect(world.catchmentWanted(town)).toBe(7);
+    expect(world.catchment(town)).toBe(8);
+    // Two tiles further in: it steps back, to a tile past them.
+    drop(five);
+    row(4);
+    world.step(15);
+    expect(world.catchmentWanted(town)).toBe(6);
+    expect(world.catchment(town)).toBe(7);
+    // Growing is at once.
+    row(9);
+    row(9);
+    expect(world.catchment(town)).toBe(CATCHMENT_MAX);
+  });
+
+  it("leaves two tiles between neighbouring towns' squares, so no platform reaches into both", () => {
+    // Queensferry and Juniper Falls, 19 apart on a Large map, grown full: squares of 9 each would touch.
+    const world = createScenario(32, MAP_SIZES.large);
+    growAll(world);
+    const queensferry = world.towns.find((t) => t.name === "Queensferry")!;
+    const juniper = world.towns.find((t) => t.name === "Juniper Falls")!;
+    const gap = Math.max(Math.abs(queensferry.x - juniper.x), Math.abs(queensferry.y - juniper.y));
+    expect(gap).toBe(19);
+    expect(world.catchment(queensferry) + world.catchment(juniper)).toBeLessThanOrEqual(gap - STATION_LENGTH);
+    const tiles = world.stationTiles(34, 42, "y")!;
+    const reaches = (t: Town) => tiles.some((tile) => cheb(world, tile, t.x, t.y) <= world.catchment(t));
+    expect(reaches(queensferry) && reaches(juniper)).toBe(false);
+  }, 60_000);
 
   it("matches a direct count on every town of a grown Huge map", () => {
     const world = createScenario(2, MAP_SIZES.huge);
@@ -171,7 +220,15 @@ function spareStations() {
   unwrap(world.layTrack(World.trackPath(5, 13, 50, 13)));
   const platform = unwrap(world.placeStation(20, 27, "x"));
   const goods = unwrap(world.placeStation(20, 13, "x", N));
+  callAt(world, platform);
+  callAt(world, goods);
   return { world, town, platform, goods };
+}
+
+/** A train of the right kind put at `station`, timetabled to call there. */
+function callAt(world: World, station: Station): void {
+  const train = unwrap(world.addTrain(station.id, 1, station.kind === "freight" ? "freight" : "passenger"));
+  unwrap(world.setTimetable(train.id, [{ stationId: station.id, dwell: 0, departures: [] }]));
 }
 
 describe("a station a grown square reaches", () => {
@@ -197,6 +254,22 @@ describe("a station a grown square reaches", () => {
     expect([goods.name, goods.townId]).toEqual(["Goods Shed", town.id]);
   });
 
+  it("waits for a train to call there: a spare station with none would only strand the town's riders", () => {
+    const world = new World(60, 40);
+    const town = world.addTown("Westby", 20, 20, [world.index(20, 20)]);
+    unwrap(world.layTrack(World.trackPath(5, 27, 50, 27)));
+    const spare = unwrap(world.placeStation(20, 27, "x"));
+    houseRow(world, town, 5);
+    expect(world.townNear(spare.tiles)?.id).toBe(town.id);
+    world.step(120);
+    expect(world.adoptStations(true)).toEqual([]);
+    expect([spare.townId, spare.name]).toEqual([null, `Station ${spare.id}`]);
+    // Given a train, it is taken in on the next hour.
+    callAt(world, spare);
+    world.step(60);
+    expect([spare.townId, spare.name]).toEqual([town.id, "Westby"]);
+  });
+
   it("is never an exit, the railway's depot, an interchange or a factory's yard, even where a town's square reaches", () => {
     const world = new World(60, 40);
     unwrap(world.layTrack(World.trackPath(1, 30, 58, 30)));
@@ -211,6 +284,7 @@ describe("a station a grown square reaches", () => {
     expect(world.isInterchange(interchange)).toBe(true);
     // Towns put down after them, so close that the floor of 4 overrides the cap and their squares take the stations in.
     for (const [x, y] of [[3, 27], [30, 27], [51, 27]] as const) world.addTown(`T${x}`, x, y, [world.index(x, y)]);
+    for (const s of [interchange, yard]) callAt(world, s);
     expect(world.townNear(exit.tiles)).toBeDefined();
     expect(world.townNear(depot.tiles)).toBeDefined();
     expect(world.townNear(interchange.tiles)).toBeDefined();
@@ -273,15 +347,16 @@ describe("a station a grown square reaches", () => {
 });
 
 describe("the checklist's pointer", () => {
-  it("can point anywhere in a grown city's square, and a station built there serves the city", () => {
+  it("stays among a grown city's houses, not at the far edge of its square, and a station built there serves the city", () => {
     const { world } = createShowcase(3, MAP_SIZES.huge, true);
     const city = [...world.towns].sort((a, b) => world.catchment(b) - world.catchment(a))[0]!;
     const r = world.catchment(city);
-    expect(r).toBeGreaterThan(CATCHMENT);
+    expect(r).toBeGreaterThan(CATCHMENT + 1);
     const tile = suggestedStationTile(world, city, { x: city.x + 2 * r, y: city.y + 2 * r }, "x");
     expect(tile).not.toBeNull();
     const [x, y] = [tile! % world.width, Math.floor(tile! / world.width)];
-    expect(Math.max(Math.abs(x - city.x), Math.abs(y - city.y))).toBeLessThanOrEqual(r + 1);
+    expect(Math.max(Math.abs(x - city.x), Math.abs(y - city.y))).toBeLessThan(r);
+    expect(Math.min(...city.buildings.map((b) => cheb(world, b, x, y)))).toBeLessThanOrEqual(2);
     const station = world.stationTiles(x, y, "x") && world.checkStation(x, y, "x") === null ? unwrap(world.placeStation(x, y, "x")) : unwrap(world.placeStation(x, y, "y"));
     expect(station.townId).toBe(city.id);
   }, 60_000);
