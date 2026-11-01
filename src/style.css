@@ -894,6 +894,54 @@ button.primary:hover {
   width: 220px;
 }
 
+/* The Name field: a pencil in the box, so it reads as something to change; the title's pencil puts the cursor there. */
+.panel .rename-box {
+  position: relative;
+  display: inline-block;
+}
+
+.panel .rename-box input {
+  padding-right: 30px;
+}
+
+.panel .rename-box .icon {
+  position: absolute;
+  right: 9px;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  transform: translateY(-50%);
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.panel .rename-box input:focus + .icon {
+  opacity: 0;
+}
+
+.panel h2 .rename-pencil {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.panel h2 .rename-pencil .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.panel h2 .rename-pencil:hover,
+.panel h2 .rename-pencil:focus-visible {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text);
+}
+
 /* A train's line colours: one round swatch each, the train's own ringed in white. */
 .panel .colours {
   display: flex;

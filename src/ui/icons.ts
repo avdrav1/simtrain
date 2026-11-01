@@ -28,6 +28,7 @@ export type IconName =
   | "trendingDown"
   | "cargo"
   | "lock"
+  | "pencil"
   | "coin"
   | "offer"
   | Cargo;
@@ -35,6 +36,7 @@ export type IconName =
 /** Each icon as SVG path data (stroked, round caps and joins); the map's markers draw them too. */
 export const PATHS: Record<IconName, string[]> = {
   select: ["M5 3l13 8-6 1.5L9.5 19z"],
+  pencil: ["M4 20h4L18.5 9.5a2.12 2.12 0 0 0-3-3L5 17z", "M13.5 6.5l3 3"],
   track: ["M8 3L6 21", "M16 3l2 18", "M6.5 7h11", "M6 12h12", "M5.5 17h13"],
   station: ["M3 21h18", "M5 21V10l7-6 7 6v11", "M9 21v-6h6v6"],
   bulldoze: ["M4 7h16", "M9 7V4h6v3", "M6 7l1 13h10l1-13", "M10 11v6", "M14 11v6"],

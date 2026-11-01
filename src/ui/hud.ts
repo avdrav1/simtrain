@@ -181,6 +181,24 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+/** The Name field of a station's or a train's panel: the text box with a pencil drawn in it, so it reads as something to change. */
+function renameField(input: HTMLInputElement): HTMLLabelElement {
+  return el("label", { className: "field rename", title: "Rename" }, ["Name ", el("span", { className: "rename-box" }, [input, icon("pencil")])]);
+}
+
+/** A pencil beside a panel's title that puts the cursor in its Name field. */
+function renamePencil(input: HTMLInputElement): HTMLButtonElement {
+  return el("button", {
+    className: "rename-pencil",
+    title: "Rename",
+    ariaLabel: "Rename",
+    onclick: () => {
+      input.focus();
+      input.select();
+    },
+  }, [icon("pencil")]);
+}
+
 export function describeTrain(world: World, train: Train): string {
   const stop = train.stops[train.stopIndex];
   const name = stop ? (world.stations.get(stop.stationId)?.name ?? "?") : "";
@@ -3438,8 +3456,8 @@ export class Hud {
     this.panel.append(
       el("button", { className: "link", onclick: () => this.controller.select({ kind: "trains", id: 0 }) }, ["← All trains"]),
       head.element,
-      el("h2", {}, [swatch, train.name, chip]),
-      el("label", { className: "field" }, ["Name ", name]),
+      el("h2", {}, [swatch, train.name, chip, renamePencil(name)]),
+      renameField(name),
       colours,
       ...tabbed,
     );
@@ -3589,9 +3607,9 @@ export class Hud {
     const town = this.world.towns.find((t) => t.id === station.townId);
     const kindText = { passenger: "Passenger station", freight: "Freight station", exit: "Where the line leaves the map" };
     this.panel.append(
-      el("h2", {}, [station.name]),
+      el("h2", {}, [station.name, renamePencil(name)]),
       el("div", { className: "meta" }, [kindText[station.kind]]),
-      el("label", { className: "field" }, ["Name ", name]),
+      renameField(name),
       ...(station.kind === "passenger" && station.exit === null && !this.world.onMainLine(station) ? this.upgradeSection(station) : []),
       el("p", { className: "hint" }, [
         station.exit !== null
