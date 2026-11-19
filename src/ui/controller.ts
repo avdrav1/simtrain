@@ -89,11 +89,16 @@ export const STATION_TURNS: ReadonlyArray<{ axis: Axis; yard: Dir }> = [
   { axis: "y", yard: W },
 ];
 
+/** How long a station added to a timetable stays outlined on the map, in milliseconds. */
+const FLASH_MS = 1500;
+
 /** Turns pointer and keyboard input into camera moves and World commands. */
 export class Controller {
   private hover: { x: number; y: number } | null = null;
   /** Where the mouse rests, or a finger last tapped (until `until`, real time), in client pixels: a status marker there shows what it means. */
   private pointer: { x: number; y: number; until: number } | null = null;
+  /** A station just added to a timetable, outlined on the map until `until` (real time) so the player sees where it is. */
+  private flash: { stationId: number; start: number; until: number } | null = null;
   private trackStart: { x: number; y: number } | null = null;
   private bulldozing = false;
   private lastBulldozed = -1;
@@ -172,6 +177,24 @@ export class Controller {
     const p = toScreen(gx, gy);
     const s = this.renderer.camera.scale.x;
     this.renderer.camera.position.set(this.canvas.clientWidth / 2 - p.x * s, this.canvas.clientHeight / 2 - p.y * s);
+  }
+
+  /** Outlines a station on the map for a moment, pulsing: where a stop just added to a timetable is. */
+  flashStation(stationId: number): void {
+    const now = performance.now();
+    this.flash = { stationId, start: now, until: now + FLASH_MS };
+    // Off screen, the map goes to it, or the flash goes unseen.
+    const station = this.world.stations.get(stationId);
+    const tile = station?.tiles[Math.floor(station.tiles.length / 2)];
+    if (tile === undefined) return;
+    const gx = (tile % this.world.width) + 0.5;
+    const gy = Math.floor(tile / this.world.width) + 0.5;
+    const p = this.screenPoint(gx, gy);
+    const rect = this.canvas.getBoundingClientRect();
+    if (p.x < rect.left || p.x > rect.right || p.y < rect.top || p.y > rect.bottom) {
+      this.centerOn(gx, gy);
+      this.keepInView();
+    }
   }
 
   /** Moves the view by (dx, dy) screen pixels, as far as keepInView allows. */
@@ -486,9 +509,22 @@ export class Controller {
       selectedFactoryId: sel?.kind === "factory" ? sel.id : null,
       selectedPlotId: sel?.kind === "plot" ? sel.id : null,
       pointer: this.pointer && performance.now() < this.pointer.until ? this.localAt(this.pointer.x, this.pointer.y) : null,
+      flash: this.flashNow(),
       // A finger covers what is under it: the price goes up out of its way.
       liftLabel: this.touch !== null,
     };
+  }
+
+  /** The station being flashed, with how far through the flash it is (0 to 1), or null once it is over. */
+  private flashNow(): { stationId: number; t: number } | null {
+    const f = this.flash;
+    if (!f) return null;
+    const now = performance.now();
+    if (now >= f.until) {
+      this.flash = null;
+      return null;
+    }
+    return { stationId: f.stationId, t: (now - f.start) / (f.until - f.start) };
   }
 
   /**

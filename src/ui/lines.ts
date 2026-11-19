@@ -52,6 +52,7 @@ const WORN_YEARS = 3;
 function judge(train: Train, r: Omit<LineReport, "health">, time: number, stuck: "ring" | "queued" | null): Health {
   const passenger = train.kind === "passenger";
   if (train.stops.length === 0) return { tone: "idle", label: "No timetable", advice: "Give it stops, or sell it: it costs nothing while idle." };
+  if (train.status === "idle") return { tone: "idle", label: "Needs stops", advice: "Add a stop for it to go to, or sell it: it costs nothing while idle." };
   if (train.status === "noRoute") return { tone: "bad", label: "No route", advice: "Track doesn't join its stops: lay the missing track." };
   if (train.brokenUntil !== null && time < train.brokenUntil) {
     return { tone: "bad", label: "Broken down", advice: "It stands where it broke down until it is repaired. Older trains break down more: an overhaul (Tools) makes it as good as new." };

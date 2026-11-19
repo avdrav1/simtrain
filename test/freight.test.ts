@@ -125,7 +125,7 @@ describe("freight trains", () => {
     const train = unwrap(world.addTrain(halt.id, 1));
     const result = world.setTimetable(train.id, [{ stationId: halt.id, dwell: 1, departures: [], freight: "unload" }]);
     expect(result).toEqual({ ok: false, reason: "Only freight trains carry materials" });
-    expect(train.stops).toEqual([]);
+    expect(train.stops).toEqual([{ stationId: halt.id, dwell: 1, departures: [], freight: "none" }]);
   });
 });
 

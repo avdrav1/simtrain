@@ -39,6 +39,7 @@ import { CONTRACT_FORFEIT, type TownRequest, inBusiness, sandboxOffers } from ".
 import { OfferWatch, contractRow } from "./offers";
 import { type Controller, STATION_TURNS, type UiState } from "./controller";
 import { formatMoney } from "./format";
+import { EVERY_FIRST, EVERY_LAST, EVERY_MINUTES, everyOf, stopMarker, suggestStop } from "./stops";
 import { HILL_SPEED } from "../sim/world";
 import { LEVEL_KEY, trainHillsText } from "./tracktag";
 import { releaseOnChange } from "./keys";
@@ -208,7 +209,7 @@ export function describeTrain(world: World, train: Train): string {
   if (train.brokenUntil !== null && world.time < train.brokenUntil) return `Broken down: running again at ${formatClock(train.brokenUntil)}`;
   switch (train.status) {
     case "idle":
-      return "Idle — add stops to its timetable";
+      return name ? `Waiting at ${name}: add a stop for it to go to` : "Idle — add stops to its timetable";
     case "running":
       return `Running to ${name}`;
     case "blocked": {
@@ -1250,7 +1251,7 @@ export class Hud {
   private lessonPointer(): { target: Target; text: string } | null {
     const tip = this.tip;
     const world = this.world;
-    if (!tip) return this.ui.paused && world.trains.some((t) => !t.railway && t.stops.length > 0) ? { target: [this.pauseButton], text: "Press Resume to start the clock" } : null;
+    if (!tip) return this.ui.paused && world.trains.some((t) => !t.railway && t.stops.length > 1) ? { target: [this.pauseButton], text: "Press Resume to start the clock" } : null;
     const tap = TOUCH ? "Tap" : "Click";
     const at = (f: Factory) => this.controller.screenPoint(f.x + FACTORY_SIZE / 2, f.y + FACTORY_SIZE / 2);
     const tileAt = (t: number) => this.controller.screenPoint((t % world.width) + 0.5, Math.floor(t / world.width) + 0.5);
@@ -3234,9 +3235,10 @@ export class Hud {
             apply();
           },
         },
-        stations.map((s) => el("option", { value: String(s.id) }, [s.name])),
+        stations.map((s) => el("option", { value: String(s.id) }, [`${stopMarker(this.world, s)} ${s.name}`])),
       );
       select.value = String(row.stationId);
+      select.title = freight ? "◆ interchange by the depot, ▣ freight station" : "Station to stop at";
       const dwell = el("input", {
         type: "number",
         min: "0",
@@ -3293,6 +3295,7 @@ export class Hud {
           ...(freight ? [action] : []),
           el("label", {}, ["dwell ", dwell, " min"]),
           el("label", { className: "deps" }, ["depart ", deps]),
+          this.everySelect(row, apply),
           el("button", { title: "Move up", onclick: move(-1) }, ["↑"]),
           el("button", { title: "Move down", onclick: move(1) }, ["↓"]),
           el("button", {
@@ -3311,14 +3314,14 @@ export class Hud {
       disabled: stations.length === 0,
       title: stations.length === 0 ? (freight ? "Build a freight station first" : "Build a passenger station first") : "",
       onclick: () => {
-        const last = draft.at(-1)?.stationId;
-        const next = stations.find((s) => s.id !== last) ?? stations[0];
+        const next = suggestStop(this.world, train, draft.map((r) => r.stationId), stations);
         if (!next) return;
         // A guess the player can change: pick up where a factory delivers, drop off everywhere else.
-        const action: FreightAction =
-          !freight || next.kind === "exit" ? "none" : next.factoryId !== null ? "load" : "unload";
+        const action = this.world.freightGuess(train.kind, next);
         draft.push({ stationId: next.id, dwell: "1", departures: "", freight: action });
         apply();
+        // Show where it went, in case it isn't the one the player meant.
+        if (train.stops.at(-1)?.stationId === next.id) this.controller.flashStation(next.id);
       },
     }, ["+ Add stop"]));
 
@@ -3380,7 +3383,6 @@ export class Hud {
         : []),
       rows,
       addStop,
-      ...(draft.length > 0 ? [this.everyPicker(draft, apply)] : []),
     ];
     // Sold within half an hour of buying, before it has left, a train fetches all it cost.
     const sell = el("button", {
@@ -3552,7 +3554,7 @@ export class Hud {
       title: opposite
         ? "Another train like this one, starting from the far end and running the other way: with a passing loop, the two pass each other"
         : "Another train like this one, on the same timetable",
-      disabled: train.stops.length === 0 || train.railway,
+      disabled: train.stops.length < 2 || train.railway,
       onclick: () => {
         const result = this.world.copyTrain(train.id, opposite);
         if (!result.ok) {
@@ -3574,18 +3576,22 @@ export class Hud {
     if (other) this.controller.say(`${train.name} and ${other.name} share a line with nowhere to pass: they will get stuck waiting for each other. Add a passing loop`, "error");
   }
 
-  /** "Leave every …": fills the first stop's departure times through the day. */
-  private everyPicker(draft: Array<{ departures: string }>, apply: () => void): HTMLElement {
-    const pick = el("select", { title: "Departures from the first stop" }, [
-      el("option", { value: "" }, ["Leave when ready"]),
-      ...[20, 30, 60, 120].map((m) => el("option", { value: String(m) }, [`Leave every ${m < 60 ? `${m} min` : `${m / 60} h`}`])),
-    ]);
+  /** "Every …" beside a stop's departure times: fills them through the day, or clears them to leave when ready. */
+  private everySelect(row: { departures: string }, apply: () => void): HTMLElement {
+    const pick = el("select", { className: "every", title: "Leave at set times through the day (06:00 to 23:00), or whenever ready" });
+    const every = everyOf(row.departures);
+    pick.append(
+      el("option", { value: "" }, ["when ready"]),
+      ...EVERY_MINUTES.map((m) => el("option", { value: String(m) }, [`every ${m < 60 ? `${m} min` : `${m / 60} h`}`])),
+      ...(every === null ? [el("option", { value: "custom", disabled: true }, ["own times"])] : []),
+    );
+    pick.value = every === null ? "custom" : every === 0 ? "" : String(every);
     pick.onchange = () => {
-      const every = Number(pick.value);
-      draft[0]!.departures = every > 0 ? departuresEvery(6 * 60, every, 23 * 60).map(formatClock).join(", ") : "";
+      const m = Number(pick.value);
+      row.departures = m > 0 ? departuresEvery(EVERY_FIRST, m, EVERY_LAST).map(formatClock).join(", ") : "";
       apply();
     };
-    return el("div", { className: "field-row" }, [el("label", {}, ["First stop"]), pick]);
+    return pick;
   }
 
   private buildStationPanel(id: number): void {
