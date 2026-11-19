@@ -76,7 +76,7 @@ describe("a line's day", () => {
   it("says when a train has no timetable or no route", () => {
     const { world, a } = line();
     const idle = unwrap(world.addTrain(unwrap(world.placeStation(20, 3, "x")).id, 1));
-    expect(lineReport(world, idle, "today").health.label).toBe("No timetable");
+    expect(lineReport(world, idle, "today").health.label).toBe("Needs stops");
     unwrap(world.setTimetable(idle.id, [{ stationId: a.id, dwell: 0, departures: [] }]));
     expect(lineReport(world, idle, "today").health.label).toBe("No route");
   });

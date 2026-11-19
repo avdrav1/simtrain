@@ -870,12 +870,18 @@ button.primary:hover {
   opacity: 0.6;
 }
 
+/* The station takes what room the row has, so long names ("Stonebridge Iron Mine") fit; the row wraps before it gets too narrow. */
 .panel .stop select {
-  width: 104px;
+  flex: 1 1 140px;
+  min-width: 140px;
+  max-width: 100%;
 }
 
-.panel .stop select.freight {
-  width: 92px;
+.panel .stop select.freight,
+.panel .stop select.every {
+  flex: 0 0 auto;
+  min-width: 0;
+  width: auto;
 }
 
 .panel .stop input[type="number"] {

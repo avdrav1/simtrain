@@ -2997,6 +2997,9 @@ export class World implements TrainWorld {
     const id = this.nextTrainId;
     const station = this.stations.get(stationId)!;
     const train = this.placeTrain(station, cars, kind, TRAIN_COLORS[(id - 1) % TRAIN_COLORS.length]!, model);
+    // Its timetable starts where it was put, so the player only adds where it goes next. It stands
+    // there idle, costing nothing to run, until the timetable gives it somewhere else to go.
+    this.applyTimetable(train, [{ stationId: station.id, dwell: 1, departures: [], freight: this.freightGuess(train.kind, station) }], false);
     const cost = this.trainPrice(cars, model);
     this.spend(cost);
     if (train.life) train.life.invested = this.money === null ? 0 : cost;
@@ -3154,6 +3157,12 @@ export class World implements TrainWorld {
     train.railway = true;
     train.life = null;
     return ok(train);
+  }
+
+  /** A first guess at what a train of `kind` does at a stop the player can change: load where a factory delivers, unload elsewhere. */
+  freightGuess(kind: TrainKind, station: Station): FreightAction {
+    if (kind !== "freight" || station.exit != null) return "none";
+    return station.factoryId !== null ? "load" : "unload";
   }
 
   private placeTrain(station: Station, cars: number, kind: TrainKind, color: number, model: ModelId = this.defaultModel(kind)): Train {
@@ -3453,7 +3462,7 @@ export class World implements TrainWorld {
     const source = this.trains.find((t) => t.id === trainId);
     if (!source) return fail("No such train");
     if (source.railway) return fail(`${source.name} belongs to the railway`);
-    if (source.stops.length === 0) return fail(`${source.name} has no timetable to copy`);
+    if (source.stops.length < 2) return fail(`${source.name} has no timetable to copy`);
     let stops = source.stops.map((s) => ({ ...s, departures: [...s.departures] }));
     if (opposite) {
       // From the far end: halfway round the timetable, heading back the way the original came.
@@ -3503,7 +3512,7 @@ export class World implements TrainWorld {
     return station.tiles.some((t) => this.mainLine.has(t));
   }
 
-  private applyTimetable(train: Train, stops: readonly StopInput[]): Result {
+  private applyTimetable(train: Train, stops: readonly StopInput[], plan = true): Result {
     for (const stop of stops) {
       const station = this.stations.get(stop.stationId);
       if (!station) return fail("Timetable names a station that no longer exists");
@@ -3526,7 +3535,8 @@ export class World implements TrainWorld {
     }
     // An edit doesn't turn a train back mid-run: after adding a stop or changing a dwell it carries on
     // where it was going, so a run under way (to another town, say) still counts for the goal.
-    const heading = train.stops[train.stopIndex]?.stationId;
+    // A train standing idle isn't going anywhere yet, so a new timetable starts from its first stop.
+    const heading = train.status === "idle" ? undefined : train.stops[train.stopIndex]?.stationId;
     train.stops = stops.map((s) => ({
       stationId: s.stationId,
       dwell: s.dwell,
@@ -3536,7 +3546,7 @@ export class World implements TrainWorld {
     const kept = train.stops[train.stopIndex]?.stationId === heading ? train.stopIndex : train.stops.findIndex((s) => s.stationId === heading);
     train.stopIndex = Math.max(0, kept);
     // A train off the map picks its route when it comes back.
-    if (train.status !== "away") planRoute(this, train);
+    if (plan && train.status !== "away") planRoute(this, train);
     this.version++;
     return ok(undefined);
   }

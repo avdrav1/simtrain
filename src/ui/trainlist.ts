@@ -14,7 +14,8 @@ export function trainState(world: World, train: Train): { label: string; tone: T
   if (train.brokenUntil !== null && world.time < train.brokenUntil) return { label: "Broken down", tone: "bad", where: to };
   switch (train.status) {
     case "idle":
-      return { label: "No timetable", tone: "idle", where: "" };
+      // A new train's timetable is just the station it was put at, until it is given somewhere to go.
+      return train.stops.length === 0 ? { label: "No timetable", tone: "idle", where: "" } : { label: "Needs stops", tone: "idle", where: `at ${name}` };
     case "noRoute":
       return { label: "No route", tone: "bad", where: to };
     case "blocked":

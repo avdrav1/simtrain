@@ -43,10 +43,14 @@ export interface Overlay {
   pointer: Pt | null;
   /** A finger is down: the price goes well above what it would build, out from under the fingertip. */
   liftLabel?: boolean;
+  /** A station just added to a timetable, outlined in a pulse; `t` runs from 0 to 1 over the pulse. */
+  flash?: { stationId: number; t: number } | null;
 }
 
 type Pt = { x: number; y: number };
 
+/** The gold a station just added to a timetable flashes in. */
+const FLASH_COLOR = 0xffd34d;
 /** Screen pixels a price goes up above what it would build while a finger is down, clear of the fingertip. */
 const LABEL_LIFT = 64;
 /** Screen pixels the price tag keeps from the edges of the screen, and the widest it gets before its lines wrap. */
@@ -1291,6 +1295,20 @@ export class Renderer {
     if (plot) g.poly(this.tileCorners(plot.tile)).stroke({ width: 2, color: 0xffffff });
     if (overlay.hover !== null) {
       g.poly(this.tileCorners(overlay.hover)).stroke({ width: 1.5, color: 0xffffff, alpha: 0.8 });
+    }
+    this.drawFlash(g, overlay.flash ?? null);
+  }
+
+  /** A stop just added to a timetable: its platform (and yard) washed in gold and outlined, beating three times and fading out. */
+  private drawFlash(g: Graphics, flash: { stationId: number; t: number } | null): void {
+    const station = flash ? this.world.stations.get(flash.stationId) : undefined;
+    if (!flash || !station) return;
+    const beat = 0.5 - 0.5 * Math.cos(flash.t * Math.PI * 2 * 3);
+    const fade = 1 - flash.t * flash.t;
+    for (const tile of [...station.tiles, ...station.yard]) {
+      g.poly(this.tileCorners(tile))
+        .fill({ color: FLASH_COLOR, alpha: 0.35 * beat * fade })
+        .stroke({ width: 2 + 2 * beat, color: FLASH_COLOR, alpha: (0.5 + 0.5 * beat) * fade });
     }
   }
 
