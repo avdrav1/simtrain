@@ -3683,3 +3683,15 @@ html.intro #hud.phone .modal-actions {
     transform: none;
   }
 }
+
+/* A town's materials: a card per cargo it builds with; skyscrapers it can't build yet are dimmed. */
+.panel .materials .ingredient.locked {
+  opacity: 0.6;
+}
+
+/* A figure with a tooltip saying what it means. */
+.panel .explained {
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+  cursor: help;
+}
