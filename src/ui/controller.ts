@@ -9,6 +9,7 @@ import { MODELS, type ModelId, modelSummary } from "../sim/models";
 import { BUSINESSES, type BusinessKind, LAND_PRICE } from "../sim/business";
 import { UPKEEP_PER_PLOT, UPKEEP_PER_STATION } from "../sim/economy";
 import { formatMoney } from "./format";
+import { PAN_KEYS, keyOf, panDirection } from "./keys";
 import { LEVEL_KEY, type TrackPlans, landDragTag, levelNote, trackTag, worthLevel } from "./tracktag";
 import type { Sound } from "./sound";
 
@@ -78,7 +79,7 @@ const media = (query: string) => (typeof matchMedia === "function" ? matchMedia(
 const COARSE = media("(pointer: coarse)");
 const NARROW = media("(max-width: 600px)");
 
-export const TOOL_KEYS: Record<string, Tool> = { q: "select", t: "track", s: "station", g: "signal", b: "bulldoze", h: "business", l: "land" };
+export const TOOL_KEYS: Record<string, Tool> = { q: "select", t: "track", p: "station", g: "signal", b: "bulldoze", h: "business", l: "land" };
 
 /** Orientations R cycles through: platform axis and, for a freight station, the side its yard is on. */
 export const STATION_TURNS: ReadonlyArray<{ axis: Axis; yard: Dir }> = [
@@ -163,6 +164,8 @@ export class Controller {
     canvas.addEventListener("wheel", (e) => this.onWheel(e), { passive: false });
     window.addEventListener("keydown", (e) => this.onKey(e, true));
     window.addEventListener("keyup", (e) => this.onKey(e, false));
+    // A key let go while the page wasn't listening (another window, a menu) would otherwise keep the map moving.
+    window.addEventListener("blur", () => this.keys.clear());
   }
 
   centerOn(gx: number, gy: number): void {
@@ -246,10 +249,9 @@ export class Controller {
   update(dtSeconds: number): void {
     const cam = this.renderer.camera.position;
     const d = PAN_SPEED * dtSeconds;
-    if (this.keys.has("ArrowLeft")) cam.x += d;
-    if (this.keys.has("ArrowRight")) cam.x -= d;
-    if (this.keys.has("ArrowUp")) cam.y += d;
-    if (this.keys.has("ArrowDown")) cam.y -= d;
+    const pan = panDirection(this.keys);
+    cam.x -= pan.x * d;
+    cam.y -= pan.y * d;
     this.keepInView();
   }
 
@@ -1060,16 +1062,19 @@ export class Controller {
   }
 
   private onKey(e: KeyboardEvent, down: boolean): void {
+    const key = keyOf(e);
+    // Letting go always stops the map, wherever the focus has gone since the key went down.
+    if (!down) {
+      this.keys.delete(key);
+      return;
+    }
     const target = e.target as HTMLElement | null;
-    if (target && (target.tagName === "INPUT" || target.tagName === "SELECT" || target.tagName === "TEXTAREA")) return;
-    if (e.key.startsWith("Arrow")) {
-      if (down) this.keys.add(e.key);
-      else this.keys.delete(e.key);
+    if (target && (target.tagName === "INPUT" || target.tagName === "SELECT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+    if (key in PAN_KEYS && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      this.keys.add(key);
       e.preventDefault();
       return;
     }
-    if (!down) return;
-    const key = e.key.toLowerCase();
     if ((key === "z" && (e.ctrlKey || e.metaKey) && !e.shiftKey) || (key === "u" && !e.ctrlKey && !e.metaKey)) {
       e.preventDefault();
       this.undo();

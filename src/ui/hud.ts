@@ -40,6 +40,7 @@ import { type Controller, STATION_TURNS, type UiState } from "./controller";
 import { formatMoney } from "./format";
 import { HILL_SPEED } from "../sim/world";
 import { LEVEL_KEY, trainHillsText } from "./tracktag";
+import { releaseOnChange } from "./keys";
 import {
   FREIGHT_BASE,
   FREIGHT_PER_TILE,
@@ -117,7 +118,7 @@ import { rivalPanel, rivalSurveyRow, rivalTownLine } from "./rival";
 const TOOLS: Array<{ tool: Tool; label: string; key: string; icon: IconName }> = [
   { tool: "select", label: "Select", key: "Q", icon: "select" },
   { tool: "track", label: "Track", key: "T", icon: "track" },
-  { tool: "station", label: "Station", key: "S", icon: "station" },
+  { tool: "station", label: "Station", key: "P", icon: "station" },
   { tool: "bulldoze", label: "Bulldoze", key: "B", icon: "bulldoze" },
   { tool: "signal", label: "Signal", key: "G", icon: "signal" },
   { tool: "business", label: "Business", key: "H", icon: "business" },
@@ -178,6 +179,7 @@ function el<K extends keyof HTMLElementTagNameMap>(
 ): HTMLElementTagNameMap[K] {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...children);
+  if (tag === "select") releaseOnChange(node as HTMLSelectElement);
   return node;
 }
 
@@ -1463,7 +1465,7 @@ export class Hud {
             : []),
         TOUCH
           ? "Tap to build and to select. Drag with one finger to lay track or bulldoze, or to move the map with the Select tool. Drag with two fingers to move the map, pinch to zoom, and twist them to turn the map a quarter turn (or use the ↺ ↻ buttons in the corner). Track and stations show where your finger lifts, with their price: press Build to build them, or Cancel. Put a second finger down mid-drag to call it off. A tap picks a train or station even if your finger is a little off."
-          : "Click to build and to select; drag to lay track. Right-drag or the arrow keys move the map, the wheel zooms, and , and . (or the ↺ ↻ buttons in the corner) turn it a quarter turn to see it from another side. Each tool's key is shown on its button.",
+          : "Click to build and to select; drag to lay track. Right-drag, the arrow keys or W A S D move the map, the wheel zooms, and , and . (or the ↺ ↻ buttons in the corner) turn it a quarter turn to see it from another side. Each tool's key is shown on its button.",
         more("Stations and towns", [
           "A town counts as connected once one of your trains runs between it and another town. A station serves a town when it is within the outlined area around it (shown while the Station tool is selected). The outline grows as the town does, up to two tiles past most of its houses; next to a factory, the railway's depot or another town it stops short, so a town there can spread past it. A station of yours that a growing outline reaches, and that a train calls at, starts serving the town.",
           `Stations are for passengers or freight. Freight stations have a yard where cargo stockpiles: Timber, from sawmills and timber yards; Stone, from quarries, brickworks and cement works; Coal, from collieries and coal mines; Iron ore, from iron mines; and Iron, then Steel, from the steel works. Factories make ${FACTORY_OUTPUT} t an hour into any freight station within their orange outline, and more as they grow: a level for each customer your freight trains take their output to, up to ${FACTORY_MAX_LEVEL} levels (${FACTORY_OUTPUT * FACTORY_MAX_LEVEL} t an hour), as long as their yards keep being emptied. A freight train carries one cargo at a time. Towns use what reaches their freight stations straight away: Timber for new houses and their first two storeys, Stone up to four, and, once skyscrapers are built from 1885, Steel for anything taller. Stone stands in for Timber, and Iron for Stone, when a town is short.`,
@@ -1635,7 +1637,7 @@ export class Hud {
                       text: `One of your ${names.length} towns. A town counts as connected once one of your trains runs between it and another town. ${
                         TOUCH
                           ? "Drag with two fingers to move the map, and pinch to zoom."
-                          : "Right-drag or the arrow keys move the map; the wheel zooms."
+                          : "Right-drag, the arrow keys or W A S D move the map; the wheel zooms."
                       }`,
                       enter: () => this.controller.centerOn(town.x + 0.5, town.y + 0.5),
                       target: () => this.controller.screenPoint(town.x + 0.5, town.y + 0.5),
@@ -4965,7 +4967,7 @@ function biggestBill(warning: FundsWarning): string {
   return top ? `Biggest cost: ${top.label}, ${formatMoney(top.amount)} a day. ` : "";
 }
 
-/** "Station (S): $50,000, then $2,000 a day to keep": a tool button's tooltip, at this year's prices. */
+/** "Station (P): $50,000, then $2,000 a day to keep": a tool button's tooltip, at this year's prices. */
 function toolTitle(world: World, tool: Tool, label: string, key: string): string {
   const name = `${label} (${key})`;
   if (world.money === null) return name;
