@@ -37,7 +37,7 @@ import {
 import { COACH_RIDERS, eventTitle, eventUntil, factoryOutput } from "../sim/events";
 import { CONTRACT_FORFEIT, type TownRequest, inBusiness, sandboxOffers } from "../sim/requests";
 import { OfferWatch, contractRow } from "./offers";
-import { type Controller, STATION_TURNS, type UiState } from "./controller";
+import { type Controller, type HintChip, STATION_TURNS, type UiState } from "./controller";
 import { formatMoney } from "./format";
 import { EVERY_FIRST, EVERY_LAST, EVERY_MINUTES, everyOf, stopMarker, suggestStop } from "./stops";
 import { HILL_SPEED } from "../sim/world";
@@ -112,7 +112,7 @@ import { MAX_NOTE } from "../telemetry/playtest";
 import type { DaySnapshot } from "../sim/economy";
 import { type Objectives, type Step, type StepAction, bonusTitle, objectives, playerStations, routable } from "./objectives";
 import { type Tip, type TipId, lessonFor } from "./lesson";
-import { goalCount, goalNote, goalPanel, goalSentence, moneyStarText, spareText, tallyTile } from "./goal";
+import { goalCount, goalNote, goalPanel, goalSentence, goalShort, moneyStarText, spareText, tallyTile } from "./goal";
 import { MAX_SEED, type ScenarioChoice, type ScenarioMode, defaultStartYear, parseSeed, scenarioQuery } from "./scenario";
 import { nextMap, restartQuery } from "./restart";
 import { FundsWatch, type FundsWarning, LOW_FUNDS_DAYS, canBorrow } from "../sim/funds";
@@ -192,9 +192,28 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+/** What each campaign map teaches, as the icon on its card in New game. */
+const LEVEL_ICONS: Record<string, IconName> = {
+  "First line": "track",
+  "Full trains": "timetable",
+  "Across the water": "bridge",
+  "Building materials": "cargo",
+  "Sharing the line": "loop",
+  "Coal and ore": "works",
+  "Every half hour": "signal",
+};
+
+/** A tool hint: its line, then its prices and keys as chips, each an icon or a key and a few words. */
+function hintContent(text: string, chips: readonly HintChip[]): Node[] {
+  return [
+    el("span", { className: "hint-lead" }, [text]),
+    ...chips.map((c) => el("span", { className: "hint-chip" }, [...(c.icon ? [icon(c.icon)] : []), ...(c.key ? [el("kbd", {}, [c.key])] : []), c.text])),
+  ];
+}
+
 /** The Name field of a station's or a train's panel: the text box with a pencil drawn in it, so it reads as something to change. */
 function renameField(input: HTMLInputElement): HTMLLabelElement {
-  return el("label", { className: "field rename", title: "Rename" }, ["Name ", el("span", { className: "rename-box" }, [input, icon("pencil")])]);
+  return el("label", { className: "field rename" }, ["Name ", el("span", { className: "rename-box" }, [input, icon("pencil")])]);
 }
 
 /** A pencil beside a panel's title that puts the cursor in its Name field. */
@@ -313,6 +332,8 @@ export class Hud {
   private readonly goalChip: HTMLButtonElement;
   private readonly hint: HTMLDivElement;
   private readonly hintText: HTMLSpanElement;
+  /** What the hint strip shows, so it is redrawn only when that changes. */
+  private hintKey = "";
   private readonly hintClose: HTMLButtonElement;
   /** The Tool hints switch. */
   private hintsOn = readHintsOn();
@@ -456,7 +477,8 @@ export class Hud {
       const locked = !offers(world, tool);
       const button = el("button", {
         className: locked ? "tool locked" : "tool",
-        title: locked ? `${label}: not on this map` : title,
+        // An open tool's label and key are on it; its title only adds what the label doesn't say.
+        title: locked ? `${label}: not on this map` : title === `${label} (${key})` ? "" : title,
         onclick: () => (locked ? controller.say(`${label} isn't on this map`) : pick()),
       }, [icon(locked ? "lock" : name), el("span", { className: "label" }, [label]), el("kbd", {}, [key])]);
       if (locked) button.setAttribute("aria-disabled", "true");
@@ -643,7 +665,7 @@ export class Hud {
         this.setTips(!this.tipsOn);
         return this.tipsOn;
       }),
-      toggle("Music", "Music on or off", controller.sound.music, () => {
+      toggle("Music", "", controller.sound.music, () => {
         controller.sound.setMusic(!controller.sound.music);
         return controller.sound.music;
       }),
@@ -1188,7 +1210,7 @@ export class Hud {
     const red = offers(world, "loan") ? "" : " Borrowing isn't on this map, and";
     const level = world.campaign ? CAMPAIGN[world.campaign.level] : undefined;
     const body: HTMLElement[] = [
-      el("p", { className: "mission-goal brief" }, [goalSentence(world)]),
+      el("p", { className: "mission-goal brief", title: goalSentence(world) }, [goalShort(world)]),
       el("div", { className: "meter brief" }, [fill]),
       el("p", { className: "mission-row brief" }, [el("strong", {}, [`${amount(count.done)} of ${amount(count.target)}`]), ` ${count.unit}`]),
       money,
@@ -1384,7 +1406,7 @@ export class Hud {
     const w = this.world.width;
     const [ma, mb] = [a, b].map((s) => s.tiles[Math.floor(s.tiles.length / 2)]!) as [number, number];
     this.controller.centerOn(((ma % w) + (mb % w)) / 2 + 0.5, (Math.floor(ma / w) + Math.floor(mb / w)) / 2 + 0.5);
-    this.controller.say(`✓ First line built: ${a.name} to ${b.name}, ${formatMoney(built.value.cost)}.${this.ui.paused ? " Press Resume to start the clock." : ""}`);
+    this.controller.say(`✓ First line built: ${a.name} to ${b.name}, ${formatMoney(built.value.cost)}.${this.ui.paused ? " Press Resume." : ""}`);
   }
 
   /** Every town, ticked once connected; tapping one brings it into view. */
@@ -1612,7 +1634,7 @@ export class Hud {
           text:
             kind === "full"
               ? `${goalSentence(this.world)} Here's a quick look round first.`
-              : `${goalSentence(this.world)} ${about} The panel ${this.guideSide()} shows how far you've got, with a tip when you need one. Time is stopped: build first, then press Resume.`,
+              : `${goalSentence(this.world)} ${about} The panel ${this.guideSide()} keeps count. Time is stopped: build, then press Resume.`,
           target: () => null,
         }
       : {
@@ -1679,7 +1701,7 @@ export class Hud {
               checklist,
               {
                 title: "Tools",
-                text: `Lay track and build stations here; Trains lists your trains and buys new ones. Later on, Signal lets two trains share a line, and Business buys shops and hotels by your stations. The bar at the bottom of the screen shows what something will cost before it is built.`,
+                text: "Lay track and build stations here. Trains lists yours and buys more. The strip at the bottom shows prices.",
                 target: () => tools,
               },
               {
@@ -1690,13 +1712,13 @@ export class Hud {
               {
                 title: "Money and time",
                 text: this.world.mission
-                  ? `You have ${formatMoney(goal.startingFunds)}: coal and iron ore pay as they reach the works, steel pays as it is sold, and running trains costs money every hour. Tap your money for the books. The yellow counter shows the steel made and how long is left.`
-                  : `You have ${formatMoney(goal.startingFunds)}: fares come in as trains carry people between towns, and running trains costs money every hour. Tap your money for the books. The yellow counter shows ${panel ? "how far the goal has got" : "how many towns are connected"} and how long is left.`,
+                  ? `You have ${formatMoney(goal.startingFunds)}. Coal, ore and steel pay; running trains costs. Tap your money for the books. Yellow: steel made, time left.`
+                  : `You have ${formatMoney(goal.startingFunds)}. Fares pay; running trains costs. Tap your money for the books. Yellow: ${panel ? "the goal" : "towns linked"}, time left.`,
                 target: () => [this.funds, this.goalChip],
               },
               {
                 title: "The clock",
-                text: "Time is stopped, and you can build while it is. When your first train is ready, press Resume to set it going; the button beside it changes the speed. Each day is a month, and the books close at the end of December.",
+                text: "Time is stopped while you build. Press Resume when your first train is ready. Each day is a month.",
                 target: () => [this.pauseButton, this.speedButton],
               },
               {
@@ -1717,22 +1739,22 @@ export class Hud {
     const tips: Partial<Record<Tool, { title: string; text: string; target: () => HTMLElement[] }>> = {
       signal: {
         title: "Signals",
-        text: `A signal (${formatMoney(this.world.price(COSTS.signal))}) goes on a straight piece of your track and holds a train while the track beyond has another train on it. Put signals along a long stretch of single track and trains going the same way can follow each other along it.`,
+        text: "Signals on straight track let trains follow each other: each holds a train till the line ahead is clear.",
         target: () => [this.toolButtons.get("signal")!],
       },
       business: {
         title: "Businesses",
-        text: "Buy a shop, hotel or office on the gold-shaded land near one of your passenger stations. They earn from the riders getting off there, cost upkeep, and grow in value with the town. Undo takes one back if you change your mind.",
+        text: "Shops, hotels and offices on gold land by your stations earn from riders getting off.",
         target: () => [this.businessSelect],
       },
       land: {
         title: "Land",
-        text: `Drag across the gold-shaded land near your passenger stations to buy plots, ${formatMoney(this.world.price(LAND_PRICE))} a tile and ${formatMoney(this.world.price(UPKEEP_PER_PLOT))} a day to keep. A plot is worth more as its town grows and is well served; when the town builds on it, it buys it from you at what it is worth. Tap a plot to sell it, or bulldoze it.`,
+        text: "Buy gold land by your stations. It gains value as the town grows, and the town buys it when it builds there.",
         target: () => [this.toolButtons.get("land")!],
       },
       train: {
         title: "Buying a train",
-        text: "Choose passenger or freight, the model and the number of cars here, then tap a station to buy the train and put it there. Bigger and faster models cost more to buy and to run; new ones go on sale in the month they were first built.",
+        text: "Pick passenger or freight, a model and its cars here, then tap a station.",
         target: () => [this.kindSelect, this.modelSelect, this.carsSelect],
       },
     };
@@ -1991,7 +2013,7 @@ export class Hud {
     refresh.push(() => {
       modeHint.textContent = sandbox()
         ? "Connect the towns before the deadline, with just enough money to start, then keep building as long as you like."
-        : `Seven maps, each teaching something new, then the ${MISSIONS.steel.name.toLowerCase()}, which puts it all together. Win one to open the next, and earn up to three stars on each.`;
+        : "Each map teaches something new. Win one to open the next, for up to three stars.";
     });
     const seedInput = el("input", { type: "text", inputMode: "numeric", placeholder: "random", className: "seed" });
     seedInput.oninput = () => {
@@ -2032,38 +2054,50 @@ export class Hud {
       () => choice.rival !== false,
       (v) => (choice.rival = v),
     );
-    const rivalHint = el("span", { className: "hint" });
-    refresh.push(() => {
-      rivalHint.textContent = choice.rival !== false ? "After your first goal, a rival railroad builds lines on your busiest routes and takes a share of their riders." : "";
-    });
+    // What the rival does, behind a "?".
+    const rivalHint = el("details", { className: "ask" }, [
+      el("summary", { title: "What the rival does", ariaLabel: "What the rival does" }, ["?"]),
+      el("span", { className: "hint" }, ["After your first goal, a rival railroad builds lines on your busiest routes and takes a share of their riders."]),
+    ]);
+    refresh.push(() => (rivalHint.hidden = choice.rival === false));
     const rivalRow = el("div", { className: "field-row" }, [el("label", {}, ["Rival"]), rival, rivalHint]);
     // A mission's budget is its challenge: no cheat.
     refresh.push(() => (cheatRow.hidden = choice.mode === "mission"));
     const levels = el("ol", { className: "levels" });
-    /** One step of the campaign in the list: its number, name, year and line, and the stars won on it. */
-    const step = (i: number, name: string, text: string, open: boolean, stars: HTMLElement, picked: () => boolean, pick: () => void) => {
+    // What the picked map teaches and its story, under the cards.
+    const levelDetail = el("p", { className: "level-detail" });
+    /** One step of the campaign as a card: what it teaches as an icon, its number, name and year, and the stars won on it or a lock. */
+    const step = (label: string, name: string, year: number, mark: IconName, detail: string, open: boolean, stars: HTMLElement, picked: () => boolean, pick: () => void) => {
       const b = el("button", {
         type: "button",
         disabled: !open,
-        title: open ? `Map ${i + 1}: ${name}` : "Win the map before to open this one",
+        title: open ? "" : "Win the map before to open this one",
+        ariaLabel: `${label}: ${name}, ${year}${open ? "" : ", locked"}`,
         onclick: () => {
           pick();
           update();
         },
       }, [
-        el("span", { className: "level-num" }, [open ? String(i + 1) : "🔒"]),
-        el("span", { className: "level-text" }, [el("strong", {}, [name]), el("span", {}, [text])]),
-        stars,
+        icon(mark),
+        el("span", { className: "level-num" }, [label]),
+        el("strong", { className: "level-name" }, [name]),
+        el("span", { className: "level-year" }, [String(year)]),
+        open ? stars : el("span", { className: "level-lock" }, [icon("lock")]),
       ]);
-      refresh.push(() => b.classList.toggle("active", picked()));
+      refresh.push(() => {
+        b.classList.toggle("active", picked());
+        if (picked()) levelDetail.textContent = detail;
+      });
       levels.append(el("li", {}, [b]));
     };
     CAMPAIGN.forEach((level, i) => {
       const stars = progress[i] ?? 0;
       step(
-        i,
+        `Map ${i + 1}`,
         level.name,
-        `${level.config.startYear} · New: ${level.teaches.toLowerCase()}. ${level.blurb}`,
+        level.config.startYear ?? 0,
+        LEVEL_ICONS[level.name] ?? "flag",
+        `New: ${level.teaches.toLowerCase()}. ${level.blurb}`,
         levelOpen(i, progress),
         el("span", { className: "level-stars", title: progress[i] === 0 ? "Won with unlimited money: no stars" : "" }, [stars ? starText(stars) : progress[i] === 0 ? "✓" : ""]),
         () => choice.mode === "campaign" && choice.level === i,
@@ -2074,9 +2108,11 @@ export class Hud {
       );
     });
     step(
-      CAMPAIGN.length,
+      "Finale",
       MISSIONS.steel.name,
-      `${MISSIONS.steel.config.startYear} · All of it together. ${MISSIONS.steel.blurb}`,
+      MISSIONS.steel.config.startYear ?? 0,
+      "steel",
+      `All of it together. ${MISSIONS.steel.blurb}`,
       finaleOpen,
       el("span", { className: "level-stars" }),
       () => choice.mode === "mission",
@@ -2087,6 +2123,7 @@ export class Hud {
     const landRow = el("div", { className: "field-row" }, [el("label", {}, ["Land"]), islands]);
     refresh.push(() => {
       levels.hidden = sandbox();
+      levelDetail.hidden = sandbox();
       for (const row of [sizeRow, yearRow, mapRow, landRow, rivalRow]) row.hidden = !sandbox();
     });
     const query = () => scenarioQuery(choice, random);
@@ -2094,7 +2131,7 @@ export class Hud {
       onclick: () => {
         const url = `${location.origin}/${query()}`;
         void navigator.clipboard?.writeText(url).then(
-          () => this.controller.say("Link copied: open it any time to start this scenario"),
+          () => this.controller.say("Link copied"),
           () => this.controller.say(url),
         );
       },
@@ -2131,6 +2168,7 @@ export class Hud {
         el("div", { className: "field-row" }, [el("label", {}, ["Start"]), mode]),
         modeHint,
         levels,
+        levelDetail,
         sizeRow,
         yearRow,
         mapRow,
@@ -2661,7 +2699,7 @@ export class Hud {
     } catch {
       // Only a convenience: the hint is back next visit.
     }
-    this.controller.say(`${tool[0]!.toUpperCase()}${tool.slice(1)} hints hidden. Tool hints, under Settings in the Game menu, shows them again`);
+    this.controller.say(`${tool[0]!.toUpperCase()}${tool.slice(1)} hints hidden: Settings brings them back`);
   }
 
   private setTips(on: boolean): void {
@@ -2874,15 +2912,17 @@ export class Hud {
         helper: this.usedHelper,
       });
       if (world.goal) {
-        const how = fares ? "Riders pay as they get off, more the farther they ride." : "Freight pays as it is unloaded, more the farther it came.";
-        this.controller.say(`✓ Your first takings: ${formatMoney(world.takings())}. ${how}`);
+        this.controller.say(`✓ First takings: ${formatMoney(world.takings())}, more for longer ${fares ? "rides" : "hauls"}`);
       }
     }
     this.goalChip.textContent = this.goalText();
     this.goalChip.hidden = this.goalChip.textContent === "";
     this.goalChip.hidden = this.world.goal === null;
-    const hintText = this.ui.hint ?? "";
-    if (this.hintText.textContent !== hintText) this.hintText.textContent = hintText;
+    const hintKey = JSON.stringify([this.ui.hint, this.ui.hintChips]);
+    if (this.hintKey !== hintKey) {
+      this.hintKey = hintKey;
+      this.hintText.replaceChildren(...hintContent(this.ui.hint ?? "", this.ui.hintChips));
+    }
     const proposed = this.controller.proposed;
     // A closed hint only comes back to say why the tool can't do it here.
     const hintsHidden = !this.hintsOn || this.hintsOff.has(this.ui.tool);
@@ -3262,7 +3302,7 @@ export class Hud {
         status,
         cargo,
         el("p", { className: "hint" }, [
-          "It brings materials in from off the map at each end of the main line and unloads them at the depot. It is not yours: you cannot sell it or change its timetable. The main line is the railway's alone; your track can cross it but not join it.",
+          "Brings materials from off the map to the depot. It's the railway's: your track can cross its line, not join it.",
         ]),
         el("h3", {}, ["Timetable"]),
         el(
@@ -3455,14 +3495,11 @@ export class Hud {
       this.carsChanger(train),
     ];
     const timetable = [
-      el("p", { className: "hint" }, ["Stops run in order and repeat. The train leaves at the first listed time after its dwell, or straight away if none are listed."]),
-      ...(freight
-        ? [
-            el("p", { className: "hint" }, [
-              "Load and Unload work while the train stands at the platform, so a longer dwell at a Load stop waits for more materials.",
-            ]),
-          ]
-        : []),
+      el("details", { className: "ask" }, [
+        el("summary", { title: "How a timetable runs", ariaLabel: "How a timetable runs" }, ["?"]),
+        el("p", { className: "hint" }, ["Stops run in order and repeat. The train leaves at the first listed time after its dwell, or straight away if none are listed."]),
+        ...(freight ? [el("p", { className: "hint" }, ["Load and Unload work while the train stands at the platform, so a longer dwell at a Load stop waits for more materials."])] : []),
+      ]),
       rows,
       addStop,
     ];
@@ -3655,7 +3692,7 @@ export class Hud {
   /** Warns when a train shares its line with another and there is nowhere along it for them to pass. */
   private warnNoPassing(train: Train): void {
     const other = this.world.noPassingWith(train);
-    if (other) this.controller.say(`${train.name} and ${other.name} share a line with nowhere to pass: they will get stuck waiting for each other. Add a passing loop`, "error");
+    if (other) this.controller.say(`${train.name} and ${other.name} have nowhere to pass: add a passing loop`, "error");
   }
 
   /** "Every …" beside a stop's departure times: fills them through the day, or clears them to leave when ready. */
@@ -4007,7 +4044,7 @@ export class Hud {
       el("details", { className: "fold" }, [
         el("summary", {}, ["How the books work"]),
         el("p", { className: "hint" }, [
-          `Trains cost money every hour they run; track and stations cost upkeep at midnight. ${world.unlimitedMoney ? "Unlimited money is on: nothing is refused and the company can't go bankrupt, however far into the red." : "Two midnights in a row in the red and the company is bankrupt."} Each game day is a month: at the end of December the year's books close and ${Math.round(world.taxRate() * 100)}% of a year's running profit is paid in tax.`,
+          `Trains cost money each hour they run; track and stations cost upkeep at midnight. ${world.unlimitedMoney ? "Unlimited money is on: nothing is refused and you can't go bankrupt." : "Two midnights in a row in the red is bankruptcy."} Each day is a month; in December ${Math.round(world.taxRate() * 100)}% of the year's running profit goes in tax.`,
         ]),
         el("p", { className: "hint price-level" }, [priceLevelText(world)]),
         el("p", { className: "hint" }, [`Loans cost ${LOAN_INTEREST_PER_DAY * 100}% interest a day.`]),
@@ -4338,8 +4375,12 @@ export class Hud {
         ),
       ]),
       el("table", { className: "lines population" }, [el("thead", {}, [el("tr", {}, heads)]), el("tbody", {}, rows.map((r) => r.row))]),
-      el("p", { className: "hint" }, [
-        `Heading for: how many would live in each town at today's service, links to other towns and work within reach. Every hour a town closes ${RESIDENT_DRIFT * 100}% of the gap; at midnight people move to linked towns heading higher (Last night: in and out). New homes, built from delivered materials, make room for more. Tap a town to look at it.`,
+      el("p", { className: "hint" }, ["Tap a town to look at it."]),
+      el("details", { className: "fold" }, [
+        el("summary", {}, ["Why do towns grow?"]),
+        el("p", { className: "hint" }, [
+          `Heading for: the people a town would have at today's service, links and work within reach. Each hour it closes ${RESIDENT_DRIFT * 100}% of the gap. At midnight people move to linked towns heading higher (Last night). Homes built from your materials make room for more.`,
+        ]),
       ]),
     );
   }
@@ -4405,8 +4446,16 @@ export class Hud {
       ...(money ? ([["profit", "Profit"]] as Array<[LineSort, string]>) : []),
       ["attention", "Health"],
     ];
+    // What a column counts, in its header's tooltip.
+    const means: Partial<Record<LineSort, string>> = {
+      carried: "Riders taken to their town, or tonnes delivered",
+      load: "How full it left its stops (freight: its Load stops)",
+      wait: "How long its riders had waited for it",
+    };
     const heads = columns.map(([key, label]) =>
-      el("th", {}, [el("button", { className: "sort", title: `Sort by ${label.toLowerCase()}`, onclick: () => ((sort = key), arrange()) }, [label])]),
+      el("th", {}, [
+        el("button", { className: "sort", title: means[key] ? `${means[key]}. Tap to sort` : `Sort by ${label.toLowerCase()}`, onclick: () => ((sort = key), arrange()) }, [label]),
+      ]),
     );
     const width = columns.length;
     const tabs = el("div", { className: "segmented" });
@@ -4532,9 +4581,6 @@ export class Hud {
       el("div", { className: "lines-bar" }, [tabs, chips]),
       empty,
       el("table", { className: "lines" }, [el("thead", {}, [el("tr", {}, heads)]), ...sections.map((s) => s.body)]),
-      el("p", { className: "hint" }, [
-        "Carried: riders taken to their town, or tonnes delivered. Full: how full it left its stops (freight: its Load stops). Wait: how long its riders had waited for it.",
-      ]),
     );
   }
 
@@ -4971,11 +5017,14 @@ export class Hud {
               ),
             ),
           ]),
-      el("p", { className: "hint" }, [
-        stations.length === 0
-          ? "No passenger station yet: build one inside the outline round the town and its people start taking trains."
-          : `Riders head for the towns your trains link this one to, more to big, near ones, and commuters in the rush hours (07:00–09:00, 17:00–19:00). They give up after waiting ${PATIENCE / 60} hours: run more trains, or longer ones, to keep up.`,
-      ]),
+      stations.length === 0
+        ? el("p", { className: "hint" }, ["No passenger station yet: build one inside the outline round the town and its people start taking trains."])
+        : el("details", { className: "fold" }, [
+            el("summary", {}, ["Where do riders go?"]),
+            el("p", { className: "hint" }, [
+              `To the towns your trains link this one to, more to big, near ones, and commuters in the rush hours (07:00–09:00, 17:00–19:00). They give up after ${PATIENCE / 60} hours: run more trains, or longer ones.`,
+            ]),
+          ]),
       el("button", { className: "link", onclick: () => this.controller.select({ kind: "population", id: 0 }) }, ["Every town's people, hour by hour →"]),
     );
   }

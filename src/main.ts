@@ -22,7 +22,7 @@ import { mapSalt } from "./sim/requests";
 import { DEFAULT_START_YEAR, DEVELOPED_START_YEAR, MINUTES_PER_DAY } from "./sim/time";
 import { telemetry } from "./telemetry/client";
 import { dailySeed, utcDay } from "./leaderboard/shared";
-import { dailyEntry, mapNumber, startQuery } from "./ui/progress";
+import { dailyEntry, startQuery } from "./ui/progress";
 import { INTRO_SCENERY_TIME, Intro } from "./ui/intro";
 import "./style.css";
 
@@ -112,8 +112,7 @@ function startingWorld(): Started | { problem: string | null } {
   const campaignParam = Number(params.get("campaign"));
   if (Number.isInteger(campaignParam) && campaignParam >= 1 && campaignParam <= CAMPAIGN.length) {
     history.replaceState(null, "", location.pathname);
-    const level = CAMPAIGN[campaignParam - 1]!;
-    return { world: createCampaignLevel(campaignParam - 1), fresh: true, notice: `${mapNumber(campaignParam - 1)}: ${level.name}. ${level.blurb}`, kind: "campaign", seed: null, menu: null, intro: false };
+    return { world: createCampaignLevel(campaignParam - 1), fresh: true, notice: null, kind: "campaign", seed: null, menu: null, intro: false };
   }
   // ?mission=steel: a mission, one map that teaches one thing.
   const missionParam = params.get("mission");
@@ -339,6 +338,7 @@ const ui: UiState = {
   selection: null,
   message: null,
   hint: null,
+  hintChips: [],
   hintReason: false,
 };
 const renderer = new Renderer(world);
