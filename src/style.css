@@ -1202,8 +1202,44 @@ button.primary:hover {
   color: var(--warn);
 }
 
-.guide .steps > li.bonus .title {
-  font-style: italic;
+/* The bonus steps: under their own small heading, smaller and lighter than the goal; done ones stay, ticked. */
+.guide-head.sub.bonus-head {
+  font-size: 0.85em;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.guide-head.sub.bonus-head span {
+  color: var(--text-dim);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.guide .steps.bonus-steps {
+  font-size: 0.92em;
+}
+
+.guide .steps.bonus-steps > li.done {
+  opacity: 1;
+  color: var(--text-dim);
+}
+
+.guide .steps.bonus-steps > li.current {
+  background: none;
+  border: 1px dashed var(--border-strong);
+}
+
+.guide .steps.bonus-steps > li.current::before {
+  content: "○";
+  color: var(--gold-soft);
+}
+
+.guide .steps.bonus-steps > li.current .title {
+  font-weight: 500;
+}
+
+.guide .steps.bonus-steps > li.current p {
+  color: var(--text-dim);
 }
 
 /* A town's contract: the title is a link to the town; the terms line holds the bonus, and an offer has Accept under it. */
@@ -2886,6 +2922,30 @@ button.locked {
 
 .modal .star-list li.met {
   color: var(--text);
+}
+
+/* A won campaign map's card: the result as tiles under the stars, what the win opened, and Replay as a small link. */
+.modal .tiles.end-tiles {
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  margin: 8px 0 12px;
+}
+
+.modal .end-next {
+  margin-top: 12px;
+}
+
+.modal .end-total {
+  color: var(--gold);
+}
+
+.modal .end-replay {
+  margin: 0;
+  font-size: 13px;
+}
+
+.modal-actions button.equal {
+  flex: 1 1 0;
+  justify-content: center;
 }
 
 /* ---- Bottom right: turn buttons and the overview map ---- */

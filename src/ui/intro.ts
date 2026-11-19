@@ -22,7 +22,7 @@ import type { Town, World } from "../sim/world";
 import { telemetry } from "../telemetry/client";
 import type { Controller, UiState } from "./controller";
 import { type Hud, PHONE } from "./hud";
-import { campaignProgress, levelOpen, nextLevel } from "./progress";
+import { campaignProgress, levelOpen, mapNumber, nextLevel } from "./progress";
 import { ARTIST, type Sound, type Track } from "./sound";
 import { keyOf } from "./keys";
 
@@ -585,7 +585,7 @@ export class Intro {
     const progress = campaignProgress();
     const finale = levelOpen(CAMPAIGN.length, progress);
     const level = nextLevel(progress);
-    this.el.play.querySelector(".intro-sub")!.textContent = finale ? `The ${MISSIONS.steel.name.toLowerCase()}` : `Map ${level + 1} · ${CAMPAIGN[level]!.name}`;
+    this.el.play.querySelector(".intro-sub")!.textContent = finale ? `The ${MISSIONS.steel.name.toLowerCase()}` : `${mapNumber(level)} · ${CAMPAIGN[level]!.name}`;
     this.el.play.onclick = () => {
       this.click("play", finale ? "steel" : level + 1);
       this.leaving();

@@ -92,12 +92,14 @@ import {
   campaignProgress,
   dailyEntry,
   levelOpen,
+  mapNumber,
   markDailyPosted,
   nextLevel,
   recordDailyEnd,
   recordRunScore,
   recordStars,
   starText,
+  starsWon,
   unlockHeat,
   unlockedHeat,
 } from "./progress";
@@ -107,9 +109,9 @@ import { dailyShareText, ordinal } from "./daily";
 import { telemetry } from "../telemetry/client";
 import { MAX_NOTE } from "../telemetry/playtest";
 import type { DaySnapshot } from "../sim/economy";
-import { type Objectives, type Step, type StepAction, objectives, playerStations, routable } from "./objectives";
+import { type Objectives, type Step, type StepAction, bonusTitle, objectives, playerStations, routable } from "./objectives";
 import { type Tip, type TipId, lessonFor } from "./lesson";
-import { goalCount, goalNote, goalPanel, goalSentence } from "./goal";
+import { goalCount, goalNote, goalPanel, goalSentence, moneyStarText, spareText, tallyTile } from "./goal";
 import { MAX_SEED, type ScenarioChoice, type ScenarioMode, defaultStartYear, parseSeed, scenarioQuery } from "./scenario";
 import { nextMap, restartQuery } from "./restart";
 import { FundsWatch, type FundsWarning, LOW_FUNDS_DAYS, canBorrow } from "../sim/funds";
@@ -994,8 +996,9 @@ export class Hud {
     const last = fresh.at(-1);
     if (!last) return;
     const next = obj.steps.find((s) => !s.done);
+    const title = last === obj.bonus || last === obj.service ? bonusTitle(last) : last.title;
     if (!more) this.controller.sound.play("step");
-    this.controller.say(next ? `✓ ${last.title}. Next: ${next.title.toLowerCase()}` : `✓ ${last.title}`);
+    this.controller.say(next ? `✓ ${title}. Next: ${next.title.toLowerCase()}` : `✓ ${title}`);
   }
 
   private buildGuide(obj: Objectives): void {
@@ -1004,7 +1007,7 @@ export class Hud {
     const offer = this.world.requests.some((r) => !r.accepted);
     const next =
       goal.status === "playing"
-        ? ([...obj.steps, ...(obj.profit ? [obj.profit] : []), obj.service].find((s) => !s.done)?.title ?? null)
+        ? ([...obj.steps, ...(obj.profit ? [obj.profit] : [])].find((s) => !s.done)?.title ?? (obj.service.done ? null : bonusTitle(obj.service)))
         : offer
           ? OFFER_NEXT
           : null;
@@ -1050,10 +1053,13 @@ export class Hud {
       if (again) lost.append(el("button", { className: "primary", onclick: () => this.actions.restart(true) }, ["Try this map again"]));
       list.append(lost);
     }
+    // The bonus steps, once the first line runs: under a heading of their own, lighter than the goal, a done one ticked.
+    const bonus: HTMLElement[] = [];
     if (walkthrough.every((s) => s.done)) {
       if (obj.profit) list.append(this.stepItem(obj.profit, !obj.profit.done && all.done, liveTrains));
-      if (obj.bonus) list.append(this.stepItem(obj.bonus, !obj.bonus.done, liveTrains, true));
-      list.append(this.stepItem(obj.service, !obj.service.done, liveTrains, true));
+      const extras = el("ol", { className: "steps bonus-steps" });
+      for (const step of [...(obj.bonus ? [obj.bonus] : []), obj.service]) extras.append(this.stepItem(step, !step.done, liveTrains, true));
+      bonus.push(el("div", { className: "guide-head sub bonus-head" }, [el("strong", {}, ["Bonus"]), el("span", {}, ["optional"])]), extras);
     }
 
     const help = el("button", { className: "link", onclick: () => this.showIntro() }, ["How to play"]);
@@ -1072,9 +1078,9 @@ export class Hud {
     if (year && goal.status !== "playing") {
       const { list: targets, live } = this.targetsList();
       targetsLive = live;
-      this.guide.append(list, ...first, el("div", { className: "guide-head sub" }, [el("strong", {}, [`${this.world.startYear + year.year - 1} targets`])]), targets);
+      this.guide.append(list, ...first, el("div", { className: "guide-head sub" }, [el("strong", {}, [`${this.world.startYear + year.year - 1} targets`])]), targets, ...bonus);
     } else {
-      this.guide.append(list, ...first);
+      this.guide.append(list, ...first, ...bonus);
     }
     if (run) {
       const line =
@@ -1119,10 +1125,10 @@ export class Hud {
     };
   }
 
-  /** Leaves this won campaign map for what comes next, asking first since this game is replaced. */
+  /** Leaves this won campaign map for what comes next, without asking: its stars were kept when it was won. */
   private startNextMap(): void {
     const next = nextMap(this.world);
-    if (next) this.actions.start(next.query);
+    if (next) this.actions.start(next.query, false);
   }
 
   /** "2 months, 5 h left": a game day is a month. */
@@ -1197,7 +1203,7 @@ export class Hud {
         star(won && goal.deadlineDay * MINUTES_PER_DAY - goal.endedAt! >= MINUTES_PER_DAY, early),
         star(
           won && world.loan === 0 && (world.money ?? 0) >= goal.startingFunds * STAR_FUNDS_SHARE,
-          `No loan, and ${formatMoney(Math.round(goal.startingFunds * STAR_FUNDS_SHARE))} or more in hand`,
+          moneyStarText(world),
         ),
       ];
     }
@@ -2347,7 +2353,7 @@ export class Hud {
               "Try the mission again, or keep playing this map without a goal.",
             ];
       const again = () => this.actions.start(scenarioQuery({ mode: "mission", seed: null, money: "free" }, () => 0));
-      this.openModal(`${this.mapName()}: ${status === "won" ? "won!" : goal.bankrupt ? "bankrupt" : "time's up"}`, lines, [
+      this.openModal(`${MISSIONS[this.world.mission].name}: ${status === "won" ? "won!" : goal.bankrupt ? "bankrupt" : "time's up"}`, lines, [
         el("button", { className: status === "won" ? "primary" : "", onclick: () => this.closeModal(true) }, ["Keep playing"]),
         el("button", { className: status === "won" ? "" : "primary", onclick: again }, [status === "won" ? "Play again" : "Try again"]),
       ]);
@@ -2370,43 +2376,15 @@ export class Hud {
     const campaign = this.world.campaign;
     if (campaign && CAMPAIGN[campaign.level]) {
       const level = campaign.level;
-      const query = (n: number) => scenarioQuery({ mode: "campaign", seed: null, money: "free", level: n }, () => 0);
-      const buttons = [el("button", { onclick: () => this.closeModal(true) }, ["Keep playing"])];
-      const lines: Array<string | HTMLElement> = [...body];
-      const next = nextMap(this.world);
-      const offerNext = () => {
-        if (!next) return;
-        lines.push(`Next: ${next.name}. ${next.blurb}`);
-        buttons.push(el("button", { className: "primary", onclick: () => this.actions.start(next.query) }, ["Next map"]));
-      };
-      if (status === "won" && this.world.unlimitedMoney) {
-        // A cheat win opens the next map but earns no stars, and never replaces stars earned fairly.
-        recordStars(level, 0);
-        lines.push("Unlimited money was on: this win opens the next map but earns no stars.");
-        buttons.push(el("button", { onclick: () => this.actions.start(query(level)) }, ["Replay"]));
-        offerNext();
-      } else if (status === "won") {
-        const stars = campaignStars(this.world);
-        recordStars(level, stars);
-        const left = goal.deadlineDay * MINUTES_PER_DAY - (goal.endedAt ?? 0) >= MINUTES_PER_DAY;
-        const kept = this.world.loan === 0 && (this.world.money ?? 0) >= goal.startingFunds * STAR_FUNDS_SHARE;
-        lines.push(
-          el("p", { className: "stars" }, [starText(stars)]),
-          el("ul", { className: "star-list" }, [
-            el("li", { className: "met" }, [connect ? "★ Every town connected" : "★ The goal met in time"]),
-            el("li", { className: left ? "met" : "" }, [`${left ? "★" : "☆"} A full month to spare`]),
-            el("li", { className: kept ? "met" : "" }, [
-              `${kept ? "★" : "☆"} No loan, and a quarter of the starting money (${formatMoney(Math.round(goal.startingFunds * STAR_FUNDS_SHARE))}) in hand`,
-            ]),
-          ]),
-        );
-        buttons.push(el("button", { onclick: () => this.actions.start(query(level)) }, ["Replay"]));
-        offerNext();
-      } else {
-        lines.push("Try the map again from the start, or keep playing it without a goal.");
-        buttons.push(el("button", { className: "primary", onclick: () => this.actions.restart(false) }, ["Try this map again"]));
+      if (status === "won") {
+        this.showCampaignWin(level, connect);
+        return;
       }
-      this.openModal(`${this.mapName()}: ${status === "won" ? "won!" : title.toLowerCase()}`, lines, buttons);
+      const lines: Array<string | HTMLElement> = [...body, "Try the map again from the start, or keep playing it without a goal."];
+      this.openModal(`${CAMPAIGN[level]!.name}: ${title.toLowerCase()}`, lines, [
+        el("button", { onclick: () => this.closeModal(true) }, ["Keep playing"]),
+        el("button", { className: "primary", onclick: () => this.actions.restart(false) }, ["Try this map again"]),
+      ]);
       return;
     }
     const again = status === "lost" && restartQuery(this.world) !== null;
@@ -2421,6 +2399,63 @@ export class Hud {
       el("button", { className: again ? "" : "primary", onclick: () => this.actions.newGame() }, ["New game"]),
       ...(again ? [el("button", { className: "primary", onclick: () => this.actions.restart(false) }, ["Try this map again"])] : []),
     ]);
+  }
+
+  /**
+   * A won campaign map's end card: the stars first, then tiles for the money in hand, the time to spare
+   * and the map's tally, the stars' list, a line, and what the win opened with the stars won so far.
+   * Keep building and Next map are the two choices; replaying is a link. Next map needs no
+   * asking (its stars are kept the moment it is won); Replay asks, as a misclick there would start the map over.
+   */
+  private showCampaignWin(level: number, connect: boolean): void {
+    const world = this.world;
+    const goal = world.goal!;
+    const cheat = world.unlimitedMoney;
+    // A cheat win opens the next map but earns no stars, and never replaces stars earned fairly.
+    const stars = cheat ? 0 : campaignStars(world);
+    recordStars(level, stars);
+    const spare = goal.deadlineDay * MINUTES_PER_DAY - (goal.endedAt ?? world.time);
+    const left = spare >= MINUTES_PER_DAY;
+    const kept = world.loan === 0 && (world.money ?? 0) >= goal.startingFunds * STAR_FUNDS_SHARE;
+    const tile = (label: string, value: string, sub: string, tone = "") =>
+      el("div", { className: "tile" }, [el("div", { className: "label" }, [label]), el("div", { className: `value ${tone}` }, [value]), el("div", { className: "sub" }, [sub])]);
+    const tally = tallyTile(world);
+    const lines: Array<string | HTMLElement> = [
+      ...(cheat ? [] : [el("p", { className: "stars" }, [starText(stars)])]),
+      el("div", { className: "tiles end-tiles" }, [
+        tile("In hand", formatMoney(world.money ?? 0), world.loan > 0 ? `${formatMoney(world.loan)} borrowed` : "no loan", (world.money ?? 0) < 0 ? "bad" : ""),
+        tile("Time to spare", spareText(spare), goal.endedAt === null ? "" : `won ${world.formatDateTime(goal.endedAt)}`),
+        ...(tally ? [tile(tally.label, tally.value, tally.sub, "good")] : []),
+      ]),
+      ...(cheat
+        ? ["Unlimited money was on: this win opens the next map but earns no stars."]
+        : [
+            el("ul", { className: "star-list" }, [
+              el("li", { className: "met" }, [connect ? "★ Every town connected" : "★ The goal met in time"]),
+              el("li", { className: left ? "met" : "" }, [`${left ? "★" : "☆"} A full month to spare`]),
+              el("li", { className: kept ? "met" : "" }, [`${kept ? "★" : "☆"} ${moneyStarText(world)}`]),
+            ]),
+          ]),
+      connect ? "Every town is connected. The railway is yours to keep building." : "The railway is yours to keep building.",
+    ];
+    const next = nextMap(world);
+    const total = starsWon();
+    if (next) {
+      const number = mapNumber(world.campaign!.level + 1);
+      lines.push(
+        el("p", { className: "end-next" }, [el("strong", {}, [`${number} is open: ${next.name}.`]), ` ${next.blurb}`]),
+      );
+    }
+    lines.push(el("p", { className: "end-total" }, [`Stars so far: ${total.won} of ${total.max}`]));
+    const replay = scenarioQuery({ mode: "campaign", seed: null, money: "free", level }, () => 0);
+    lines.push(
+      el("p", { className: "end-replay" }, [
+        el("button", { className: "link", onclick: () => this.actions.start(replay) }, [stars < 3 && !cheat ? "Replay this map for more stars" : "Replay this map"]),
+      ]),
+    );
+    const buttons = [el("button", { className: "primary equal", onclick: () => this.closeModal(true) }, ["Keep building"])];
+    if (next) buttons.push(el("button", { className: "primary equal", onclick: () => this.actions.start(next.query, false) }, ["Next map"]));
+    this.openModal(`${CAMPAIGN[level]!.name}: won!`, lines, buttons);
   }
 
   /** A run's cards on offer: no way out but to pick one. */
@@ -2561,12 +2596,13 @@ export class Hud {
     ]);
   }
 
-  /** "Map 3: Across the water" on a campaign map, the mission's name on a mission, else null. */
+  /** "Map 3 of 8: Across the water" on a campaign map, "Map 8 of 8: Steel mission" on the mission at its end, else null. */
   private mapName(): string | null {
-    if (this.world.mission) return MISSIONS[this.world.mission].name;
+    // The one mission is the campaign's last map.
+    if (this.world.mission) return `${mapNumber(CAMPAIGN.length)}: ${MISSIONS[this.world.mission].name}`;
     const c = this.world.campaign;
     const level = c ? CAMPAIGN[c.level] : undefined;
-    return level ? `Map ${c!.level + 1}: ${level.name}` : null;
+    return level ? `${mapNumber(c!.level)}: ${level.name}` : null;
   }
 
   private goalText(): string {
