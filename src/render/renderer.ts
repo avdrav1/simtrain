@@ -9,7 +9,7 @@ import { type MarkerSpot, type MarkerTarget, Markers } from "./markers";
 import { drawBuilding, drawBusiness } from "./buildings";
 import { BUSINESSES, BUSINESS_REACH } from "../sim/business";
 import { NIGHT_TINT, daylight, multiply, skyTint } from "./daylight";
-import { BARE, type Leaves, type Season, iced, seasonAt, seasonal, snowCapped } from "./seasons";
+import { BARE, type Leaves, type Season, iced, mix, seasonAt, seasonal, snowCapped } from "./seasons";
 import { minuteOfDay } from "../sim/time";
 import { USES } from "../sim/growth";
 import { TILE_H, TILE_W, fromView, project, setView, toScreen, toView, viewBox, viewDir, viewTurns } from "./iso";
@@ -27,6 +27,8 @@ export interface Overlay {
   hover: number | null;
   preview: number[];
   previewValid: boolean;
+  /** A station about to be placed: its platform tiles and, for a freight station, its yard, drawn as a ghost station. */
+  previewStation?: { platform: number[]; yard: number[]; freight: boolean } | null;
   /** Outline each town's and factory's catchment, so the player can see where a station will count. */
   showCatchments: boolean;
   /** Shade the open land near the player's passenger stations, where businesses can go. */
@@ -97,6 +99,11 @@ interface Chunk {
 /** Previews: what can be built, what can't, and spans that will be bridges. */
 const PREVIEW_OK = 0xffffff;
 const PREVIEW_BAD = 0xff4d4d;
+/** A station's ghost: a station house on its platform (a goods shed on a freight yard), walls and roof. */
+const GHOST_HOUSE_WALL = 0xe6d8b8;
+const GHOST_HOUSE_ROOF = 0x9a4f3c;
+const GHOST_SHED_WALL = 0xa8875a;
+const GHOST_SHED_ROOF = 0x5b5247;
 const PREVIEW_BRIDGE = 0xffb300;
 /** Open land where a business could go, shaded while the Business tool is on. */
 const BUSINESS_LAND = 0xf2b134;
@@ -1222,7 +1229,9 @@ export class Renderer {
     const g = this.overlayLayer.clear();
     // White for what can be built, red for what can't: both stand out on grass, woods and water alike.
     const color = overlay.previewValid ? PREVIEW_OK : PREVIEW_BAD;
-    for (const tile of overlay.preview) {
+    const ghost = overlay.previewStation;
+    if (ghost) this.drawGhostStation(g, ghost, overlay.previewValid);
+    for (const tile of ghost ? [] : overlay.preview) {
       g.poly(this.tileCorners(tile))
         .fill({ color, alpha: overlay.previewValid ? 0.2 : 0.35 })
         .stroke({ width: 1.5, color, alpha: 0.9 });
@@ -1310,6 +1319,47 @@ export class Renderer {
         .fill({ color: FLASH_COLOR, alpha: 0.35 * beat * fade })
         .stroke({ width: 2 + 2 * beat, color: FLASH_COLOR, alpha: (0.5 + 0.5 * beat) * fade });
     }
+  }
+
+  /**
+   * A station about to be placed, drawn as a pale station rather than tiles like a track preview: its platform
+   * (and a freight station's yard, in the yard's colour) with a station house on the middle of the platform, or a
+   * goods shed on the middle of the yard, all edged white, or tinted red where it can't go.
+   */
+  private drawGhostStation(g: Graphics, ghost: NonNullable<Overlay["previewStation"]>, valid: boolean): void {
+    const paint = (c: number) => (valid ? c : mix(c, PREVIEW_BAD, 0.55));
+    const edge = valid ? PREVIEW_OK : PREVIEW_BAD;
+    const floor = (tiles: number[], fill: number) => {
+      for (const tile of tiles) {
+        g.poly(this.tileCorners(tile)).fill({ color: paint(fill), alpha: 0.7 }).stroke({ width: 1.5, color: edge, alpha: 0.9 });
+      }
+    };
+    floor(ghost.platform, ghost.freight ? FREIGHT_PLATFORM : PLATFORM);
+    floor(ghost.yard, YARD);
+    const freight = ghost.freight && ghost.yard.length > 0;
+    const tiles = freight ? ghost.yard : ghost.platform;
+    if (tiles.length === 0) return;
+    // The building: a box on the middle tile, inset from its edges, with a darker roof.
+    const corners = this.tileCorners(tiles[Math.floor(tiles.length / 2)]!);
+    const cx = corners.reduce((sum, p) => sum + p.x, 0) / 4;
+    const cy = corners.reduce((sum, p) => sum + p.y, 0) / 4;
+    const inset = freight ? 0.18 : 0.3;
+    const base = corners.map((p) => ({ x: p.x + (cx - p.x) * inset, y: p.y + (cy - p.y) * inset }));
+    const height = freight ? 14 : 12;
+    const up = (p: Pt) => ({ x: p.x, y: p.y - height });
+    // The two walls facing the viewer meet at the base's lowest corner.
+    const front = base.reduce((best, p, i) => (p.y > base[best]!.y ? i : best), 0);
+    const left = base[(front + 3) % 4]!;
+    const right = base[(front + 1) % 4]!;
+    const low = base[front]!;
+    const wall = freight ? GHOST_SHED_WALL : GHOST_HOUSE_WALL;
+    const alpha = 0.85;
+    g.poly([left, low, up(low), up(left)]).fill({ color: paint(shade(wall, 0.82)), alpha });
+    g.poly([low, right, up(right), up(low)]).fill({ color: paint(wall), alpha });
+    g.poly(base.map(up)).fill({ color: paint(freight ? GHOST_SHED_ROOF : GHOST_HOUSE_ROOF), alpha });
+    // Its outline: the walls' feet, then round the roof.
+    g.poly([left, low, right, up(right), up(base[(front + 2) % 4]!), up(left)]).stroke({ width: 1.5, color: edge, alpha: 0.9 });
+    g.moveTo(low.x, low.y).lineTo(low.x, low.y - height).stroke({ width: 1, color: edge, alpha: 0.6 });
   }
 
   /** A track drag drawn as the line it would lay, dark-edged so it shows on any ground, with its ends marked and its cost. */

@@ -462,13 +462,16 @@ export class Hud {
       tools.append(button);
       return button;
     };
-    for (const { tool, label, key, icon: name } of TOOLS) {
+    const addTool = ({ tool, label, key, icon: name }: (typeof TOOLS)[number]) =>
       this.toolButtons.set(tool, toolButton(tool, label, key, name, `${label} (${key})`, () => controller.setTool(tool)));
-    }
+    for (const entry of TOOLS) if (entry.tool !== "bulldoze") addTool(entry);
     // Managing trains is apart from buying them: Trains lists yours, and buying is a button in the list.
     this.trainsButton = toolButton("train", "Trains", "N", "train", "Your trains (N): find one, or buy another", () =>
       controller.select(ui.selection?.kind === "trains" ? null : { kind: "trains", id: 0 }),
     );
+    // Bulldoze undoes building, so it stands apart at the end rather than among the tools that build.
+    tools.append(el("span", { className: "sep" }));
+    addTool(TOOLS.find((t) => t.tool === "bulldoze")!);
     build.append(tools);
     this.turnButton = el("button", {
       title: "Station direction (R)",
@@ -1708,7 +1711,7 @@ export class Hud {
     });
   }
 
-  /** The first time Signal, Business, Land or Train is picked, a card on what it is for. Shown once per browser. */
+  /** The first time Signal, Business, Land or Train is picked, a card on what it is for, and Track's rails list the first time there's a choice. Shown once per browser. */
   private firstUseTip(tool: Tool): void {
     const tips: Partial<Record<Tool, { title: string; text: string; target: () => HTMLElement[] }>> = {
       signal: {
@@ -1732,8 +1735,16 @@ export class Hud {
         target: () => [this.kindSelect, this.modelSelect, this.carsSelect],
       },
     };
+    // Track's card is about its rails, and only while there is a choice of them.
+    if (this.world.railsOnSale().length > 1) {
+      tips.track = {
+        title: "Iron or steel",
+        text: "Pick the rails here. Iron is cheaper but wears out in about three years and is relaid at your cost; steel costs more and lasts.",
+        target: () => [this.railSelect],
+      };
+    }
     const tip = tips[tool];
-    const key = `simtrain.tip.${tool}`;
+    const key = tool === "track" ? "simtrain.tip.rails" : `simtrain.tip.${tool}`;
     if (!tip || readFlag(key) || this.coach.touring || !this.modal.hidden) return;
     setFlag(key);
     this.coach.startTour([tip], () => {});
