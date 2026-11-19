@@ -1749,7 +1749,7 @@ export class Hud {
       },
       land: {
         title: "Land",
-        text: "Buy gold land by your stations. It gains value as the town grows, and the town buys it when it builds there.",
+        text: "Buy gold land by your stations. It gains value as the town grows, and the town buys it at its worth when it builds there. Tap a plot to sell it.",
         target: () => [this.toolButtons.get("land")!],
       },
       train: {
@@ -2108,7 +2108,7 @@ export class Hud {
       );
     });
     step(
-      "Finale",
+      "Map 8",
       MISSIONS.steel.name,
       MISSIONS.steel.config.startYear ?? 0,
       "steel",
