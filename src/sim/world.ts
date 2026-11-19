@@ -224,6 +224,9 @@ export const FACTORY_TOWN_GAP = FACTORY_CATCHMENT + TOWN_CLEARANCE;
 /** Depots keep this far (Chebyshev) from town centres, so no interchange also serves a town. */
 export const DEPOT_TOWN_GAP = INTERCHANGE_REACH + TOWN_CLEARANCE;
 
+/** A train sold this soon after it was bought (or changed model), before it has left, gives back all it cost. */
+export const FULL_REFUND_MINUTES = 30;
+
 /** Construction list prices, in whole dollars: what they cost is these at the year's price level (World.price). */
 export const COSTS = {
   /** Per wooded tile cleared to make way for track. */
@@ -231,7 +234,7 @@ export const COSTS = {
   station: 50_000,
   /** A freight station with its yard; woods under the yard are cleared free. */
   freightStation: 70_000,
-  /** Share of a train's price returned when it is removed. */
+  /** Share of a train's price returned when it is removed (all of it within FULL_REFUND_MINUTES of buying, see World.fullRefund). */
   trainRefund: 0.5,
   /** Share of the price of track, bridge or tunnel returned when it is bulldozed (clearing and rough ground aren't). */
   trackRefund: 0.5,
@@ -3007,7 +3010,8 @@ export class World implements TrainWorld {
       check: () => {
         // Only while it is still where it was put, before it has carried anything.
         const home = train.path.every((s) => station.tiles.includes(s.tile));
-        if (!home || train.stats.today.departures > 0 || train.stats.yesterday.departures > 0 || train.model !== model || train.cars !== cars) {
+        if (train.model !== model || train.cars !== cars) return `${train.name} has been changed since; sell it instead`;
+        if (!home || train.stats.today.departures > 0 || train.stats.yesterday.departures > 0) {
           return `${train.name} has been running; sell it instead`;
         }
         return null;
@@ -3079,6 +3083,92 @@ export class World implements TrainWorld {
     this.reopenPayoff(train);
     this.version++;
     return cost;
+  }
+
+  /**
+   * The platform tiles a train stands on and behind it, head first, while it is berthed at the end of
+   * a platform; null if it isn't (on the move, or held short of one).
+   */
+  private platformBehind(train: Train): number[] | null {
+    if (train.status !== "dwelling" && train.status !== "idle") return null;
+    const head = train.path[0];
+    if (!head || train.progress < 1 - 1e-9) return null;
+    const stationId = this.stationOf[head.tile]!;
+    if (stationId < 0) return null;
+    const ahead = this.neighbor(head.tile, head.exit);
+    if (ahead >= 0 && this.stationOf[ahead] === stationId) return null;
+    const tiles = [head.tile];
+    for (let t = this.neighbor(head.tile, head.entry); t >= 0 && this.stationOf[t] === stationId; t = this.neighbor(t, head.entry)) tiles.push(t);
+    return tiles;
+  }
+
+  /**
+   * What giving a train `cars` cars would cost: the price of the cars added, at today's prices, or
+   * (negative) what the cars taken off sell back for, the same share a sold train gives back. It must
+   * be standing at a platform, with room on the platform for the longer train, and no more aboard
+   * than the shorter one holds.
+   */
+  carsChangeCost(trainId: number, cars: number): Result<number> {
+    const train = this.trains.find((t) => t.id === trainId);
+    if (!train) return fail("No such train");
+    if (train.railway) return fail(`${train.name} belongs to the railway`);
+    if (!Number.isInteger(cars) || cars < 1 || cars > MAX_CARS) return fail(`Trains have 1–${MAX_CARS} cars`);
+    if (cars === train.cars) return fail(`${train.name} has ${cars} car${cars > 1 ? "s" : ""} already`);
+    const platform = this.platformBehind(train);
+    if (!platform) return fail(`${train.name} can change cars only while standing at a platform`);
+    if (cars > platform.length) return fail(`The platform is too short for ${cars} cars`);
+    for (const t of platform.slice(train.cars, cars)) {
+      if (this.occupant(train, t)) return fail("Another train is on the platform behind it");
+    }
+    if (cars < train.cars) {
+      const passenger = train.kind === "passenger";
+      const holds = passenger ? cars * MODELS[train.model].perCar : cargoCapacity({ ...train, cars }, this.freightCarFactor());
+      const aboard = passenger ? this.ridersAboard(train) : train.cargo;
+      if (aboard > holds) return fail(`${aboard} ${passenger ? "riders are" : "t is"} aboard; ${cars} car${cars > 1 ? "s hold" : " holds"} ${holds}`);
+    }
+    if (this.money === null) return ok(0);
+    const difference = this.trainPrice(cars, train.model) - this.trainPrice(train.cars, train.model);
+    if (difference >= 0) return ok(difference);
+    return ok(-Math.floor(-difference * (this.fullRefund(train) ? 1 : COSTS.trainRefund)));
+  }
+
+  /** Adds cars to a train standing at a platform, or takes some off (see carsChangeCost). */
+  changeCars(trainId: number, cars: number): Result<number> {
+    const cost = this.carsChangeCost(trainId, cars);
+    if (!cost.ok) return cost;
+    const why = cost.value > 0 ? this.unaffordable(cost.value) : null;
+    if (why) return fail(why);
+    const train = this.trains.find((t) => t.id === trainId)!;
+    const platform = this.platformBehind(train)!;
+    const head = train.path[0]!;
+    // Platforms are straight: every car stands on a segment running the same way as the head's.
+    train.path = platform.slice(0, cars).map((tile) => ({ tile, entry: head.entry, exit: head.exit }));
+    train.cars = cars;
+    this.spend(cost.value);
+    if (train.life) train.life.invested = Math.max(0, train.life.invested + cost.value);
+    this.reopenPayoff(train);
+    this.version++;
+    return cost;
+  }
+
+  /**
+   * Whether selling a train now gives back all it cost: within FULL_REFUND_MINUTES of buying it (or
+   * changing its model, which puts a new engine on), before it has left the platform.
+   */
+  fullRefund(train: Train): boolean {
+    return (
+      !train.railway &&
+      this.time - train.engine.since <= FULL_REFUND_MINUTES &&
+      train.engine.miles === 0 &&
+      train.stats.today.departures === 0 &&
+      train.stats.yesterday.departures === 0
+    );
+  }
+
+  /** What selling a train gives back now: its whole price this year just after buying it (see fullRefund), else COSTS.trainRefund of it. */
+  saleValue(train: Train): number {
+    if (this.money === null) return 0;
+    return this.fullRefund(train) ? this.trainPrice(train.cars, train.model) : this.trainResale(train.cars, train.model);
   }
 
   /**
@@ -3172,14 +3262,14 @@ export class World implements TrainWorld {
     if (isVeteran(engine)) this.announce(`${engineLabel(engine)} retires after ${formatMiles(engine.miles)} miles`, "info");
   }
 
-  /** Removes a train, refunding part of what one like it costs this year. */
+  /** Removes a train, refunding part of what one like it costs this year (all of it just after buying, see fullRefund). */
   removeTrain(id: number): Result<number> {
     const i = this.trains.findIndex((t) => t.id === id);
     if (i < 0) return fail("No such train");
     if (this.trains[i]!.railway) return fail(`${this.trains[i]!.name} belongs to the railway`);
+    const refund = this.saleValue(this.trains[i]!);
     const [train] = this.trains.splice(i, 1);
     this.retireEngine(train!.engine);
-    const refund = this.money === null ? 0 : this.trainResale(train!.cars, train!.model);
     this.spend(-refund);
     this.version++;
     return ok(refund);
