@@ -31,6 +31,11 @@ export type IconName =
   | "pencil"
   | "coin"
   | "offer"
+  | "bridge"
+  | "tunnel"
+  | "loop"
+  | "timetable"
+  | "works"
   | Cargo;
 
 /** Each icon as SVG path data (stroked, round caps and joins); the map's markers draw them too. */
@@ -61,6 +66,16 @@ export const PATHS: Record<IconName, string[]> = {
   coin: ["M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0", "M7 12a5 5 0 1 0 10 0a5 5 0 1 0-10 0"],
   // An envelope: an offer from a town or a factory.
   offer: ["M3 6h18v12H3z", "M3 6l9 7 9-7"],
+  // A deck on two piers with an arch under it.
+  bridge: ["M2 8h20", "M5 8v12", "M19 8v12", "M5 17a7 6 0 0 1 14 0"],
+  // A hill with a portal in its foot.
+  tunnel: ["M2 20h20", "M3 20l6-13 3 4 2-3 7 12", "M9 20v-3a3 3 0 0 1 6 0v3"],
+  // A line with a second track beside it, joined at both ends.
+  loop: ["M2 16h20", "M5 16l3-6h8l3 6"],
+  // A sheet of times.
+  timetable: ["M5 3h14v18H5z", "M8 8h2", "M12 8h4", "M8 12h2", "M12 12h4", "M8 16h2", "M12 16h4"],
+  // A works with a chimney and a saw-tooth roof.
+  works: ["M3 21h18", "M4 21V12l5 3v-3l5 3V4h4v17", "M8 18h.01", "M12 18h.01"],
   // The six cargoes: a laden coal tub, a lump of ore, an ingot of iron, a steel girder end on, logs, cut stone.
   coal: ["M3 11h18l-2.5 7h-13z", "M5 11l2.5-4 3 2 2.5-4 3 3.5 2.5-1 1.5 3.5", "M8 21h.01", "M16 21h.01"],
   ore: ["M4 16l2-8 6-4 6 3 2 8-7 4z", "M10 10h.01", "M14.5 12.5h.01", "M9.5 15h.01"],

@@ -473,6 +473,46 @@ kbd {
   display: none;
 }
 
+/* A tool hint's line, then its prices and keys as chips that wrap onto the next line. */
+.hint-lead {
+  margin-right: 4px;
+  font-weight: 600;
+}
+
+.hint-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 1px 2px;
+  padding: 1px 7px 1px 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.hint-chip .icon {
+  width: 13px;
+  height: 13px;
+  color: var(--text-dim);
+}
+
+.hint-chip kbd {
+  margin: 0;
+  min-width: 15px;
+  padding: 0 3px;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 13px;
+  text-align: center;
+  opacity: 1;
+}
+
 /* On a touch screen, where the hint goes: what a finger has proposed, with Cancel and Build. */
 .build-bar {
   position: absolute;

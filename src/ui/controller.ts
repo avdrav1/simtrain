@@ -12,6 +12,7 @@ import { formatMoney } from "./format";
 import { PAN_KEYS, keyOf, panDirection } from "./keys";
 import { LEVEL_KEY, type TrackPlans, landDragTag, levelNote, trackTag, worthLevel } from "./tracktag";
 import type { Sound } from "./sound";
+import type { IconName } from "./icons";
 
 export type Selection =
   | { kind: "train"; id: number }
@@ -52,10 +53,19 @@ export interface UiState {
   paused: boolean;
   selection: Selection;
   message: { text: string; at: number; kind: "info" | "good" | "error" } | null;
-  /** What the current tool would do and cost at the cursor. */
+  /** What the current tool would do and cost at the cursor: a short line, or why not. */
   hint: string | null;
+  /** The tool's prices and keys, shown as chips after the hint's line. */
+  hintChips: HintChip[];
   /** The hint says why the tool can't do it here, which shows even when the tool's hints are hidden. */
   hintReason: boolean;
+}
+
+/** A part of a tool hint: an icon or a key, then a price or a few words ("$2,328 a tile", "[E] Level"). */
+export interface HintChip {
+  icon?: IconName;
+  key?: string;
+  text: string;
 }
 
 /** The furthest out you can zoom on a normal map; on a bigger one, far enough to see all of it. */
@@ -78,6 +88,11 @@ const FINGER_REACH = 22;
 const media = (query: string) => (typeof matchMedia === "function" ? matchMedia(query) : { matches: false });
 const COARSE = media("(pointer: coarse)");
 const NARROW = media("(max-width: 600px)");
+
+/** "Click", or "Tap" on a touch screen, to start a tool hint. */
+const CLICK = COARSE.matches ? "Tap" : "Click";
+/** A hint chip's key, on a screen with a keyboard. */
+const keycap = (key: string): { key?: string } => (COARSE.matches ? {} : { key: key.toUpperCase() });
 
 export const TOOL_KEYS: Record<string, Tool> = { q: "select", t: "track", p: "station", g: "signal", b: "bulldoze", h: "business", l: "land" };
 
@@ -337,6 +352,7 @@ export class Controller {
     let previewValid = true;
     let previewStation: Overlay["previewStation"] = null;
     let hint: string | null = null;
+    let chips: HintChip[] = [];
     // With no finger down, a proposal waiting for Build shows as if the finger were still there.
     const proposal = this.touch ? null : this.proposal;
     const hover = this.hover ?? proposal?.end ?? null;
@@ -345,14 +361,21 @@ export class Controller {
     switch (this.ui.tool) {
       case "track": {
         if (this.ui.trackMode === "loop") {
-          ({ preview, previewPath, previewLabel, previewValid, hint } = this.loopOverlay(trackStart, hover));
+          ({ preview, previewPath, previewLabel, previewValid, hint, chips } = this.loopOverlay(trackStart, hover));
           break;
         }
         const rail = this.rail();
         const climb = `${Math.round(HILL_SPEED * 100)}%`;
         // While iron and steel are both made, the rails list in the tool's bar switches between them.
         const other = world.railsOnSale().find((r) => r !== rail);
-        hint = `Drag from one end to the other: the track takes the cheapest way. ${rail[0]!.toUpperCase()}${rail.slice(1)} rails ${formatMoney(world.connectionPrice("track", rail))} a tile${other ? ` (or ${other}: pick in the rails list)` : ""}, bridges ${formatMoney(world.connectionPrice("bridge", rail))} a span, tunnels ${formatMoney(world.price(COSTS.tunnel))} a tile; Level track${COARSE.matches ? "" : ` (${LEVEL_KEY.toUpperCase()})`} goes round hills`;
+        hint = "Drag to lay track";
+        chips = [
+          { icon: "track", text: `${rail[0]!.toUpperCase()}${rail.slice(1)} ${formatMoney(world.connectionPrice("track", rail))} a tile` },
+          ...(other ? [{ text: `or ${other}: rails list` }] : []),
+          { icon: "bridge", text: `${formatMoney(world.connectionPrice("bridge", rail))} a span` },
+          { icon: "tunnel", text: `${formatMoney(world.price(COSTS.tunnel))} a tile` },
+          { ...keycap(LEVEL_KEY), text: "Level: round hills" },
+        ];
         if (!hover) break;
         const start = trackStart ?? hover;
         const plans = this.dragPlans(start, hover);
@@ -360,6 +383,8 @@ export class Controller {
         preview = path.map(([x, y]) => world.index(x, y)).filter((t) => t >= 0);
         // A single tile before dragging is just a cursor, not an error.
         if (path.length < 2) break;
+        // While dragging, the tag by the track has the prices.
+        chips = [];
         const reason = plans.refused ?? world.checkTrack(path, rail);
         const quote = world.trackQuote(path, rail);
         const cost = quote.cost;
@@ -389,7 +414,12 @@ export class Controller {
       }
       case "station": {
         const freight = this.ui.stationKind === "freight";
-        hint = freight ? `Freight station ${formatMoney(world.price(COSTS.freightStation))}` : `Passenger station ${formatMoney(world.price(COSTS.station))}`;
+        hint = `${CLICK} to build a ${freight ? "freight station" : "station"}`;
+        chips = [
+          { icon: "station", text: formatMoney(world.price(freight ? COSTS.freightStation : COSTS.station)) },
+          { icon: "clock", text: `${formatMoney(world.upkeepPrice(UPKEEP_PER_STATION))} a day` },
+          ...(COARSE.matches ? [] : [{ key: "R", text: "Turn" }]),
+        ];
         if (!hover) break;
         const { axis, yard } = STATION_TURNS[this.ui.stationTurn]!;
         const tiles = world.stationTiles(hover.x, hover.y, axis) ?? [];
@@ -406,16 +436,20 @@ export class Controller {
         const serves = [servesTown, factory && `collects from ${factory.name}`, depot && `takes from ${depot.name}`]
           .filter(Boolean)
           .join(", ");
-        hint = reason ?? `${hint}: ${serves || (freight ? "not near any town, factory or depot" : "not near any town")}`;
+        hint = reason ?? `${freight ? "Freight station" : "Station"}: ${serves || (freight ? "not near any town, factory or depot" : "not near any town")}`;
         break;
       }
       case "train": {
         const model = this.ui.models[this.ui.trainKind];
-        const running = world.money === null ? "" : `, runs ${formatMoney(world.runningPrice(this.ui.cars, model))} an hour`;
-        const price = `Buy a ${this.ui.cars}-car ${MODELS[model].name} (${MODELS[model].blurb.toLowerCase()}): ${modelSummary(MODELS[model], this.ui.cars)}, ${formatMoney(world.trainPrice(this.ui.cars, model))}${running}`;
         const stationId = hover ? world.stationOf[world.index(hover.x, hover.y)]! : -1;
         const reason = stationId < 0 ? null : world.checkTrain(stationId, this.ui.cars, this.ui.trainKind, model);
-        hint = stationId < 0 ? `${price}: click a station to put it there` : (reason ?? price);
+        const name = `${this.ui.cars}-car ${MODELS[model].name}`;
+        hint = stationId < 0 ? `${CLICK} a station to buy a ${name}` : (reason ?? `Buy a ${name} here`);
+        chips = [
+          { icon: "train", text: formatMoney(world.trainPrice(this.ui.cars, model)) },
+          ...(world.money === null ? [] : [{ icon: "clock" as const, text: `${formatMoney(world.runningPrice(this.ui.cars, model))} an hour` }]),
+          { text: `${modelSummary(MODELS[model], this.ui.cars)}, ${MODELS[model].blurb.toLowerCase()}` },
+        ];
         if (hover) {
           previewLabel = this.priceTag(world.trainPrice(this.ui.cars, model), world.runningPrice(this.ui.cars, model), "an hour to run");
           previewValid = stationId >= 0 && reason === null;
@@ -423,7 +457,8 @@ export class Controller {
         break;
       }
       case "signal": {
-        hint = `Signal ${formatMoney(world.price(COSTS.signal))}: trains wait here until the track beyond is clear`;
+        hint = `${CLICK} track to add a signal`;
+        chips = [{ icon: "signal", text: formatMoney(world.price(COSTS.signal)) }, { text: "Trains wait till the line ahead is clear" }];
         if (!hover) break;
         const reason = world.checkSignal(hover.x, hover.y);
         previewValid = reason === null;
@@ -434,7 +469,12 @@ export class Controller {
       }
       case "land": {
         const price = formatMoney(world.price(LAND_PRICE));
-        hint = `Land ${price} a tile, ${formatMoney(world.price(UPKEEP_PER_PLOT))} a day to keep: drag across shaded land to buy plots, worth more as the town grows`;
+        hint = "Drag over shaded land to buy";
+        chips = [
+          { icon: "land", text: `${price} a tile` },
+          { icon: "clock", text: `${formatMoney(world.price(UPKEEP_PER_PLOT))} a day` },
+          { icon: "rising", text: "Worth more as the town grows" },
+        ];
         if (!hover) break;
         const tile = world.index(hover.x, hover.y);
         preview = [tile];
@@ -460,7 +500,12 @@ export class Controller {
         const kind = this.ui.businessKind;
         const type = BUSINESSES[kind];
         const price = formatMoney(world.price(type.price));
-        hint = `${type.name} ${price}, ${formatMoney(world.price(type.upkeep))} an hour to keep: ${type.blurb.toLowerCase()}. Shaded land is near enough a station`;
+        hint = `${CLICK} shaded land to build a ${type.name.toLowerCase()}`;
+        chips = [
+          { icon: "business", text: price },
+          { icon: "clock", text: `${formatMoney(world.price(type.upkeep))} an hour` },
+          { text: type.blurb },
+        ];
         if (!hover) break;
         preview = world.businessTiles(hover.x, hover.y, kind) ?? [];
         const reason = world.checkBusiness(hover.x, hover.y, kind);
@@ -472,7 +517,13 @@ export class Controller {
         break;
       }
       case "bulldoze":
-        hint = `Demolition is free. Track gives back ${Math.round(COSTS.trackRefund * 100)}% of its price, businesses and land what they are worth, stations nothing. Undo puts things back`;
+        hint = `${CLICK} or drag to clear, free`;
+        chips = [
+          { icon: "track", text: `Track: ${Math.round(COSTS.trackRefund * 100)}% back` },
+          { icon: "business", text: "Businesses, land: their worth" },
+          { icon: "station", text: "Stations: nothing back" },
+          { ...keycap("u"), text: "Undo" },
+        ];
         break;
       case "select":
         break;
@@ -487,6 +538,8 @@ export class Controller {
       previewLabel = reason ?? trackTag(world, world.trackQuote(pending.path, this.rail())) ?? "Passing loop";
     }
     this.ui.hint = hint;
+    // Why the tool can't do it here stands alone.
+    this.ui.hintChips = previewValid ? chips : [];
     this.ui.hintReason = !previewValid;
     // Track that is all there already has nothing to build.
     const buildable = previewValid && hint !== "Already built";
@@ -707,17 +760,24 @@ export class Controller {
   private loopOverlay(
     trackStart: { x: number; y: number } | null,
     hover: { x: number; y: number } | null,
-  ): Pick<Overlay, "preview" | "previewPath" | "previewLabel" | "previewValid"> & { hint: string } {
+  ): Pick<Overlay, "preview" | "previewPath" | "previewLabel" | "previewValid"> & { hint: string; chips: HintChip[] } {
     const world = this.world;
     const rail = this.rail();
-    const empty = { preview: [], previewPath: [], previewLabel: null, previewValid: true };
-    const intro = `Drag along a straight stretch of your single track, at least ${LOOP_MIN_SPAN + 1} tiles, to lay a passing loop beside it: a second track joined at both ends, where trains coming opposite ways pass. ${formatMoney(world.connectionPrice("track", rail))} a tile of track`;
-    if (!hover) return { ...empty, hint: intro };
-    if (!trackStart) return { ...empty, preview: [world.index(hover.x, hover.y)], hint: intro };
+    const empty = { preview: [], previewPath: [], previewLabel: null, previewValid: true, chips: [] };
+    const intro = {
+      hint: "Drag along your single track",
+      chips: [
+        { icon: "loop" as const, text: `${LOOP_MIN_SPAN + 1}+ straight tiles` },
+        { icon: "track" as const, text: `${formatMoney(world.connectionPrice("track", rail))} a tile` },
+        { text: "A second track where trains pass" },
+      ],
+    };
+    if (!hover) return { ...empty, ...intro };
+    if (!trackStart) return { ...empty, preview: [world.index(hover.x, hover.y)], ...intro };
     const plan = this.loopPlan(trackStart, hover);
     if ("reason" in plan) {
       const line = this.straightDrag(trackStart, hover);
-      return { preview: line.map(([x, y]) => world.index(x, y)).filter((t) => t >= 0), previewPath: [], previewLabel: plan.reason, previewValid: false, hint: plan.reason };
+      return { preview: line.map(([x, y]) => world.index(x, y)).filter((t) => t >= 0), previewPath: [], previewLabel: plan.reason, previewValid: false, hint: plan.reason, chips: [] };
     }
     const reason = world.checkTrack(plan.path, rail);
     const quote = world.trackQuote(plan.path, rail);
@@ -727,6 +787,7 @@ export class Controller {
       previewLabel: reason ?? trackTag(world, quote),
       previewValid: reason === null,
       hint: reason ?? `Passing loop beside ${plan.path.length - 2} tiles of track: ${formatMoney(quote.cost)}`,
+      chips: [],
     };
   }
 

@@ -37,7 +37,7 @@ import {
 import { COACH_RIDERS, eventTitle, eventUntil, factoryOutput } from "../sim/events";
 import { CONTRACT_FORFEIT, type TownRequest, inBusiness, sandboxOffers } from "../sim/requests";
 import { OfferWatch, contractRow } from "./offers";
-import { type Controller, STATION_TURNS, type UiState } from "./controller";
+import { type Controller, type HintChip, STATION_TURNS, type UiState } from "./controller";
 import { formatMoney } from "./format";
 import { EVERY_FIRST, EVERY_LAST, EVERY_MINUTES, everyOf, stopMarker, suggestStop } from "./stops";
 import { HILL_SPEED } from "../sim/world";
@@ -192,6 +192,14 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+/** A tool hint: its line, then its prices and keys as chips, each an icon or a key and a few words. */
+function hintContent(text: string, chips: readonly HintChip[]): Node[] {
+  return [
+    el("span", { className: "hint-lead" }, [text]),
+    ...chips.map((c) => el("span", { className: "hint-chip" }, [...(c.icon ? [icon(c.icon)] : []), ...(c.key ? [el("kbd", {}, [c.key])] : []), c.text])),
+  ];
+}
+
 /** The Name field of a station's or a train's panel: the text box with a pencil drawn in it, so it reads as something to change. */
 function renameField(input: HTMLInputElement): HTMLLabelElement {
   return el("label", { className: "field rename", title: "Rename" }, ["Name ", el("span", { className: "rename-box" }, [input, icon("pencil")])]);
@@ -313,6 +321,8 @@ export class Hud {
   private readonly goalChip: HTMLButtonElement;
   private readonly hint: HTMLDivElement;
   private readonly hintText: HTMLSpanElement;
+  /** What the hint strip shows, so it is redrawn only when that changes. */
+  private hintKey = "";
   private readonly hintClose: HTMLButtonElement;
   /** The Tool hints switch. */
   private hintsOn = readHintsOn();
@@ -1717,22 +1727,22 @@ export class Hud {
     const tips: Partial<Record<Tool, { title: string; text: string; target: () => HTMLElement[] }>> = {
       signal: {
         title: "Signals",
-        text: `A signal (${formatMoney(this.world.price(COSTS.signal))}) goes on a straight piece of your track and holds a train while the track beyond has another train on it. Put signals along a long stretch of single track and trains going the same way can follow each other along it.`,
+        text: "Signals on straight track let trains follow each other: each holds a train till the line ahead is clear.",
         target: () => [this.toolButtons.get("signal")!],
       },
       business: {
         title: "Businesses",
-        text: "Buy a shop, hotel or office on the gold-shaded land near one of your passenger stations. They earn from the riders getting off there, cost upkeep, and grow in value with the town. Undo takes one back if you change your mind.",
+        text: "Shops, hotels and offices on gold land by your stations earn from riders getting off.",
         target: () => [this.businessSelect],
       },
       land: {
         title: "Land",
-        text: `Drag across the gold-shaded land near your passenger stations to buy plots, ${formatMoney(this.world.price(LAND_PRICE))} a tile and ${formatMoney(this.world.price(UPKEEP_PER_PLOT))} a day to keep. A plot is worth more as its town grows and is well served; when the town builds on it, it buys it from you at what it is worth. Tap a plot to sell it, or bulldoze it.`,
+        text: "Buy gold land by your stations. It gains value as the town grows, and the town buys it when it builds there.",
         target: () => [this.toolButtons.get("land")!],
       },
       train: {
         title: "Buying a train",
-        text: "Choose passenger or freight, the model and the number of cars here, then tap a station to buy the train and put it there. Bigger and faster models cost more to buy and to run; new ones go on sale in the month they were first built.",
+        text: "Pick passenger or freight, a model and its cars here, then tap a station.",
         target: () => [this.kindSelect, this.modelSelect, this.carsSelect],
       },
     };
@@ -2881,8 +2891,11 @@ export class Hud {
     this.goalChip.textContent = this.goalText();
     this.goalChip.hidden = this.goalChip.textContent === "";
     this.goalChip.hidden = this.world.goal === null;
-    const hintText = this.ui.hint ?? "";
-    if (this.hintText.textContent !== hintText) this.hintText.textContent = hintText;
+    const hintKey = JSON.stringify([this.ui.hint, this.ui.hintChips]);
+    if (this.hintKey !== hintKey) {
+      this.hintKey = hintKey;
+      this.hintText.replaceChildren(...hintContent(this.ui.hint ?? "", this.ui.hintChips));
+    }
     const proposed = this.controller.proposed;
     // A closed hint only comes back to say why the tool can't do it here.
     const hintsHidden = !this.hintsOn || this.hintsOff.has(this.ui.tool);

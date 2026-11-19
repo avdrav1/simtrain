@@ -339,6 +339,7 @@ const ui: UiState = {
   selection: null,
   message: null,
   hint: null,
+  hintChips: [],
   hintReason: false,
 };
 const renderer = new Renderer(world);
