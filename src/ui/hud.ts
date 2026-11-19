@@ -2394,8 +2394,8 @@ export class Hud {
   /**
    * A won campaign map's end card: the stars first, then tiles for the money in hand, the time to spare
    * and the map's tally, the stars' list, a line, and what the win opened with the stars won so far.
-   * Keep building and Next map are the two choices; replaying is a link. Leaving the map needs no
-   * asking: its stars are kept the moment it is won.
+   * Keep building and Next map are the two choices; replaying is a link. Next map needs no
+   * asking (its stars are kept the moment it is won); Replay asks, as a misclick there would start the map over.
    */
   private showCampaignWin(level: number, connect: boolean): void {
     const world = this.world;
@@ -2440,7 +2440,7 @@ export class Hud {
     const replay = scenarioQuery({ mode: "campaign", seed: null, money: "free", level }, () => 0);
     lines.push(
       el("p", { className: "end-replay" }, [
-        el("button", { className: "link", onclick: () => this.actions.start(replay, false) }, [stars < 3 && !cheat ? "Replay this map for more stars" : "Replay this map"]),
+        el("button", { className: "link", onclick: () => this.actions.start(replay) }, [stars < 3 && !cheat ? "Replay this map for more stars" : "Replay this map"]),
       ]),
     );
     const buttons = [el("button", { className: "primary equal", onclick: () => this.closeModal(true) }, ["Keep building"])];
