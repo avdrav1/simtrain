@@ -28,9 +28,14 @@ export interface Objectives {
   steps: Step[];
   /** Making the railway pay: shown once the first line runs, where there is money at all. */
   profit: Step | null;
-  /** Optional steps: freight and town growth (where the map offers freight), and good passenger service. */
+  /** Optional steps, listed apart under Bonus: freight and town growth (where the map offers freight), and good passenger service. */
   bonus: Step | null;
   service: Step;
+}
+
+/** A bonus step named as one, where it is said away from its Bonus heading: "Bonus: good service". */
+export function bonusTitle(step: Step): string {
+  return `Bonus: ${step.title.toLowerCase()}`;
 }
 
 /** Stations the player built, not the railway's depot or the map exits. */
@@ -140,7 +145,7 @@ export function objectives(world: World): Objectives {
       id: "all",
       title: `Connect every town (${connected}/${total})`,
       detail: goal
-        ? `Get all ${total} towns on a train's route before the end of ${world.dayName(goal.deadlineDay)}. Tap a town below to look at it.`
+        ? `A town counts once one of your trains runs between it and another town; track alone isn't enough. Get all ${total} counted before the end of ${world.dayName(goal.deadlineDay)}. Tap a town below to look at it.`
         : "",
       done: total > 0 && connected === total,
       action: null,
@@ -155,7 +160,7 @@ export function objectives(world: World): Objectives {
   const bonus: Step | null = offers(world, "freight")
     ? {
         id: "grow",
-        title: "Bonus: grow a town",
+        title: "Grow a town",
         detail:
           "Build a freight station in a town and one beside a factory or the railway's depot, join them with track, then run a freight train that loads there and unloads at the town. Towns build with what you bring.",
         done: growing,
@@ -175,7 +180,7 @@ export function objectives(world: World): Objectives {
         };
   const service: Step = {
     id: "service",
-    title: "Bonus: good service",
+    title: "Good service",
     detail:
       "Get a town's service rating to Good: trains often enough, with seats enough, that its riders hardly wait. Tap a town's houses to see how it is doing.",
     done: world.towns.some((t) => serviceOf(t.rating) === "good"),

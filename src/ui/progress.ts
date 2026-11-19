@@ -58,6 +58,21 @@ export function startQuery(progress = campaignProgress()): string {
     : scenarioQuery({ mode: "campaign", seed: null, money: "free", level: nextLevel(progress) }, () => 0);
 }
 
+/** Maps in the campaign: its seven, then the steel mission. */
+export const CAMPAIGN_MAPS = CAMPAIGN.length + 1;
+
+/** "Map 3 of 8": where a map (the steel mission at CAMPAIGN.length) stands in the campaign. */
+export function mapNumber(level: number): string {
+  return `Map ${level + 1} of ${CAMPAIGN_MAPS}`;
+}
+
+/** Stars won across the campaign's maps so far, and the most there are to win (the mission gives none). */
+export function starsWon(progress = campaignProgress()): { won: number; max: number } {
+  let won = 0;
+  for (let i = 0; i < CAMPAIGN.length; i++) won += progress[i] ?? 0;
+  return { won, max: CAMPAIGN.length * 3 };
+}
+
 export function starText(stars: number): string {
   return "★".repeat(stars) + "☆".repeat(3 - stars);
 }
