@@ -112,7 +112,7 @@ import { MAX_NOTE } from "../telemetry/playtest";
 import type { DaySnapshot } from "../sim/economy";
 import { type Objectives, type Step, type StepAction, bonusTitle, objectives, playerStations, routable } from "./objectives";
 import { type Tip, type TipId, lessonFor } from "./lesson";
-import { goalCount, goalNote, goalPanel, goalSentence, moneyStarText, spareText, tallyTile } from "./goal";
+import { goalCount, goalNote, goalPanel, goalSentence, goalShort, moneyStarText, spareText, tallyTile } from "./goal";
 import { MAX_SEED, type ScenarioChoice, type ScenarioMode, defaultStartYear, parseSeed, scenarioQuery } from "./scenario";
 import { nextMap, restartQuery } from "./restart";
 import { FundsWatch, type FundsWarning, LOW_FUNDS_DAYS, canBorrow } from "../sim/funds";
@@ -191,6 +191,17 @@ function el<K extends keyof HTMLElementTagNameMap>(
   if (tag === "select") releaseOnChange(node as HTMLSelectElement);
   return node;
 }
+
+/** What each campaign map teaches, as the icon on its card in New game. */
+const LEVEL_ICONS: Record<string, IconName> = {
+  "First line": "track",
+  "Full trains": "timetable",
+  "Across the water": "bridge",
+  "Building materials": "cargo",
+  "Sharing the line": "loop",
+  "Coal and ore": "works",
+  "Every half hour": "signal",
+};
 
 /** A tool hint: its line, then its prices and keys as chips, each an icon or a key and a few words. */
 function hintContent(text: string, chips: readonly HintChip[]): Node[] {
@@ -1198,7 +1209,7 @@ export class Hud {
     const red = offers(world, "loan") ? "" : " Borrowing isn't on this map, and";
     const level = world.campaign ? CAMPAIGN[world.campaign.level] : undefined;
     const body: HTMLElement[] = [
-      el("p", { className: "mission-goal brief" }, [goalSentence(world)]),
+      el("p", { className: "mission-goal brief", title: goalSentence(world) }, [goalShort(world)]),
       el("div", { className: "meter brief" }, [fill]),
       el("p", { className: "mission-row brief" }, [el("strong", {}, [`${amount(count.done)} of ${amount(count.target)}`]), ` ${count.unit}`]),
       money,
@@ -1622,7 +1633,7 @@ export class Hud {
           text:
             kind === "full"
               ? `${goalSentence(this.world)} Here's a quick look round first.`
-              : `${goalSentence(this.world)} ${about} The panel ${this.guideSide()} shows how far you've got, with a tip when you need one. Time is stopped: build first, then press Resume.`,
+              : `${goalSentence(this.world)} ${about} The panel ${this.guideSide()} keeps count. Time is stopped: build, then press Resume.`,
           target: () => null,
         }
       : {
@@ -2001,7 +2012,7 @@ export class Hud {
     refresh.push(() => {
       modeHint.textContent = sandbox()
         ? "Connect the towns before the deadline, with just enough money to start, then keep building as long as you like."
-        : `Seven maps, each teaching something new, then the ${MISSIONS.steel.name.toLowerCase()}, which puts it all together. Win one to open the next, and earn up to three stars on each.`;
+        : "Each map teaches something new. Win one to open the next, for up to three stars.";
     });
     const seedInput = el("input", { type: "text", inputMode: "numeric", placeholder: "random", className: "seed" });
     seedInput.oninput = () => {
@@ -2042,38 +2053,50 @@ export class Hud {
       () => choice.rival !== false,
       (v) => (choice.rival = v),
     );
-    const rivalHint = el("span", { className: "hint" });
-    refresh.push(() => {
-      rivalHint.textContent = choice.rival !== false ? "After your first goal, a rival railroad builds lines on your busiest routes and takes a share of their riders." : "";
-    });
+    // What the rival does, behind a "?".
+    const rivalHint = el("details", { className: "ask" }, [
+      el("summary", { title: "What the rival does", ariaLabel: "What the rival does" }, ["?"]),
+      el("span", { className: "hint" }, ["After your first goal, a rival railroad builds lines on your busiest routes and takes a share of their riders."]),
+    ]);
+    refresh.push(() => (rivalHint.hidden = choice.rival === false));
     const rivalRow = el("div", { className: "field-row" }, [el("label", {}, ["Rival"]), rival, rivalHint]);
     // A mission's budget is its challenge: no cheat.
     refresh.push(() => (cheatRow.hidden = choice.mode === "mission"));
     const levels = el("ol", { className: "levels" });
-    /** One step of the campaign in the list: its number, name, year and line, and the stars won on it. */
-    const step = (i: number, name: string, text: string, open: boolean, stars: HTMLElement, picked: () => boolean, pick: () => void) => {
+    // What the picked map teaches and its story, under the cards.
+    const levelDetail = el("p", { className: "level-detail" });
+    /** One step of the campaign as a card: what it teaches as an icon, its number, name and year, and the stars won on it or a lock. */
+    const step = (label: string, name: string, year: number, mark: IconName, detail: string, open: boolean, stars: HTMLElement, picked: () => boolean, pick: () => void) => {
       const b = el("button", {
         type: "button",
         disabled: !open,
-        title: open ? `Map ${i + 1}: ${name}` : "Win the map before to open this one",
+        title: open ? "" : "Win the map before to open this one",
+        ariaLabel: `${label}: ${name}, ${year}${open ? "" : ", locked"}`,
         onclick: () => {
           pick();
           update();
         },
       }, [
-        el("span", { className: "level-num" }, [open ? String(i + 1) : "🔒"]),
-        el("span", { className: "level-text" }, [el("strong", {}, [name]), el("span", {}, [text])]),
-        stars,
+        icon(mark),
+        el("span", { className: "level-num" }, [label]),
+        el("strong", { className: "level-name" }, [name]),
+        el("span", { className: "level-year" }, [String(year)]),
+        open ? stars : el("span", { className: "level-lock" }, [icon("lock")]),
       ]);
-      refresh.push(() => b.classList.toggle("active", picked()));
+      refresh.push(() => {
+        b.classList.toggle("active", picked());
+        if (picked()) levelDetail.textContent = detail;
+      });
       levels.append(el("li", {}, [b]));
     };
     CAMPAIGN.forEach((level, i) => {
       const stars = progress[i] ?? 0;
       step(
-        i,
+        `Map ${i + 1}`,
         level.name,
-        `${level.config.startYear} · New: ${level.teaches.toLowerCase()}. ${level.blurb}`,
+        level.config.startYear ?? 0,
+        LEVEL_ICONS[level.name] ?? "flag",
+        `New: ${level.teaches.toLowerCase()}. ${level.blurb}`,
         levelOpen(i, progress),
         el("span", { className: "level-stars", title: progress[i] === 0 ? "Won with unlimited money: no stars" : "" }, [stars ? starText(stars) : progress[i] === 0 ? "✓" : ""]),
         () => choice.mode === "campaign" && choice.level === i,
@@ -2084,9 +2107,11 @@ export class Hud {
       );
     });
     step(
-      CAMPAIGN.length,
+      "Finale",
       MISSIONS.steel.name,
-      `${MISSIONS.steel.config.startYear} · All of it together. ${MISSIONS.steel.blurb}`,
+      MISSIONS.steel.config.startYear ?? 0,
+      "steel",
+      `All of it together. ${MISSIONS.steel.blurb}`,
       finaleOpen,
       el("span", { className: "level-stars" }),
       () => choice.mode === "mission",
@@ -2097,6 +2122,7 @@ export class Hud {
     const landRow = el("div", { className: "field-row" }, [el("label", {}, ["Land"]), islands]);
     refresh.push(() => {
       levels.hidden = sandbox();
+      levelDetail.hidden = sandbox();
       for (const row of [sizeRow, yearRow, mapRow, landRow, rivalRow]) row.hidden = !sandbox();
     });
     const query = () => scenarioQuery(choice, random);
@@ -2141,6 +2167,7 @@ export class Hud {
         el("div", { className: "field-row" }, [el("label", {}, ["Start"]), mode]),
         modeHint,
         levels,
+        levelDetail,
         sizeRow,
         yearRow,
         mapRow,

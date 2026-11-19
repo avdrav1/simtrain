@@ -42,6 +42,20 @@ export function goalSentence(world: World): string {
   return `Connect ${townList(world)} before the end of ${world.dayName(goal.deadlineDay)}: a town counts once one of your trains runs between it and another town.`;
 }
 
+/**
+ * The goal in a few words, for the panel's headline once the welcome card has said it in full:
+ * "2,200 riders by the end of May 1856". The meter, the note under it and the money row say the rest.
+ */
+export function goalShort(world: World): string {
+  const goal = world.goal!;
+  const by = `by the end of ${world.dayName(goal.deadlineDay)}`;
+  if (goal.steel) return `Make ${goal.steel.target} t of steel ${by}.`;
+  if (goal.quota?.kind === "riders") return `Carry ${goal.quota.target.toLocaleString("en-US")} riders ${by}.`;
+  if (goal.quota?.kind === "materials") return `Deliver ${goal.quota.target.toLocaleString("en-US")} t of timber and stone ${by}.`;
+  if (goal.quota?.kind === "prompt") return `${goal.quota.target.toLocaleString("en-US")} riders on time ${by}.`;
+  return `Connect ${townList(world)} before the end of ${world.dayName(goal.deadlineDay)}.`;
+}
+
 /** What counts, in a line under the panel's meter. */
 export function goalNote(world: World): string {
   const goal = world.goal!;

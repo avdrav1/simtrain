@@ -2925,23 +2925,32 @@ button.locked {
 
 /* ---- Campaign: the map list in New game…, and the stars on the end card ---- */
 
+/* Each map a card: what it teaches as an icon, its number, name and year, and its stars or a lock. */
 .levels {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 0 0 12px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0 0 8px;
   padding: 0;
   list-style: none;
 }
 
-.levels button {
+.levels li {
   display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 8px 12px;
-  text-align: left;
+}
+
+.levels button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   justify-content: flex-start;
+  gap: 2px;
+  width: 100%;
+  min-height: 96px;
+  padding: 8px 10px;
+  text-align: left;
+  white-space: normal;
 }
 
 .levels button.active {
@@ -2953,27 +2962,52 @@ button.locked {
   opacity: 0.45;
 }
 
-.levels .level-num {
-  flex: 0 0 26px;
-  height: 26px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--control-press);
-  font-weight: 700;
-  font-size: 13px;
+.levels button > .icon {
+  width: 22px;
+  height: 22px;
+  margin-bottom: 2px;
+  color: var(--gold);
 }
 
-.levels .level-text {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  white-space: normal;
-}
-
-.levels .level-text span {
-  font-size: 12px;
+.levels .level-num,
+.levels .level-year {
+  font-size: 11px;
   color: var(--text-dim);
+}
+
+.levels .level-name {
+  font-size: 13px;
+  line-height: 1.2;
+}
+
+.levels .level-stars,
+.levels .level-lock {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  font-size: 11px;
+}
+
+.levels .level-lock .icon {
+  width: 14px;
+  height: 14px;
+}
+
+/* What the picked map teaches and its story, under the cards. */
+.modal .level-detail {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+@media (max-width: 600px) {
+  .levels {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .levels button {
+    min-height: 0;
+  }
 }
 
 .levels .level-stars,
@@ -3737,6 +3771,42 @@ html.intro #hud.phone .modal-actions {
   cursor: help;
 }
 
+/* A small "?" that opens a line of explanation under it. */
+details.ask > summary {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  list-style: none;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+details.ask > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.ask[open] > summary {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+details.ask > :not(summary) {
+  display: block;
+  margin-top: 4px;
+}
+
+details.ask[hidden] {
+  display: none;
+}
+
 /* A part of a report most players need less often, folded under a line that opens it. */
 .panel details.fold {
   margin: 8px 0;
@@ -3746,4 +3816,9 @@ html.intro #hud.phone .modal-actions {
   cursor: pointer;
   color: var(--link);
   margin-bottom: 6px;
+}
+
+/* Opened in a row of choices, the "?" takes a line of its own so its words have room. */
+.modal .field-row details.ask[open] {
+  flex-basis: 100%;
 }
