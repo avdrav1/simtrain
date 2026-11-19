@@ -683,7 +683,7 @@ export class Controller {
       this.refuse(result.reason);
       return;
     }
-    this.say("Signal placed: trains wait here while the track beyond it has a train in it");
+    this.say("Signal placed: trains wait here for clear track");
     this.sound.play("tick");
   }
 
@@ -694,7 +694,7 @@ export class Controller {
       this.refuse(result.reason);
       return;
     }
-    this.say(`Bought a ${BUSINESSES[result.value.kind].name.toLowerCase()}: it earns from riders arriving by ${this.world.businessStation(result.value.tiles)?.name ?? "its station"}`);
+    this.say(`Bought a ${BUSINESSES[result.value.kind].name.toLowerCase()} by ${this.world.businessStation(result.value.tiles)?.name ?? "its station"}`);
     this.sound.play("station");
   }
 
@@ -753,7 +753,7 @@ export class Controller {
     this.sound.play("train");
     this.setTool("select");
     this.select({ kind: "train", id: result.value.id });
-    this.say(`${result.value.name} placed — add stops to its timetable`);
+    this.say(`${result.value.name} placed: now give it stops`);
   }
 
   /** What the Track tool shows while it lays passing loops: the loop a drag along your track would lay, its price, or why not. */
