@@ -17,6 +17,7 @@ import { Effects, LABEL_FONT } from "./effects";
 import { BRASS, ENGINE_LOOKS, ENGINE_SLOT, type BoxFill, type EngineDetail, engineBoxes, engineFrame, engineWheels } from "./engines";
 import { CARGO_COLORS, CUBE_COLORS } from "./colors";
 import { CROWD_CALM, CROWD_LEAVING, CROWD_RESTLESS } from "./figures";
+import { TrainMotion } from "./motion";
 import { People } from "./people";
 import { CANOPY_HEIGHT, CANOPY_POST, Lights } from "./lights";
 import { drawPetitions } from "./offers";
@@ -295,6 +296,8 @@ export class Renderer {
   /** Whether the game is paused, and how fast it runs: people walking on real time stand still with it, and hurry when it is sped up. */
   paused = false;
   speed = 1;
+  /** Trains drawn between the sim's steps, so they glide rather than jump (see motion.ts); main.ts feeds it. */
+  readonly motion = new TrainMotion();
 
   constructor(private readonly world: World) {
     this.effects = new Effects(world);
@@ -1450,8 +1453,9 @@ export class Renderer {
     };
     // Each car, and each train's engine and tender, drawn back to front.
     const items: Array<{ depth: number; train: Train; car: number }> = [];
-    for (const train of [...this.world.trains, ...this.world.rivalTrains]) {
-      if (train.status === "away") continue;
+    for (const real of [...this.world.trains, ...this.world.rivalTrains]) {
+      if (real.status === "away") continue;
+      const train = this.motion.drawn(real);
       const length = train.cars * CAR_LENGTH;
       const head = pointBehindHead(width, train, 0);
       const tail = pointBehindHead(width, train, length);

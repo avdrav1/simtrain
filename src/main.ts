@@ -7,6 +7,7 @@ import { FACTORY_SIZE } from "./sim/industry";
 import { RUN_YEARS } from "./sim/cards";
 import { createRun } from "./sim/run";
 import type { World } from "./sim/world";
+import type { Train } from "./sim/train";
 import { deserializeWorld, serializeWorld } from "./sim/save";
 import { INTRO_SEEDS, createIntroWorld } from "./sim/intro";
 import { Controller, type UiState } from "./ui/controller";
@@ -31,6 +32,12 @@ const STEP_MINUTES = 0.25;
 const MINUTES_PER_SECOND = 2;
 /** Cap on catch-up work after a stalled frame (tab in background, debugger pause). */
 const MAX_STEPS_PER_FRAME = 400;
+/**
+ * The clock keeps real time down to this frame time, in seconds: a long stall (a tab in the background)
+ * counts as this much and no more. Pixi's own frame time stops at 0.1 s (10 fps), which slowed the
+ * clock whenever a busy view (a whole big map) drew slower than that.
+ */
+const MAX_FRAME_SECONDS = 1;
 const AUTOSAVE_MS = 30_000;
 /** How long the intro's map may take in its worker before it is built here instead. */
 const INTRO_WORKER_MS = 20_000;
@@ -480,16 +487,25 @@ document.addEventListener("visibilitychange", () => {
 });
 
 let pending = 0;
+function* trainsOf(w: World): Iterable<Train> {
+  yield* w.trains;
+  yield* w.rivalTrains;
+}
 app.ticker.add((ticker) => {
   const seconds = ticker.deltaMS / 1000;
   controller.update(seconds);
   // The intro's camera, after the controller's own keyboard panning so nothing moves it back.
   intro?.frame(seconds);
   if (!ui.paused) {
-    pending += seconds * MINUTES_PER_SECOND * ui.speed;
+    // Uncapped, unlike deltaMS, so the clock doesn't fall behind real time when frames are slow.
+    pending += Math.min(ticker.elapsedMS / 1000, MAX_FRAME_SECONDS) * MINUTES_PER_SECOND * ui.speed;
     let steps = 0;
     while (pending >= STEP_MINUTES && steps < MAX_STEPS_PER_FRAME) {
+      // The frame's last step: trains are drawn from where it finds them to where it leaves them.
+      const last = pending < 2 * STEP_MINUTES || steps === MAX_STEPS_PER_FRAME - 1;
+      if (last) renderer.motion.before(trainsOf(world));
       world.step(STEP_MINUTES);
+      if (last) renderer.motion.after(trainsOf(world));
       pending -= STEP_MINUTES;
       steps++;
     }
@@ -497,6 +513,8 @@ app.ticker.add((ticker) => {
   }
   renderer.paused = ui.paused;
   renderer.speed = ui.speed;
+  // How far real time has got towards the next step: trains are drawn that far along their last one.
+  renderer.motion.fraction = Math.min(1, pending / STEP_MINUTES);
   renderer.render(controller.overlay());
   // Nothing of the game's (year reports, offers, messages) comes up over the intro.
   if (!intro?.active) hud.update();
