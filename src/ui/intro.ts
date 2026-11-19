@@ -186,7 +186,7 @@ export class IntroCamera {
       if (first) {
         this.follow = { id: first.id, since: 0, pan: null };
         this.followed.push(first.id);
-        this.view = trainPoint(world, first);
+        this.view = trainPoint(world, this.renderer.motion.drawn(first));
       }
     }
     this.apply();
@@ -271,7 +271,7 @@ export class IntroCamera {
     if (!train || train.status === "away" || held > FOLLOW_MOST_SECONDS || (held > FOLLOW_SECONDS && stopped) || lonely) {
       const next = this.nextTrain(train?.kind ?? "freight");
       if (next && next.id !== train?.id) {
-        const distance = Math.hypot(...pointDelta(trainPoint(this.world, next), this.view)) * this.zoom;
+        const distance = Math.hypot(...pointDelta(trainPoint(this.world, this.renderer.motion.drawn(next)), this.view)) * this.zoom;
         this.follow = { id: next.id, since: this.elapsed, pan: { from: { ...this.view }, seconds: Math.min(PAN_MOST_SECONDS, Math.max(PAN_LEAST_SECONDS, distance / PAN_PX_PER_SECOND)) } };
         this.followed.push(next.id);
         if (this.followed.length > RECENT_TRAINS) this.followed.shift();
@@ -281,7 +281,7 @@ export class IntroCamera {
     }
     if (!train) return;
     // Part way towards the trains round it, eased so one coming into view doesn't jerk the picture.
-    const own = trainPoint(this.world, train);
+    const own = trainPoint(this.world, this.renderer.motion.drawn(train));
     const round = (train.id === follow.id ? company : null) ?? this.company(train);
     const lean = round.trains > 0 ? { x: (round.middle.x - own.x) * LEAN, y: (round.middle.y - own.y) * LEAN } : { x: 0, y: 0 };
     const settle = 1 - Math.exp(-dt / LEAN_SECONDS);
@@ -316,7 +316,7 @@ export class IntroCamera {
     let best: Train | null = null;
     let score = -Infinity;
     for (const train of pool) {
-      const at = trainPoint(this.world, train);
+      const at = trainPoint(this.world, this.renderer.motion.drawn(train));
       const round = this.company(train);
       const s = round.trains + (round.town ? 1 : 0) - Math.hypot(...pointDelta(at, here)) / w;
       if (s > score) {
@@ -335,11 +335,11 @@ export class IntroCamera {
     const zoom = this.glide?.to ?? this.zoom;
     const w = (this.canvas.clientWidth / zoom) * 0.4;
     const h = (this.canvas.clientHeight / zoom) * 0.35;
-    const at = trainPoint(this.world, train);
+    const at = trainPoint(this.world, this.renderer.motion.drawn(train));
     const near = (p: { x: number; y: number }) => Math.abs(p.x - at.x) < w && Math.abs(p.y - at.y) < h;
     const others = this.world.trains
       .filter((t) => t.id !== train.id && !t.railway && t.status !== "away" && t.path.length > 0)
-      .map((t) => trainPoint(this.world, t))
+      .map((t) => trainPoint(this.world, this.renderer.motion.drawn(t)))
       .filter(near);
     const middle = others.length === 0 ? at : { x: others.reduce((s, p) => s + p.x, 0) / others.length, y: others.reduce((s, p) => s + p.y, 0) / others.length };
     return { trains: others.length, middle, town: this.world.towns.some((t) => near(toScreen(t.x + 0.5, t.y + 0.5))) };
@@ -403,7 +403,7 @@ export class IntroCamera {
   }
 }
 
-/** The middle of a train, in pixels at scale 1. */
+/** The middle of a train, in pixels at scale 1: pass it the train as drawn, so the camera rides with it smoothly. */
 function trainPoint(world: World, train: Train): { x: number; y: number } {
   const g = pointBehindHead(world.width, train, ((train.cars + 1) * CAR_LENGTH) / 2);
   return toScreen(g.x, g.y);

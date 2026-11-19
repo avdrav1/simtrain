@@ -988,7 +988,7 @@ export class Controller {
     for (const train of this.world.trains) {
       if (train.status === "away") continue;
       for (let i = 0; i < train.cars; i++) {
-        const c = pointBehindHead(this.world.width, train, (i + 0.5) * CAR_LENGTH);
+        const c = pointBehindHead(this.world.width, this.renderer.motion.drawn(train), (i + 0.5) * CAR_LENGTH);
         const dist = Math.hypot(c.x - g.x, c.y - g.y);
         if (dist < reach && (!best || dist < best.dist)) best = { id: train.id, dist };
       }
@@ -997,7 +997,7 @@ export class Controller {
     let rival: number | null = null;
     for (const train of this.world.rivalTrains) {
       for (let i = 0; i < train.cars; i++) {
-        const c = pointBehindHead(this.world.width, train, (i + 0.5) * CAR_LENGTH);
+        const c = pointBehindHead(this.world.width, this.renderer.motion.drawn(train), (i + 0.5) * CAR_LENGTH);
         const dist = Math.hypot(c.x - g.x, c.y - g.y);
         if (dist < reach && (!best || dist < best.dist)) {
           best = null;
