@@ -49,6 +49,7 @@ const MUSIC_FRESH_KEY = "simtrain.music.fresh";
 export type Effect =
   | "track"
   | "station"
+  | "land"
   | "train"
   | "bulldoze"
   | "error"
@@ -288,9 +289,15 @@ export class Sound {
         break;
       }
       case "station":
-        // Hammer blows, then a ratchet.
-        for (let i = 0; i < 3; i++) this.thud(now + i * 0.16, 0.9);
-        for (let i = 0; i < 6; i++) this.burst(now + 0.5 + i * 0.035, 0.02, 3000, 0.25);
+        // Hammer blows, each struck a little higher, a ratchet, then two bells rising: it's up.
+        for (let i = 0; i < 3; i++) this.thud(now + i * 0.14, 0.9, 1 + i * 0.25);
+        for (let i = 0; i < 5; i++) this.burst(now + 0.44 + i * 0.03, 0.02, 3000, 0.22);
+        [784, 1175].forEach((f, i) => this.tone(now + 0.62 + i * 0.09, i === 1 ? 0.6 : 0.2, f, "sine", 0.2));
+        break;
+      case "land":
+        // A stake knocked in, then a light rising pair of notes.
+        this.burst(now, 0.04, 1400, 0.35, 2);
+        [880, 1319].forEach((f, i) => this.tone(now + 0.06 + i * 0.08, i === 1 ? 0.4 : 0.15, f, "sine", 0.16));
         break;
       case "train":
         // A steam whistle greeting the engine: a short toot, then a longer one a fourth higher.
@@ -377,19 +384,19 @@ export class Sound {
     this.tone(at, 0.12, 2900, "sine", 0.08 * level);
   }
 
-  /** A hammer on timber: a falling low note and a knock. */
-  private thud(at: number, level: number): void {
+  /** A hammer on timber: a falling low note and a knock; `pitch` raises the blow (1 is the plain one). */
+  private thud(at: number, level: number, pitch = 1): void {
     const ctx = this.ctx!;
     const osc = ctx.createOscillator();
     const env = ctx.createGain();
-    osc.frequency.setValueAtTime(160, at);
-    osc.frequency.exponentialRampToValueAtTime(60, at + 0.12);
+    osc.frequency.setValueAtTime(160 * pitch, at);
+    osc.frequency.exponentialRampToValueAtTime(60 * pitch, at + 0.12);
     env.gain.setValueAtTime(0.4 * level, at);
     env.gain.exponentialRampToValueAtTime(0.0001, at + 0.15);
     osc.connect(env).connect(this.out!);
     osc.start(at);
     osc.stop(at + 0.2);
-    this.burst(at, 0.04, 900, 0.4 * level, 1.5);
+    this.burst(at, 0.04, 900 * pitch, 0.4 * level, 1.5);
   }
 
   /**

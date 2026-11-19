@@ -310,6 +310,7 @@ export class Controller {
     let previewPath: ReadonlyArray<readonly [number, number]> = [];
     let previewLabel: string | null = null;
     let previewValid = true;
+    let previewStation: Overlay["previewStation"] = null;
     let hint: string | null = null;
     // With no finger down, a proposal waiting for Build shows as if the finger were still there.
     const proposal = this.touch ? null : this.proposal;
@@ -324,7 +325,9 @@ export class Controller {
         }
         const rail = this.rail();
         const climb = `${Math.round(HILL_SPEED * 100)}%`;
-        hint = `Drag from one end to the other: the track takes the cheapest way. ${rail[0]!.toUpperCase()}${rail.slice(1)} rails ${formatMoney(world.connectionPrice("track", rail))} a tile, bridges ${formatMoney(world.connectionPrice("bridge", rail))} a span, tunnels ${formatMoney(world.price(COSTS.tunnel))} a tile; Level track${COARSE.matches ? "" : ` (${LEVEL_KEY.toUpperCase()})`} goes round hills`;
+        // While iron and steel are both made, the rails list in the tool's bar switches between them.
+        const other = world.railsOnSale().find((r) => r !== rail);
+        hint = `Drag from one end to the other: the track takes the cheapest way. ${rail[0]!.toUpperCase()}${rail.slice(1)} rails ${formatMoney(world.connectionPrice("track", rail))} a tile${other ? ` (or ${other}: pick in the rails list)` : ""}, bridges ${formatMoney(world.connectionPrice("bridge", rail))} a span, tunnels ${formatMoney(world.price(COSTS.tunnel))} a tile; Level track${COARSE.matches ? "" : ` (${LEVEL_KEY.toUpperCase()})`} goes round hills`;
         if (!hover) break;
         const start = trackStart ?? hover;
         const plans = this.dragPlans(start, hover);
@@ -365,7 +368,9 @@ export class Controller {
         if (!hover) break;
         const { axis, yard } = STATION_TURNS[this.ui.stationTurn]!;
         const tiles = world.stationTiles(hover.x, hover.y, axis) ?? [];
-        preview = freight ? [...tiles, ...tiles.map((t) => world.neighbor(t, yard)).filter((t) => t >= 0)] : tiles;
+        const yardTiles = freight ? tiles.map((t) => world.neighbor(t, yard)).filter((t) => t >= 0) : [];
+        preview = [...tiles, ...yardTiles];
+        previewStation = { platform: tiles, yard: yardTiles, freight };
         const reason = world.checkStation(hover.x, hover.y, axis, freight ? yard : null);
         previewValid = reason === null;
         previewLabel = this.priceTag(world.price(freight ? COSTS.freightStation : COSTS.station), world.upkeepPrice(UPKEEP_PER_STATION), "a day to keep");
@@ -472,9 +477,11 @@ export class Controller {
         : null;
     const sel = this.ui.selection;
     return {
-      hover: hover && preview.length === 0 ? world.index(hover.x, hover.y) : null,
+      // Only where a click builds or clears something: with Select, a white tile under the pointer read as a menu over the town.
+      hover: hover && preview.length === 0 && this.ui.tool !== "select" ? world.index(hover.x, hover.y) : null,
       preview,
       previewValid,
+      previewStation,
       showCatchments: this.ui.tool === "station",
       showBusinessLand: this.ui.tool === "business" || this.ui.tool === "land",
       previewPath,
@@ -622,7 +629,7 @@ export class Controller {
     this.buying = false;
     if (this.boughtCount > 0) {
       this.say(`Bought ${this.boughtCount} plot${this.boughtCount === 1 ? "" : "s"} for ${formatMoney(this.boughtCost)}`);
-      this.sound.play("station");
+      this.sound.play("land");
     } else if (this.buyRefusal) {
       this.refuse(this.buyRefusal);
     }

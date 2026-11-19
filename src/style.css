@@ -10,6 +10,8 @@
   --blur: blur(14px) saturate(150%);
   --border: rgba(255, 255, 255, 0.09);
   --border-strong: rgba(255, 255, 255, 0.16);
+  /* A dropdown's or field's edge: at least 3:1 against the glass it sits on, so it reads as a control. */
+  --field-border: #7a8995;
   --hairline: rgba(255, 255, 255, 0.07);
   --control: rgba(255, 255, 255, 0.06);
   --control-hover: rgba(255, 255, 255, 0.11);
@@ -33,6 +35,8 @@
   --radius-sm: 9px;
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.35), 0 1px 0 rgba(255, 255, 255, 0.04) inset;
   --font: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* Every surface is dark: native dropdown lists, checkboxes and scrollbars follow. */
+  color-scheme: dark;
 }
 
 * {
@@ -116,6 +120,14 @@ input {
 select,
 input {
   background-color: rgba(0, 0, 0, 0.22);
+  border-color: var(--field-border);
+}
+
+/* An open dropdown's list is drawn by the browser: a solid dark ground, so its light text can't land on white. */
+select option,
+select optgroup {
+  background-color: var(--surface-solid);
+  color: var(--text);
 }
 
 button {
@@ -350,6 +362,12 @@ kbd {
   width: 1px;
   align-self: stretch;
   background: var(--border-strong);
+}
+
+/* Inside the tools, the rule before Bulldoze stands off from the buttons either side. */
+.toolbar .tools .sep {
+  flex-shrink: 0;
+  margin: 4px 3px;
 }
 
 .toolbar .clock {
