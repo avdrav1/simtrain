@@ -74,7 +74,7 @@ function worksTips(world: World, sell: boolean): Tip[] {
   tips.push({
     id: "sell",
     title: "Sell the steel",
-    text: "The works are making steel. It piles up in their yard, and once the yard is full whatever more they make is wasted and doesn't count. Tap the works to see who buys steel; the eastern market, by the Main Line Depot, pays best. Load at the works, Unload at a buyer.",
+    text: "Steel piles up in the works' yard, and once it's full more is wasted. The eastern market, by the Main Line Depot, pays best: Load at the works, Unload there or at any buyer the works list.",
     relevant: made,
     done: runs(
       world,
@@ -95,7 +95,7 @@ function ridersTips(world: World): Tip[] {
     {
       id: "stops",
       title: "Call at every town",
-      text: "Riders go from any town on a train's stops to any other, so one train can serve several towns. Build a station in each town, then give a train three or more of them as stops: + Add stop in its timetable.",
+      text: "Riders go from any of a train's stops to any other. Put a station in each town and give one train three or more of them: + Add stop in its timetable.",
       relevant: true,
       done: trains.some((t) => new Set(t.stops.map((s) => s.stationId)).size >= 3),
     },
@@ -117,7 +117,7 @@ function bridgeTips(world: World): Tip[] {
     {
       id: "borrow",
       title: "Borrow for the bridge",
-      text: "The island town needs a bridge, and bridges cost far more than track: more than you have. Tap your money, then Borrow. Pay it back from there once the fares come in; finishing with no loan is a star.",
+      text: "The island town needs a bridge, and bridges cost more than you have. Tap your money, then Borrow; pay it back there once fares come in. Finishing with no loan is a star.",
       relevant: true,
       done: world.loan > 0 || bridged,
     },
@@ -147,7 +147,7 @@ function freightTips(world: World): Tip[] {
     {
       id: "freightTrain",
       title: "A freight train",
-      text: "Lay track between them, then open Trains and Buy a train: Freight. In its timetable, Load at the factory and Unload in the town. The town pays by the tonne, more the further it came, and builds with it.",
+      text: "Lay track between them, then open Trains and Buy a train: Freight. In its timetable, Load at the factory and Unload in the town. Towns pay by the tonne, more the further it came.",
       relevant: stations,
       done: runs(world, (id) => sources.has(id), (id) => towns.has(id)),
     },
@@ -169,7 +169,7 @@ function loopTips(world: World): Tip[] {
     {
       id: "loop",
       title: "A passing loop",
-      text: "Two trains facing each other on single track can't pass. Pick Track, choose Passing loop in the bar below the tools, and drag along a straight stretch of the line about halfway: it lays a second track beside it, joined at both ends. Each train waits there for the other, then goes on. If two trains are already stuck, open one and press Add a passing loop.",
+      text: "Trains can't pass on single track. Pick Track, then Passing loop, and drag along a straight stretch halfway down the line; trains wait there for each other. Stuck already? Open a train and press Add a passing loop.",
       relevant: shared.length > 0,
       // Passed: every train sharing the line has got riders through, so none is stuck behind another.
       done: shared.some((trains) => trains.every((t) => t.carried > 0)),
@@ -198,7 +198,7 @@ function ringTips(world: World): Tip[] {
     {
       id: "ring",
       title: "A ring line",
-      text: "Put a station in each town, then lay track from one to the next and on round to the first again. A train calling at each town in turn goes the same way round, so it never meets another head-on.",
+      text: "Put a station in each town and lay track from one to the next, round to the first again. Trains calling at each in turn all go the same way round, so never meet head-on.",
       relevant: true,
       done: ring,
     },
@@ -212,7 +212,7 @@ function ringTips(world: World): Tip[] {
     {
       id: "signals",
       title: "Signals",
-      text: "Without signals, a stretch between two stations holds one train, so a third train on the ring gets them stuck. Pick Signal and click straight track along each stretch, every 10 tiles or so: trains going the same way then follow each other, a signal apart.",
+      text: "Without signals, only one train fits between two stations, so a third on the ring jams them. Pick Signal and click straight track every 10 tiles or so: trains then follow each other, a signal apart.",
       relevant: most >= 2,
       // Passed: three or more trains round the ring with signals, every one of them carrying riders.
       done: world.signals.size > 0 && lines.some((trains) => trains.length >= 3 && trains.every((t) => t.carried > 0)),

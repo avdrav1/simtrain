@@ -14,7 +14,7 @@ import {
   factoryLevelFor,
   stockText,
 } from "../sim/industry";
-import { ERAS, MINUTES_PER_DAY, MONTHS, YEAR_DAYS, dayOfDate, departuresEvery, formatClock, minuteOfDay, parseDepartures, yearOf } from "../sim/time";
+import { ERAS, MINUTES_PER_DAY, MONTHS, YEAR_DAYS, dayOfDate, departuresEvery, formatClock, minuteOfDay, parseDepartures, timeLeft, yearOf } from "../sim/time";
 import { CAR_LENGTH, type FreightAction, MAX_CARS, type Train, type TrainKind, cargoCapacity, pointBehindHead } from "../sim/train";
 import {
   COSTS,
@@ -146,14 +146,18 @@ const GUIDE_FOLDED_KEY = "simtrain.guide.folded";
 /** "0" once the Tool hints switch is off; and the tools whose hint the player has closed with its ×, as a JSON list. */
 const HINTS_KEY = "simtrain.hints";
 const HINTS_OFF_KEY = "simtrain.hints.off";
+/** "0" once the Lesson tips switch is off: the goal panel shows just the goal, and the first map's checklist just its steps. */
+const LESSON_TIPS_KEY = "simtrain.tips";
 /** Set once the player has finished or skipped the tour, so later new games only get a short welcome. */
 const TOUR_SEEN_KEY = "simtrain.tour.seen";
 /** The first game's three stops, the one-card welcome for later games, the goal panel's own card (a mission, a later campaign map), or the full look round from the Game menu. */
 type TourKind = "first" | "welcome" | "goal" | "full";
 /** Set once the player has been shown, or found for themselves, the faster speeds. */
 const SPEED_TIP_KEY = "simtrain.tip.speed";
-/** The speed tip shows after this long without a key or a touch, at 1× with a train on the move. */
-const SPEED_TIP_IDLE_MS = 20_000;
+/** Set once the player has run the clock faster than 1×: until then the speed button glows gold while a train runs at 1×. */
+const SPEED_USED_KEY = "simtrain.speed.used";
+/** The speed tip shows after this long without a key or a touch, at 1× with a train on the move: soon, so a new player meets it in their first minutes. */
+const SPEED_TIP_IDLE_MS = 8_000;
 /** How long the day's summary shows after midnight. */
 const DAY_SUMMARY_MS = 6_000;
 /** True on a device driven by fingers rather than a mouse. */
@@ -311,6 +315,8 @@ export class Hud {
   private readonly hintClose: HTMLButtonElement;
   /** The Tool hints switch. */
   private hintsOn = readHintsOn();
+  /** The Lesson tips switch. */
+  private tipsOn = readTipsOn();
   /** Tools whose hint the player closed; its refusals still show. */
   private readonly hintsOff = readHintsOff();
   /** On a touch screen, in place of the hint while track or a station waits to be built: what it is, Cancel and Build. */
@@ -417,6 +423,8 @@ export class Hud {
   private lastInput = performance.now();
   /** Whether the speed tip has been shown, or the faster speeds found, in this browser. */
   private speedTipSeen = readFlag(SPEED_TIP_KEY);
+  /** Whether the player has ever run the clock faster than 1× in this browser. */
+  private speedUsed = readFlag(SPEED_USED_KEY);
   /** After each midnight, a pill with the day's profit, riders and growing towns. */
   private readonly daySummary: HTMLDivElement;
   /** The last day's numbers the pill was shown for, by DaySnapshot.day. */
@@ -532,7 +540,7 @@ export class Hud {
     this.speedLabel = el("span", { className: "label" });
     this.speedButton = el("button", {
       className: "speed",
-      title: "Game speed: tap for the next",
+      title: "Game speed 1×: tap for 2×",
       onclick: () => {
         ui.speed = SPEEDS[(SPEEDS.indexOf(ui.speed) + 1) % SPEEDS.length]!;
         ui.paused = false;
@@ -626,6 +634,10 @@ export class Hud {
       toggle("Tool hints", "What each tool does and costs, in a strip at the bottom of the map; a hint's × hides that tool's", this.hintsOn, () => {
         this.setHints(!this.hintsOn);
         return this.hintsOn;
+      }),
+      toggle("Lesson tips", "On each map, a tip for what to do next under the goal, and on the first, a line on how to do each step", this.tipsOn, () => {
+        this.setTips(!this.tipsOn);
+        return this.tipsOn;
       }),
       toggle("Music", "Music on or off", controller.sound.music, () => {
         controller.sound.setMusic(!controller.sound.music);
@@ -1068,6 +1080,8 @@ export class Hud {
       goal.status !== "lost" && restartQuery(this.world)
         ? [" · ", el("button", { className: "link", onclick: () => this.actions.restart(true) }, ["Restart this map"])]
         : [];
+    // While the towns are still to link, the countdown to the deadline under the steps.
+    const timeRow = goal.status === "playing" ? el("p", { className: "mission-row time-left brief" }) : null;
     const year = this.world.yearTargets;
     let targetsLive: (() => void) | null = null;
     // On a sandbox map the world's offers come before the year's targets.
@@ -1080,7 +1094,7 @@ export class Hud {
       targetsLive = live;
       this.guide.append(list, ...first, el("div", { className: "guide-head sub" }, [el("strong", {}, [`${this.world.startYear + year.year - 1} targets`])]), targets, ...bonus);
     } else {
-      this.guide.append(list, ...first, ...bonus);
+      this.guide.append(list, ...(timeRow ? [timeRow] : []), ...first, ...bonus);
     }
     if (run) {
       const line =
@@ -1120,6 +1134,7 @@ export class Hud {
     this.guideToOffers = false;
     this.guideLive = () => {
       for (const f of liveTrains) f();
+      if (timeRow) this.showTimeLeft(timeRow);
       targetsLive?.();
       business.live();
     };
@@ -1131,12 +1146,12 @@ export class Hud {
     if (next) this.actions.start(next.query, false);
   }
 
-  /** "2 months, 5 h left": a game day is a month. */
-  private timeLeft(): string {
-    const left = Math.max(0, this.world.deadline! - this.world.time);
-    const months = Math.floor(left / MINUTES_PER_DAY);
-    const hours = Math.floor((left % MINUTES_PER_DAY) / 60);
-    return `${months > 0 ? `${months} month${months === 1 ? "" : "s"}, ` : ""}${hours} h left`;
+  /** Keeps a goal's countdown row ("3 months left", "29 h left") up to date, amber in its last month. */
+  private showTimeLeft(row: HTMLElement): void {
+    const left = this.world.deadline! - this.world.time;
+    const text = timeLeft(left);
+    if (row.textContent !== text) row.textContent = text;
+    row.classList.toggle("soon", left < MINUTES_PER_DAY);
   }
 
   /**
@@ -1165,7 +1180,7 @@ export class Hud {
     const fill = el("span");
     fill.style.width = `${Math.min(100, (count.done / count.target) * 100)}%`;
     const money = el("p", { className: "mission-row" });
-    const time = el("p", { className: "mission-row" });
+    const time = el("p", { className: "mission-row time-left" });
     const red = offers(world, "loan") ? "" : " Borrowing isn't on this map, and";
     const level = world.campaign ? CAMPAIGN[world.campaign.level] : undefined;
     const body: HTMLElement[] = [
@@ -1226,8 +1241,7 @@ export class Hud {
       const cash = `${formatMoney(world.money ?? 0)} in hand${world.loan > 0 ? `, ${formatMoney(world.loan)} borrowed` : ""}`;
       if (money.textContent !== cash) money.textContent = cash;
       money.classList.toggle("red", (world.money ?? 0) < 0);
-      const left = this.timeLeft();
-      if (time.textContent !== left) time.textContent = left;
+      this.showTimeLeft(time);
       targetsLive?.();
       business.live();
     };
@@ -1238,7 +1252,7 @@ export class Hud {
    * back, even if what it asked for is taken away; each is ticked off with a word as it is done.
    */
   private currentTip(): Tip | null {
-    const lesson = lessonFor(this.world);
+    const lesson = this.tipsOn ? lessonFor(this.world) : null;
     if (!lesson) return null;
     const first = this.tipsDone === null;
     const done = (this.tipsDone ??= new Set());
@@ -1332,7 +1346,7 @@ export class Hud {
       el("span", { className: "title" }, [step.title]),
     ]);
     if (!current || step.done) return item;
-    item.append(el("p", {}, [step.detail]));
+    if (this.tipsOn) item.append(el("p", {}, [step.detail]));
     const train = this.world.trains.find((t) => t.id === step.trainId);
     if (train) {
       const status = el("p", { className: "train-status" });
@@ -2618,10 +2632,7 @@ export class Hud {
     const of = tonnes ? progress : `${progress} ${count.unit}`;
     if (goal.status === "won") return `✓ Won · ${of}`;
     if (goal.status === "lost") return `✗ ${goal.bankrupt && (goal.steel || goal.quota) ? "Bankrupt" : "Time's up"} · ${of}`;
-    const left = goal.deadlineDay * MINUTES_PER_DAY - this.world.time;
-    const days = Math.floor(left / MINUTES_PER_DAY);
-    const hours = Math.floor((left % MINUTES_PER_DAY) / 60);
-    return `${progress} · ${days}d ${hours}h`;
+    return `${progress} · ${timeLeft(goal.deadlineDay * MINUTES_PER_DAY - this.world.time, true)}`;
   }
 
   /**
@@ -2639,6 +2650,16 @@ export class Hud {
       // Only a convenience: the hint is back next visit.
     }
     this.controller.say(`${tool[0]!.toUpperCase()}${tool.slice(1)} hints hidden. Tool hints, under Settings in the Game menu, shows them again`);
+  }
+
+  private setTips(on: boolean): void {
+    this.tipsOn = on;
+    this.guideKey = "";
+    try {
+      localStorage.setItem(LESSON_TIPS_KEY, on ? "1" : "0");
+    } catch {
+      // Only a convenience: the switch is back next visit.
+    }
   }
 
   private setHints(on: boolean): void {
@@ -2680,8 +2701,17 @@ export class Hud {
     for (const [tool, button] of this.toolButtons) button.classList.toggle("active", this.ui.tool === tool);
     this.trainsButton.classList.toggle("active", this.ui.tool === "train" || this.ui.selection?.kind === "trains");
     const speedText = `${this.ui.speed}×`;
-    if (this.speedLabel.textContent !== speedText) this.speedLabel.textContent = speedText;
+    if (this.speedLabel.textContent !== speedText) {
+      this.speedLabel.textContent = speedText;
+      const next = SPEEDS[(SPEEDS.indexOf(this.ui.speed) + 1) % SPEEDS.length]!;
+      this.speedButton.title = `Game speed ${speedText}: tap for ${next}×`;
+    }
     this.speedButton.classList.toggle("active", !this.ui.paused);
+    // Until the player has tried a faster speed, the button glows while a train of theirs runs at 1×.
+    this.speedButton.classList.toggle(
+      "slow",
+      !this.speedUsed && this.ui.speed === 1 && !this.ui.paused && this.world.trains.some((t) => !t.railway && t.status === "running"),
+    );
     const soundOn = String(!this.controller.sound.muted);
     if (this.muteItem.getAttribute("aria-checked") !== soundOn) this.muteItem.setAttribute("aria-checked", soundOn);
     const pauseText = this.ui.paused ? "Resume" : "Pause";
@@ -2788,6 +2818,10 @@ export class Hud {
       if (this.ui.speed > 1 && !this.speedTipSeen) {
         this.speedTipSeen = true;
         setFlag(SPEED_TIP_KEY);
+      }
+      if (this.ui.speed > 1 && !this.speedUsed) {
+        this.speedUsed = true;
+        setFlag(SPEED_USED_KEY);
       }
     }
     if (
@@ -5164,6 +5198,15 @@ function capitalise(text: string): string {
 function readHintsOn(): boolean {
   try {
     return localStorage.getItem(HINTS_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+/** The Lesson tips switch, on unless the player turned it off. */
+function readTipsOn(): boolean {
+  try {
+    return localStorage.getItem(LESSON_TIPS_KEY) !== "0";
   } catch {
     return true;
   }
