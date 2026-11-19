@@ -5,6 +5,7 @@
 import { fromView, toView, viewTurns } from "../render/iso";
 import type { World } from "../sim/world";
 import type { Controller } from "./controller";
+import { releaseOnChange } from "./keys";
 
 const KEY = "simtrain.overview";
 /** CSS pixels across; the map's diamond is half as tall. */
@@ -70,6 +71,7 @@ export class Overview {
 
     this.towns = document.createElement("select");
     this.towns.title = "Go to a town";
+    releaseOnChange(this.towns);
     this.towns.addEventListener("change", () => {
       const town = world.towns.find((t) => t.id === Number(this.towns.value));
       if (town) controller.centerOn(town.x + 0.5, town.y + 0.5);

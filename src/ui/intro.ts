@@ -24,6 +24,7 @@ import type { Controller, UiState } from "./controller";
 import { type Hud, PHONE } from "./hud";
 import { campaignProgress, levelOpen, nextLevel } from "./progress";
 import { ARTIST, type Sound, type Track } from "./sound";
+import { keyOf } from "./keys";
 
 /**
  * Link parameters that go straight to a game, so the intro isn't shown. Keep in step with the list in
@@ -40,7 +41,7 @@ const SCENERY_DATE = `${MONTHS[Math.floor(INTRO_SCENERY_TIME / MINUTES_PER_DAY)]
 export type IntroStage = "loading" | "poster" | "choices" | "dialog";
 
 /** Keys that don't count as the first gesture: Tab moves between the buttons, and modifiers alone do nothing. */
-const IGNORED_KEYS = new Set(["Tab", "Shift", "Control", "Alt", "Meta"]);
+const IGNORED_KEYS = new Set(["tab", "shift", "control", "alt", "meta"]);
 /** When, from the first gesture, the dateline changes to the railroad's name and the choices come up (index.html, style.css). */
 const DATELINE_SWAP_MS = 700;
 const CHOICES_MS = 1500;
@@ -633,7 +634,7 @@ export class Intro {
           return;
         }
         e.stopPropagation();
-        if (this.begunAt !== null || this.saved || IGNORED_KEYS.has(e.key)) return;
+        if (this.begunAt !== null || this.saved || IGNORED_KEYS.has(keyOf(e))) return;
         // Enter or Space on Begin presses it as well: keep the page from scrolling.
         if (e.key === " ") e.preventDefault();
         this.begin("key");
