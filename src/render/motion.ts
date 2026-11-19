@@ -7,9 +7,8 @@
  *
  * Pure: no PixiJS here, so it can be tested on its own.
  */
-import { flip } from "../sim/route";
 import type { Seg } from "../sim/route";
-import { CAR_LENGTH, type Train } from "../sim/train";
+import { reversed, type Train } from "../sim/train";
 
 const EPS = 1e-9;
 /** Further than this, in tiles, between one step and the next is a jump (a train put back on the map), not running. */
@@ -32,11 +31,9 @@ function sameSeg(a: Seg, b: Seg): boolean {
   return a.tile === b.tile && a.entry === b.entry && a.exit === b.exit;
 }
 
-/** The train turned round where it stands: its tail becomes its head (as `reversed` in the sim). */
-function turned(pose: Pose, length: number): Pose {
-  const k = pose.path.length - 1;
-  const tail = Math.min(1, Math.max(0, pose.progress + k - length));
-  return { path: pose.path.map(flip).reverse(), progress: 1 - tail };
+/** The train turned round where it stands: its tail becomes its head, exactly as the sim turns it (`reversed`). */
+function turned(pose: Pose, cars: number): Pose {
+  return reversed({ path: pose.path, progress: pose.progress, cars } as Train);
 }
 
 /** How far the head now is ahead of `before`'s head along `now`'s path, and where that head is in it; null if not on it. */
@@ -61,7 +58,7 @@ export function runBetween(before: Pose, now: Pose, cars: number): Run | null {
   let from = before;
   let found = along(from, now);
   if (!found) {
-    from = turned(before, cars * CAR_LENGTH);
+    from = turned(before, cars);
     found = along(from, now);
   }
   if (!found || found.gap <= EPS || found.gap > MAX_GAP) return null;

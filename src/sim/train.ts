@@ -173,21 +173,31 @@ export function cargoCapacity(train: Pick<Train, "kind" | "cars" | "model">, fac
   return train.kind === "freight" ? train.cars * Math.floor(MODELS[train.model].perCar * factor) : 0;
 }
 
+/** How many segments the train covers: those under it from the head back to the one its tail is in. */
+function segmentsUnder(train: Train): number {
+  return Math.max(0, Math.ceil(trainLength(train) - train.progress - EPS)) + 1;
+}
+
 /** Drops segments the train has fully passed. */
 function trimPath(train: Train): void {
-  const needed = Math.max(0, Math.ceil(trainLength(train) - train.progress - EPS)) + 1;
+  const needed = segmentsUnder(train);
   if (train.path.length > needed) train.path.length = needed;
 }
 
 /**
  * Turns the train around in place: the tail becomes the head. Tail sits in path[k] at
  * `progress + k - length` from that segment's entry, so the new head is at one minus that.
+ * A train whose head has just reached the end of its tile still holds the segment its tail has
+ * left (the path is only trimmed as the head enters a tile), so that is dropped first. Kept, the
+ * turned train would start a tile back from where its tail stood and run that tile twice, since
+ * its route on was planned from where it really stands.
  */
 export function reversed(train: Train): { path: Seg[]; progress: number } {
   const length = trainLength(train);
-  const k = train.path.length - 1;
+  const under = train.path.slice(0, segmentsUnder(train));
+  const k = under.length - 1;
   const tailProgress = Math.min(1, Math.max(0, train.progress + k - length));
-  return { path: train.path.map(flip).reverse(), progress: 1 - tailProgress };
+  return { path: under.map(flip).reverse(), progress: 1 - tailProgress };
 }
 
 /** Grid-space point along a segment: a quadratic curve from entry edge through tile centre to exit edge. */

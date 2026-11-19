@@ -426,8 +426,9 @@ describe("the rival railroad", () => {
     const south = unwrap(world.placeStation(15, 17, "y"));
     const train = unwrap(world.addTrain(north.id, 1));
     unwrap(world.setTimetable(train.id, [{ stationId: south.id, dwell: 2, departures: [] }, { stationId: north.id, dwell: 2, departures: [] }]));
+    // The two shuttle back and forth at their own pace, and only now and then reach the crossing together.
     let heldByRival = false;
-    for (let m = 0; m < 180; m += 0.25) {
+    for (let m = 0; m < 600; m += 0.25) {
       world.step(0.25);
       const theirs = new Set(world.rivalTrains.flatMap((t) => t.path.map((s) => s.tile)));
       for (const t of world.trains) for (const s of t.path) expect(theirs.has(s.tile)).toBe(false);
