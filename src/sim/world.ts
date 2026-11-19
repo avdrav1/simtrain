@@ -186,8 +186,10 @@ export const MAIN_LINE_CARGOES = ["timber", "stone", "coal", "ore"] as const sat
 /** What a steel works' yard lets trains load: its metal. */
 const WORKS_OUTPUT: readonly Cargo[] = ["iron", "steel"];
 
-const MAIN_LINE_TRACK = "The main line belongs to the railway: your track can only cross it, straight across";
-const MAIN_LINE_STATION = "The main line belongs to the railway: build your stations off it";
+/** What the main line is for, after a refusal to build on it. */
+const MAIN_LINE_USE = `Its depot supplies freight stations within ${INTERCHANGE_REACH} tiles`;
+const MAIN_LINE_TRACK = `The main line belongs to the railway: your track can only cross it, straight across. ${MAIN_LINE_USE}`;
+const MAIN_LINE_STATION = `The main line belongs to the railway: build your stations off it. ${MAIN_LINE_USE}`;
 const MAIN_LINE_STOP = "belongs to the railway: your trains can't use the main line";
 
 export type Result<T = void> = { ok: true; value: T } | { ok: false; reason: string };
@@ -290,6 +292,8 @@ const STRAIGHT_NS = bit(N) | bit(S);
 const STRAIGHT_EW = bit(E) | bit(W);
 /** How far beyond the corners of a drag the Track tool's route may go to find a cheaper way (World.planTrack). */
 export const ROUTE_MARGIN = 4;
+/** Why a Track drag has no route when nothing in particular is in the way. */
+const NO_TRACK_WAY = `No way for track within ${ROUTE_MARGIN} tiles of this drag: go round in shorter drags`;
 /** What a turn adds to a route's weight, in dollars: of routes that cost the same, the straightest. */
 const TURN_WEIGHT = 1;
 /** Divides a route's cost into a tie-break smaller than a dollar, for routes no dearer than this many dollars. */
@@ -1633,7 +1637,49 @@ export class World implements TrainWorld {
     const from = this.index(ax, ay);
     const to = this.index(bx, by);
     if (from < 0 || to < 0 || !this.trackGround(from) || !this.trackGround(to)) return null;
+    return this.searchTrack(ax, ay, bx, by, opts, false);
+  }
+
+  /**
+   * planTrack's route, or, with none, why: what is on an end that can't take track; or, where there would be a way if the
+   * main line could be joined or crossed anywhere, that it belongs to the railway; else the first thing other than the main
+   * line in the way of track laid straight along x then y, or that there is no way nearby.
+   */
+  trackPlan(ax: number, ay: number, bx: number, by: number, opts: { level?: boolean } = {}): { path: Array<[number, number]> } | { reason: string } {
+    for (const [x, y] of [[ax, ay], [bx, by]] as const) {
+      const reason = this.trackEndReason(this.index(x, y));
+      if (reason) return { reason };
+    }
+    const path = this.searchTrack(ax, ay, bx, by, opts, false);
+    if (path) return { path };
+    if (this.searchTrack(ax, ay, bx, by, opts, true)) return { reason: MAIN_LINE_TRACK };
+    return { reason: this.trackProblem(World.trackPath(ax, ay, bx, by), true) ?? NO_TRACK_WAY };
+  }
+
+  /** Why track can't start or end on `t`, or null if it can. */
+  private trackEndReason(t: number): string | null {
+    if (t < 0) return "Track must stay on the map";
+    if (this.mainLine.has(t)) return MAIN_LINE_TRACK;
+    const span = SPAN[this.terrain[t]!];
+    if (span === "bridge") return "A bridge must reach land at both ends";
+    if (span === "tunnel") return "A tunnel must come out on open land at both ends";
+    return this.buildingReason(t) ?? (this.trackGround(t) ? null : NO_TRACK_WAY);
+  }
+
+  /**
+   * The search behind planTrack, between two ends that can take track. With `throughMainLine` the main line counts as
+   * open ground, to tell whether it is all that stands in the way.
+   */
+  private searchTrack(ax: number, ay: number, bx: number, by: number, opts: { level?: boolean }, throughMainLine: boolean): Array<[number, number]> | null {
+    const from = this.index(ax, ay);
+    const to = this.index(bx, by);
     if (from === to) return [[ax, ay]];
+    /** The main line, while it counts as open ground. */
+    const open = (t: number) => throughMainLine && this.mainLine.has(t);
+    const ground = (t: number) => this.trackGround(t) || (open(t) && SPAN[this.terrain[t]!] === undefined);
+    const maskAt = (t: number) => (open(t) ? 0 : this.track[t]!);
+    const stationAt = (t: number) => (open(t) ? undefined : this.stations.get(this.stationOf[t]!));
+    const signalAt = (t: number) => !open(t) && this.signals.has(t);
     const w = this.width;
     const x0 = Math.max(0, Math.min(ax, bx) - ROUTE_MARGIN);
     const x1 = Math.min(w - 1, Math.max(ax, bx) + ROUTE_MARGIN);
@@ -1645,11 +1691,11 @@ export class World implements TrainWorld {
       (this.track[a]! & bit(d)) !== 0 ? ROUTE_WEIGHT.track : SPAN[this.terrain[a]!] === "bridge" || SPAN[this.terrain[b]!] === "bridge" ? ROUTE_WEIGHT.bridge : SPAN[this.terrain[a]!] === "tunnel" || SPAN[this.terrain[b]!] === "tunnel" ? COSTS.tunnel : ROUTE_WEIGHT.track;
     /** Whether the route may come onto land tile `t` heading `d`: along a platform or a signal's line, and only straight over other track unless it ends there. */
     const enters = (t: number, d: Dir) => {
-      if (!inside(t) || !this.trackGround(t)) return false;
-      const station = this.stations.get(this.stationOf[t]!);
+      if (!inside(t) || !ground(t)) return false;
+      const station = stationAt(t);
       if (station && axisOf(d) !== station.axis) return false;
-      const mask = this.track[t]!;
-      if (this.signals.has(t) && (mask & bit(opposite(d))) === 0) return false;
+      const mask = maskAt(t);
+      if (signalAt(t) && (mask & bit(opposite(d))) === 0) return false;
       return t === to || mask === 0 || mask === STRAIGHT_NS || mask === STRAIGHT_EW || mask === 0b1111;
     };
     // States are tile * 4 + the way the route was heading when it reached the tile; the start has all four.
@@ -1680,11 +1726,11 @@ export class World implements TrainWorld {
         break;
       }
       const heading = (s & 3) as Dir;
-      const mask = this.track[t]!;
-      const station = this.stations.get(this.stationOf[t]!);
+      const mask = maskAt(t);
+      const station = stationAt(t);
       for (const d of DIRS) {
         if (station && axisOf(d) !== station.axis) continue;
-        if (this.signals.has(t) && (mask & bit(d)) === 0) continue;
+        if (signalAt(t) && (mask & bit(d)) === 0) continue;
         // Over other track the route goes straight on.
         if (t !== from && mask !== 0 && d !== heading) continue;
         const n = this.neighbor(t, d);
@@ -1707,7 +1753,7 @@ export class World implements TrainWorld {
           }
           if (!inside(land) || this.terrain[land] === kind) continue;
           step += link(at, land, d);
-        } else if (this.mainLine.has(n)) {
+        } else if (this.mainLine.has(n) && !open(n)) {
           // Square across a straight piece of the main line, or an old crossing of it.
           const m = this.track[n]!;
           const across = bit(d) | bit(opposite(d));
@@ -1890,12 +1936,14 @@ export class World implements TrainWorld {
   }
 
   /** Why the track along `path` cannot be laid, money aside, or null if it can. */
-  private trackProblem(path: ReadonlyArray<readonly [number, number]>): string | null {
+  private trackProblem(path: ReadonlyArray<readonly [number, number]>, pastMainLine = false): string | null {
     if (path.length < 2) return "Drag across at least two tiles to lay track";
     for (let i = 0; i < path.length; i++) {
       const [x, y] = path[i]!;
       const tile = this.index(x, y);
       if (tile < 0) return "Track must stay on the map";
+      // Looking for what else is in the way, the main line is passed over.
+      if (pastMainLine && this.mainLine.has(tile)) continue;
       const span = SPAN[this.terrain[tile]!];
       if (span) {
         // A bridge or a tunnel: straight across or through, from open land to open land, carrying
