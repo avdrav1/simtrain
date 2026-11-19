@@ -93,3 +93,18 @@ export function departuresEvery(first: number, every: number, last: number): num
   for (let t = first; t <= last && t < MINUTES_PER_DAY; t += every) times.push(t);
   return times;
 }
+
+/**
+ * Time left before a deadline, as a countdown that reads like the clock: "3 months left" while two
+ * months or more remain (a game day is a month), then hours ("29 h left"), then minutes in the last
+ * hour ("40 min left"). `short` gives "3 mo", "29 h" and "40 min", for the goal chip.
+ */
+export function timeLeft(minutes: number, short = false): string {
+  const left = Math.max(0, minutes);
+  const months = Math.floor(left / MINUTES_PER_DAY);
+  if (months >= 2) return short ? `${months} mo` : `${months} months left`;
+  const hours = Math.floor(left / 60);
+  if (hours >= 1) return short ? `${hours} h` : `${hours} h left`;
+  const mins = Math.floor(left);
+  return short ? `${mins} min` : `${mins} min left`;
+}

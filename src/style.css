@@ -346,6 +346,14 @@ kbd {
   font-variant-numeric: tabular-nums;
 }
 
+/* At 1× with a train running, until the player has tried a faster speed: a gold edge, pulsing a few times. */
+.toolbar .group.time > button.speed.slow {
+  background: var(--gold-bg);
+  border-color: var(--gold-border);
+  color: var(--gold);
+  animation: guide-nudge 1.4s ease-out 3;
+}
+
 .toolbar .sep {
   width: 1px;
   align-self: stretch;
@@ -1374,6 +1382,15 @@ li.request.offer > .icon {
 
 .guide .mission-row.red {
   color: var(--bad);
+}
+
+/* The countdown to the deadline, amber in its last month. */
+.guide .time-left {
+  font-weight: 600;
+}
+
+.guide .time-left.soon {
+  color: var(--warn);
 }
 
 /* The lesson's tip at hand. */
