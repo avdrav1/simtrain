@@ -76,12 +76,13 @@ describe("spending", () => {
     expect(world.placeStation(5, 5, "x").ok).toBe(false);
   });
 
-  it("charges for stations and trains and refunds half a train when it is sold", () => {
+  it("charges for stations and trains and refunds half a train when it is sold after the first half hour", () => {
     const world = new World(20, 10);
     world.money = 1_000_000;
     const station = unwrap(world.placeStation(5, 5, "x"));
     const train = unwrap(world.addTrain(station.id, 2));
     expect(world.money).toBe(1_000_000 - world.price(COSTS.station) - world.trainPrice(2));
+    world.time += 31;
     unwrap(world.removeTrain(train.id));
     expect(world.money).toBe(1_000_000 - world.price(COSTS.station) - world.trainPrice(2) + world.trainResale(2));
     const before = world.money!;

@@ -216,6 +216,18 @@ export function isModelId(id: string): id is ModelId {
   return id in MODELS;
 }
 
+const COUNT_WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+
+/**
+ * A wheel arrangement in Whyte notation told in plain words: "4-4-0: four small wheels in front, four
+ * driving wheels, none behind".
+ */
+export function wheelsText(wheels: string): string {
+  const [lead, drive, trail] = wheels.split("-").map(Number);
+  const word = (n: number | undefined) => COUNT_WORDS[n ?? 0] ?? String(n);
+  return `${wheels}: ${word(lead)} small wheels in front, ${word(drive)} driving wheels, ${trail ? `${word(trail)} small wheels behind` : "none behind"}`;
+}
+
 /** "120 seats, fast": what a train of `cars` cars of model `m` holds and how quick it is. */
 export function modelSummary(m: TrainModel, cars: number): string {
   const speed = m.speed > 1.05 ? "fast" : m.speed < 0.95 ? "slow" : "normal speed";

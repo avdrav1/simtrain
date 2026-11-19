@@ -18,6 +18,7 @@ import { ERAS, MINUTES_PER_DAY, MONTHS, YEAR_DAYS, dayOfDate, departuresEvery, f
 import { CAR_LENGTH, type FreightAction, MAX_CARS, type Train, type TrainKind, cargoCapacity, pointBehindHead } from "../sim/train";
 import {
   COSTS,
+  FULL_REFUND_MINUTES,
   EAST_HAUL_TILES,
   IRON_RAIL_LIFE_DAYS,
   type GoalStatus,
@@ -70,7 +71,7 @@ import { Coach, SPOT_RADIUS, type Target, type TourStop } from "./coach";
 import { Replay, hasGrowth } from "./replay";
 import { type LineReport, type LineSort, type Tone, compareLines, formatMinutes, lineReport, routeSummary, shortMinutes } from "./lines";
 import { trainLoad, trainState } from "./trainlist";
-import { MODELS, type ModelId, type TrainModel, isModelId, modelSummary, modelsOf } from "../sim/models";
+import { MODELS, type ModelId, type TrainModel, isModelId, modelSummary, modelsOf, wheelsText } from "../sim/models";
 import { BUSINESSES, BUSINESS_KINDS, type BusinessKind, LAND_PRICE } from "../sim/business";
 import { type IconName, icon } from "./icons";
 import { engineHead, engineSvg } from "./engine";
@@ -290,6 +291,9 @@ export class Hud {
   /** A picture of the model about to be bought, beside the model list, and what it shows. */
   private readonly modelLook = el("span", { className: "model-look" });
   private modelLookFor = "";
+  /** The model about to be bought in numbers: price, seats or tonnes, running cost, and its wheels in words. */
+  private readonly modelInfo = el("span", { className: "model-info" });
+  private modelInfoFor = "";
   private readonly clock: HTMLSpanElement;
   private readonly funds: HTMLButtonElement;
   /** The region's people, with how they changed in the last hour; its figure, so it is only rewritten on a change. */
@@ -369,6 +373,8 @@ export class Hud {
   private live: (() => void) | null = null;
   /** What the panel was last built for; rebuilt when this changes. */
   private panelKey = "";
+  /** Whether the panel being built is the one already open, rebuilt after a change, rather than newly opened. */
+  private panelRebuilt = false;
   /** Today's takings when last looked, and whether the money was in the red, for the money sounds. */
   private lastTakings = 0;
   private wasRed = false;
@@ -512,6 +518,7 @@ export class Hud {
       this.modelSelect,
       this.modelLook,
       this.carsSelect,
+      this.modelInfo,
     ]);
     this.undoButton = el("button", { className: "undo", onclick: () => controller.undo() }, [icon("undo"), el("span", { className: "label" }, ["Undo"])]);
     this.pauseIcon = { play: icon("play"), pause: icon("pause") };
@@ -2683,6 +2690,7 @@ export class Hud {
     this.kindSelect.hidden = this.ui.tool !== "train" || !freight;
     this.modelSelect.hidden = this.ui.tool !== "train";
     this.modelLook.hidden = this.modelSelect.hidden;
+    this.modelInfo.hidden = this.modelSelect.hidden;
     if (this.ui.tool === "train") this.syncModels();
     // A choice of rails only while iron and steel are both made.
     const railChoice = this.ui.tool === "track" && this.world.railsOnSale().length > 1;
@@ -3040,7 +3048,8 @@ export class Hud {
       this.panel.contains(document.activeElement);
     if (key !== this.panelKey && !typing) {
       // Another thing picked opens at the top, not scrolled as far as the last one was.
-      if (!this.panelKey.startsWith(`${current?.kind}:${current?.id}:`)) this.panel.scrollTop = 0;
+      this.panelRebuilt = this.panelKey.startsWith(`${current?.kind}:${current?.id}:`);
+      if (!this.panelRebuilt) this.panel.scrollTop = 0;
       this.panelKey = key;
       this.panel.replaceChildren();
       this.live = null;
@@ -3353,7 +3362,10 @@ export class Hud {
       payoff.element,
       performance.element,
       el("h3", {}, ["Model"]),
+      el("div", { className: "meta" }, [wheelsText(MODELS[train.model].wheels)]),
       this.modelChanger(train),
+      el("h3", {}, ["Cars"]),
+      this.carsChanger(train),
     ];
     const timetable = [
       el("p", { className: "hint" }, ["Stops run in order and repeat. The train leaves at the first listed time after its dwell, or straight away if none are listed."]),
@@ -3368,6 +3380,32 @@ export class Hud {
       addStop,
       ...(draft.length > 0 ? [this.everyPicker(draft, apply)] : []),
     ];
+    // Sold within half an hour of buying, before it has left, a train fetches all it cost.
+    const sell = el("button", {
+      className: "danger",
+      onclick: () => {
+        const full = this.world.fullRefund(train);
+        const result = this.world.removeTrain(train.id);
+        if (result.ok && this.world.money !== null) this.controller.say(`${train.name} sold for ${formatMoney(result.value)}${full ? ", a full refund" : ""}`);
+        this.controller.select(null);
+      },
+    });
+    const sellFor = () => {
+      const full = this.world.fullRefund(train);
+      const text = this.world.money === null ? "Remove train" : `Sell train for ${formatMoney(this.world.saleValue(train))}${full ? " (full refund)" : ""}`;
+      if (sell.textContent !== text) sell.textContent = text;
+      sell.title = this.world.money === null
+        ? ""
+        : full
+          ? `Bought in the last ${FULL_REFUND_MINUTES} minutes and not yet left: you get back all it cost`
+          : `A train sells for ${Math.round(COSTS.trainRefund * 100)}% of what a new one costs`;
+    };
+    sellFor();
+    const liveBeforeSell = this.live;
+    this.live = () => {
+      liveBeforeSell?.();
+      sellFor();
+    };
     const overhaul = this.world.overhaulCost(train.id);
     const young = ageYears(train.builtAt, this.world.time) < 1 / YEAR_DAYS;
     const tools = [
@@ -3400,18 +3438,10 @@ export class Hud {
         this.copyButton(train, false),
         this.copyButton(train, true),
       ]),
-      el("div", { className: "actions" }, [
-        el("button", {
-          className: "danger",
-          onclick: () => {
-            const result = this.world.removeTrain(train.id);
-            if (result.ok && this.world.money !== null) this.controller.say(`${train.name} sold for ${formatMoney(result.value)}`);
-            this.controller.select(null);
-          },
-        }, [this.world.money === null ? "Remove train" : `Sell train (${formatMoney(this.world.trainResale(train.cars, train.model))})`]),
-      ]),
+      el("div", { className: "actions" }, [sell]),
     ];
-    // A train without a working timetable opens on it, where the next thing to do is.
+    // A train without a working timetable opens on it, where the next thing to do is (but stays on the
+    // tab in use when a change, such as adding a car, rebuilds the panel).
     const fresh = new Set(train.stops.map((s) => this.world.stations.get(s.stationId)?.townId)).size < 2;
     const name = el("input", {
       type: "text",
@@ -3445,7 +3475,7 @@ export class Hud {
       { id: "overview", label: "Overview", content: overview },
       { id: "timetable", label: `Timetable (${train.stops.length})`, content: timetable },
       { id: "tools", label: "Tools", content: tools },
-    ], this.world.jam(train) ? "overview" : fresh ? "timetable" : undefined);
+    ], this.world.jam(train) ? "overview" : fresh && !this.panelRebuilt ? "timetable" : undefined);
     this.overviewTab = tabbed[0]!.firstElementChild as HTMLButtonElement;
     const head = engineHead(this.world, train);
     const liveBeforeHead = this.live;
@@ -4498,11 +4528,15 @@ export class Hud {
   private syncModels(): void {
     const kind = this.ui.trainKind;
     const models = modelsOf(kind);
-    const key = `${kind}:${models.map((m) => this.world.modelOnSale(m.id)).join(",")}`;
+    // Each model on sale with its price for the cars picked, so they can be compared in the list.
+    const label = (m: TrainModel) =>
+      `${m.name}${this.saleNote(m) || (this.world.money === null ? "" : ` · ${formatMoney(this.world.trainPrice(this.ui.cars, m.id))}`)}`;
+    const labels = models.map(label);
+    const key = `${kind}:${labels.join(",")}`;
     if (key !== this.modelsFor) {
       this.modelsFor = key;
       this.modelSelect.replaceChildren(
-        ...models.map((m) => el("option", { value: m.id, disabled: !this.world.modelOnSale(m.id) }, [`${m.name}${this.saleNote(m)}`])),
+        ...models.map((m, i) => el("option", { value: m.id, disabled: !this.world.modelOnSale(m.id) }, [labels[i]!])),
       );
     }
     if (!this.world.modelOnSale(this.ui.models[kind])) this.ui.models[kind] = this.world.defaultModel(kind);
@@ -4514,6 +4548,27 @@ export class Hud {
       this.modelLookFor = look;
       this.modelLook.replaceChildren(engineSvg(this.ui.models[kind], color, 60));
     }
+    const facts = this.modelFacts(this.ui.models[kind], this.ui.cars);
+    const info = `${facts.numbers}|${facts.wheels}`;
+    if (info !== this.modelInfoFor) {
+      this.modelInfoFor = info;
+      this.modelInfo.replaceChildren(el("span", { className: "numbers" }, [facts.numbers]), el("span", { className: "wheels" }, [facts.wheels]));
+    }
+  }
+
+  /**
+   * A model in numbers for `cars` cars, at this year's prices: "$59,000 · 80 seats, normal speed ·
+   * $660 an hour to run", and its wheel arrangement in words.
+   */
+  private modelFacts(model: ModelId, cars: number): { numbers: string; wheels: string } {
+    const m = MODELS[model];
+    const money = this.world.money !== null;
+    const numbers = [
+      money ? formatMoney(this.world.trainPrice(cars, model)) : "",
+      modelSummary(m, cars),
+      money ? `${formatMoney(this.world.runningPrice(cars, model))} an hour to run` : "",
+    ].filter(Boolean).join(" · ");
+    return { numbers, wheels: wheelsText(m.wheels) };
   }
 
   /** Change a train to another model of its kind, while it stands at a platform, for the difference in price. */
@@ -4530,7 +4585,16 @@ export class Hud {
     pick.value = others.find((m) => this.world.modelOnSale(m.id))?.id ?? "";
     // The engine it would get.
     const look = el("span", { className: "model-look" });
-    const showLook = () => look.replaceChildren(...(isModelId(pick.value) ? [engineSvg(pick.value, train.color, 60)] : []));
+    // What the picked model would be, in the same numbers as the model list when buying.
+    const facts = el("div", { className: "meta model-facts" });
+    const showLook = () => {
+      look.replaceChildren(...(isModelId(pick.value) ? [engineSvg(pick.value, train.color, 60)] : []));
+      if (isModelId(pick.value)) {
+        // The list already gives seats and speed: here what it would cost to run, and its wheels.
+        const running = this.world.money === null ? "" : `Runs ${formatMoney(this.world.runningPrice(train.cars, pick.value))} an hour. `;
+        facts.replaceChildren(`${running}${wheelsText(MODELS[pick.value].wheels)}`);
+      } else facts.replaceChildren();
+    };
     showLook();
     const trade = tradeInButton(this.world, train, this.controller);
     const go = el("button", {
@@ -4567,7 +4631,51 @@ export class Hud {
     // Whether it may change depends on where it is, so keep the price line current.
     const timer = setInterval(() => (pick.isConnected ? refresh() : clearInterval(timer)), 500);
     refresh();
-    return others.length === 0 ? el("span") : el("div", {}, [trade.element, el("div", { className: "model-change" }, [look, pick, go, price])]);
+    return others.length === 0 ? el("span") : el("div", {}, [trade.element, el("div", { className: "model-change" }, [look, pick, go, price]), facts]);
+  }
+
+  /**
+   * Add a car to a train or take one off, while it stands at a platform: "Cars − 2 +", with what each
+   * costs or gives back beside it.
+   */
+  private carsChanger(train: Train): HTMLElement {
+    if (train.railway) return el("span");
+    const count = el("span", { className: "cars-count" });
+    const change = (cars: number) => {
+      const result = this.world.changeCars(train.id, cars);
+      if (!result.ok) {
+        this.controller.refuse(result.reason);
+        return;
+      }
+      const money = this.world.money === null ? "" : result.value >= 0 ? `, for ${formatMoney(result.value)}` : `, with ${formatMoney(-result.value)} back`;
+      this.controller.say(`${train.name} now has ${cars} car${cars > 1 ? "s" : ""}${money}`);
+      this.controller.sound.play("train");
+    };
+    const less = el("button", { title: "Take a car off", onclick: () => change(train.cars - 1) }, ["−"]);
+    const more = el("button", { title: "Add a car", onclick: () => change(train.cars + 1) }, ["+"]);
+    const note = el("span", { className: "meta" });
+    const refresh = () => {
+      count.textContent = `${train.cars} car${train.cars > 1 ? "s" : ""}`;
+      const add = train.cars < MAX_CARS ? this.world.carsChangeCost(train.id, train.cars + 1) : null;
+      const off = train.cars > 1 ? this.world.carsChangeCost(train.id, train.cars - 1) : null;
+      more.disabled = !add?.ok;
+      less.disabled = !off?.ok;
+      const free = this.world.money === null;
+      const parts: string[] = [];
+      if (add?.ok) parts.push(free ? "add one" : `add one for ${formatMoney(add.value)}`);
+      if (off?.ok) parts.push(free ? "take one off" : `take one off for ${formatMoney(-off.value)} back`);
+      const refused = [add, off].find((r) => r && !r.ok);
+      if (parts.length > 0) {
+        const text = parts.join(", ");
+        note.textContent = text.charAt(0).toUpperCase() + text.slice(1);
+      } else note.textContent = refused && !refused.ok ? refused.reason : "";
+    };
+    const timer = setInterval(() => (count.isConnected ? refresh() : clearInterval(timer)), 500);
+    refresh();
+    return el("div", {}, [
+      el("div", { className: "model-change cars-change" }, [less, count, more, note]),
+      el("p", { className: "hint" }, [`Up to ${MAX_CARS} cars, the length of a platform. Cars go on or come off only while the train stands at a platform.`]),
+    ]);
   }
 
   /** A train's stops in order, with repeats squeezed out: "Ashford ⇄ Brookvale ⇄ Cedar Hill". */
