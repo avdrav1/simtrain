@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { pointBehindHead } from "../src/sim/train";
 import { World } from "../src/sim/world";
 
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; reason: string }): T {
@@ -124,8 +125,14 @@ describe("backing up", () => {
     expect(refused.ok).toBe(false);
     if (!refused.ok) expect(refused.reason).toMatch(/nowhere to back up/);
     // The through station has a siding behind it.
+    const tail = pointBehindHead(world.width, a, a.cars);
     unwrap(world.backUp(a.id));
     expect(a.status).toBe("running");
+    // Turned round where it stood: its head is where its tail was, on no track it had left.
+    const head = pointBehindHead(world.width, a, 0);
+    expect(head.x).toBeCloseTo(tail.x);
+    expect(head.y).toBeCloseTo(tail.y);
+    expect(a.path).toHaveLength(Math.ceil(a.cars - a.progress) + 1);
     let reached = false;
     for (let t = 0; t < 120 && !reached; t += 0.25) {
       world.step(0.25);
