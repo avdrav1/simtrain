@@ -73,6 +73,7 @@ import { trainLoad, trainState } from "./trainlist";
 import { MODELS, type ModelId, type TrainModel, isModelId, modelSummary, modelsOf } from "../sim/models";
 import { BUSINESSES, BUSINESS_KINDS, type BusinessKind, LAND_PRICE } from "../sim/business";
 import { type IconName, icon } from "./icons";
+import { homesTitle, townMaterials } from "./townbuild";
 import { engineHead, engineSvg } from "./engine";
 import { engineLabel } from "../sim/engines";
 import { buyersSection } from "./buyers";
@@ -4659,8 +4660,15 @@ export class Hud {
     const moving = el("p", { className: "hint" });
     const commuting = el("p", { className: "meta" });
     const built = townGrowth(world, town, (selection) => this.controller.select(selection));
+    const materials = townMaterials(world, town);
+    // "homes for 800", with what that means on hover.
+    const people = document.createTextNode("");
+    const homes = el("span", { className: "explained" });
+    const rest = document.createTextNode("");
+    facts.append(people, homes, rest);
     this.live = () => {
       built.refresh();
+      materials.refresh();
       const service = serviceOf(town.rating);
       status.textContent = `${SERVICE_LABEL[service]}${town.rating === null ? "" : ` (${Math.round(town.rating * 100)}%)`}`;
       status.className = `status service-${service}`;
@@ -4668,7 +4676,10 @@ export class Hud {
       const pop = world.population(town);
       const cap = world.capacity(town);
       const jobs = world.jobs(town);
-      facts.textContent = `${pop.toLocaleString("en-US")} people, homes for ${cap.toLocaleString("en-US")} · ${jobs.toLocaleString("en-US")} jobs · ${waiting} waiting · today ${town.servedToday} took a train, ${town.lostToday} gave up`;
+      people.data = `${pop.toLocaleString("en-US")} people, `;
+      homes.textContent = `homes for ${cap.toLocaleString("en-US")}`;
+      homes.title = homesTitle(cap);
+      rest.data = ` · ${jobs.toLocaleString("en-US")} jobs · ${waiting} waiting · today ${town.servedToday} took a train, ${town.lostToday} gave up`;
       const routes = world.routes();
       const commutes = world.commutes(routes);
       const goal = Math.round(world.occupancyGoal(town, routes, commutes) * cap);
@@ -4702,6 +4713,7 @@ export class Hud {
       status,
       facts,
       growth,
+      materials.element,
       built.element,
       moving,
       commuting,

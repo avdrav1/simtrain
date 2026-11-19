@@ -1,6 +1,7 @@
 import { type Dir, DIRS, E, N, S, W, bit, dirBetween, dx, dy, edgesOf, opposite } from "./dir";
 import type { MissionId } from "./mission";
 import { type FactoryKind, CARGO_INFO, STANDS_IN, stockTotal } from "./industry";
+import type { PlannedJob } from "./materials";
 import {
   freightPay,
   LOAN_INTEREST_PER_DAY,
@@ -4773,9 +4774,8 @@ export class World implements TrainWorld {
       // Good service builds every time (fair too, with Boomtowns); fair service, or none at all, every other time; poor not at all.
       const service = serviceOf(town.rating);
       if (service === "poor" || (!this.fullPace(service) && quarter % 2 !== 0)) continue;
-      const suppliers = [...this.stations.values()].filter((s) => s.kind === "freight" && s.townId === town.id);
-      const budget = emptyStock();
-      for (const s of suppliers) for (const c of CARGOES) budget[c] += s.stock[c];
+      const suppliers = this.townYards(town);
+      const budget = this.yardStock(town);
       if (stockTotal(budget) === 0) continue;
       const job = this.nextBuildingJob(town, budget);
       if (!job) continue;
@@ -4794,6 +4794,32 @@ export class World implements TrainWorld {
       }
       this.buildJob(town, job, from);
     }
+  }
+
+  /** The freight stations whose yards a town builds from. */
+  townYards(town: Town): Station[] {
+    return [...this.stations.values()].filter((s) => s.kind === "freight" && s.townId === town.id);
+  }
+
+  /** What a town's freight yards hold between them, cargo by cargo: what it has to build with. */
+  yardStock(town: Town): Stock {
+    const stock = emptyStock();
+    for (const s of this.townYards(town)) for (const c of CARGOES) stock[c] += s.stock[c];
+    return stock;
+  }
+
+  /**
+   * For the town's panel: the building job it takes next with what its yards hold (`next`), and the one
+   * it would take with plenty of everything (`wanted`); each with the storeys it stands at once built
+   * (1 for a new house). Null when it can't afford any job, or (`wanted`) has nowhere left to build.
+   */
+  buildingOutlook(town: Town): { next: PlannedJob | null; wanted: PlannedJob | null } {
+    const plan = (budget: Stock): PlannedJob | null => {
+      const job = this.nextBuildingJob(town, budget);
+      return job && { cost: job.cost, cargo: job.cargo, level: job.raise ? this.buildingLevel[job.tile]! + 1 : 1 };
+    };
+    const stock = this.yardStock(town);
+    return { next: stockTotal(stock) === 0 ? null : plan(stock), wanted: plan(Object.fromEntries(CARGOES.map((c) => [c, Infinity])) as Stock) };
   }
 
   /**
