@@ -9,6 +9,8 @@ export const LEVEL_KEY = "e";
 export interface TrackPlans {
   cheapest: Array<[number, number]>;
   level: Array<[number, number]> | null;
+  /** Why the drag has no route, when it has none: `cheapest` is then only track along x then y, to show where. */
+  refused?: string | null;
 }
 
 /** Parts of a bill smaller than this share of it go into "other". */

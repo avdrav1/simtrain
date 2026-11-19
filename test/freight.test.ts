@@ -212,8 +212,8 @@ describe("the main line belongs to the railway", () => {
 
   it("lets your track cross it straight across, and nothing else", () => {
     const { world } = crossing();
-    const station = "The main line belongs to the railway: build your stations off it";
-    const track = "The main line belongs to the railway: your track can only cross it, straight across";
+    const station = "The main line belongs to the railway: build your stations off it. Its depot supplies freight stations within 6 tiles";
+    const track = "The main line belongs to the railway: your track can only cross it, straight across. Its depot supplies freight stations within 6 tiles";
     expect(world.checkStation(10, 6, "x")).toBe(station);
     expect(world.checkStation(10, 6, "y")).toBe(station);
     // Joining it, ending on it, or turning on it.

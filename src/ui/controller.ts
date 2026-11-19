@@ -332,7 +332,7 @@ export class Controller {
         preview = path.map(([x, y]) => world.index(x, y)).filter((t) => t >= 0);
         // A single tile before dragging is just a cursor, not an error.
         if (path.length < 2) break;
-        const reason = world.checkTrack(path, rail);
+        const reason = plans.refused ?? world.checkTrack(path, rail);
         const quote = world.trackQuote(path, rail);
         const cost = quote.cost;
         previewValid = reason === null;
@@ -703,8 +703,8 @@ export class Controller {
   }
 
   /**
-   * The track a drag from `start` to `end` lays: the cheapest route, or, with none nearby, the plain one along x then y, so the
-   * refusal says what is in the way. An end released just beside a platform end runs onto that platform, so it joins it rather
+   * The track a drag from `start` to `end` lays: the cheapest route, or, with none nearby, the plain one along x then y to show
+   * where (dragPlans' `refused` says why there is no route). An end released just beside a platform end runs onto that platform, so it joins it rather
    * than stopping one tile short.
    */
   private dragPath(start: { x: number; y: number }, end: { x: number; y: number }): Array<[number, number]> {
@@ -720,16 +720,21 @@ export class Controller {
     const level = this.ui.trackMode === "level";
     const key = `${level ? "level" : "track"},${start.x},${start.y},${end.x},${end.y},${this.world.version},${this.world.buildingsVersion}`;
     if (this.planned?.key !== key) {
+      let refused: string | null = null;
       const plan = (opts: { level?: boolean }) => {
         const a = this.world.platformEndNear(start.x, start.y) ?? start;
         const b = this.world.platformEndNear(end.x, end.y) ?? end;
         const snapped = a.x !== b.x || a.y !== b.y ? this.world.planTrack(a.x, a.y, b.x, b.y, opts) : null;
-        return snapped ?? this.world.planTrack(start.x, start.y, end.x, end.y, opts) ?? World.trackPath(start.x, start.y, end.x, end.y);
+        if (snapped) return snapped;
+        const route = this.world.trackPlan(start.x, start.y, end.x, end.y, opts);
+        if ("path" in route) return route.path;
+        refused ??= route.reason;
+        return World.trackPath(start.x, start.y, end.x, end.y);
       };
       const cheapest = plan({});
-      const climbs = this.world.trackQuote(cheapest).newHillTiles > 0;
+      const climbs = refused === null && this.world.trackQuote(cheapest).newHillTiles > 0;
       const round = worthLevel(this.world, cheapest, level || climbs ? plan({ level: true }) : null);
-      this.planned = { key, plans: { cheapest, level: round } };
+      this.planned = { key, plans: { cheapest, level: round, refused } };
     }
     return this.planned.plans;
   }
@@ -750,6 +755,8 @@ export class Controller {
     }
     const path = this.dragPath(start, end);
     if (path.length < 2) return;
+    const refused = this.dragPlans(start, end).refused;
+    if (refused) return this.refuse(refused);
     const result = this.world.layTrack(path, this.rail());
     if (!result.ok) this.refuse(result.reason);
     else if (result.value > 0 || this.world.money === null) this.sound.play("track", path.length);

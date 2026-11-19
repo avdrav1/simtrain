@@ -6,7 +6,7 @@
 import { PATIENCE, RATING_GOOD, serviceOf } from "./economy";
 import { STOCKPILE_CAPACITY, type Factory, factoryCargo } from "./industry";
 import { worksEra } from "./history";
-import type { Station, Town, World } from "./world";
+import { INTERCHANGE_REACH, type Station, type Town, type World } from "./world";
 
 export type IssueKind =
   /** A town with no passenger station, or a factory no freight station collects from. */
@@ -149,4 +149,11 @@ export function worksInputs(world: World, factory: Factory): WorksInput[] {
     const held = yards.reduce((sum, s) => sum + s.stock[cargo], 0);
     return { cargo, perTonne: era[cargo], held, short: held < era[cargo] };
   });
+}
+
+/** What a depot's marker says: what the railway brings there, and where it goes on to, or how to get it. */
+export function depotNote(world: World, depot: Station): string {
+  const yards = world.interchangesOf(depot).map((s) => s.name);
+  const where = yards.length > 0 ? `They go on to ${yards.join(" and ")}.` : `Build a freight station within ${INTERCHANGE_REACH} tiles and they go to your yard.`;
+  return `Railway depot: the railway's trains bring materials here.\n${where}`;
 }

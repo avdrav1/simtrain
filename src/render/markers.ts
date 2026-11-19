@@ -1,6 +1,6 @@
 import { Container, Graphics, GraphicsContext, GraphicsPath, Text } from "pixi.js";
 import { type Service, serviceOf } from "../sim/economy";
-import { type Issue, type IssueKind, type Issues, mapIssues } from "../sim/status";
+import { type Issue, type IssueKind, type Issues, depotNote, mapIssues } from "../sim/status";
 import type { World } from "../sim/world";
 import { type IconName, PATHS } from "../ui/icons";
 import { LABEL_FONT } from "./effects";
@@ -33,6 +33,9 @@ const ICON_SCALE = 0.6;
 const BADGE_RADIUS = 17;
 /** A town with Good service and nothing wrong keeps the plain dot it always had. */
 const DOT_RADIUS = 10;
+/** The depot's badge: smaller than a trouble badge, in the grey of the railway's main line, as it only says what the depot is for. */
+const DEPOT_RADIUS = 13;
+const DEPOT_GREY = 0x8a96a3;
 /** An offer's tag and a contract's ring: the gold of the checklist's envelope. */
 const OFFER_GOLD = 0xffd479;
 /** Real milliseconds between fresh looks at what is wrong, between changes to the map. */
@@ -59,13 +62,17 @@ interface Marker {
   target: MarkerTarget;
   spot: MarkerSpot;
   issue: Issue | null;
+  /** What the marker says when it isn't about trouble: the depot's. */
+  note: string | null;
+  /** Its radius on the icons' grid, for pointing at it. */
+  radius: number;
   graphics: Graphics;
 }
 
 /**
  * The map's status markers: over each town its service, as a badge saying what keeps it from Good
  * (or the plain dot when nothing does), and beside a station's or factory's name a badge when
- * something there is wrong. Pointing at one, or tapping it, shows what it means.
+ * something there is wrong; and beside each depot's name a quiet badge saying what it is for. Pointing at one, or tapping it, shows what it means.
  */
 export class Markers {
   readonly layer = new Container();
@@ -122,8 +129,8 @@ export class Markers {
     if (hit) {
       const town = hit.target.kind === "town" ? this.world.towns.find((t) => t.id === hit.target.id) : undefined;
       const service = town && town.rating !== null ? `${SERVICE_NAMES[serviceOf(town.rating)]} service` : null;
-      const text = [service, hit.issue?.text].filter((line) => line).join("\n");
-      const radius = (hit.issue ? BADGE_RADIUS : DOT_RADIUS) * ICON_SCALE * (hit.spot.grows ? grow : 1);
+      const text = [service, hit.issue?.text, hit.note].filter((line) => line).join("\n");
+      const radius = hit.radius * ICON_SCALE * (hit.spot.grows ? grow : 1);
       this.showTip(text, hit.graphics.x + radius, hit.graphics.y, zoom);
       return;
     }
@@ -152,7 +159,7 @@ export class Markers {
     for (let i = this.markers.length - 1; i >= 0; i--) {
       const m = this.markers[i]!;
       if (!m.graphics.visible) continue;
-      const r = (m.issue ? BADGE_RADIUS : DOT_RADIUS) * ICON_SCALE * (m.spot.grows ? grow : 1) + 3;
+      const r = m.radius * ICON_SCALE * (m.spot.grows ? grow : 1) + 3;
       if (Math.hypot(p.x - m.graphics.x, p.y - m.graphics.y) <= r) return m;
     }
     return undefined;
@@ -163,13 +170,13 @@ export class Markers {
     this.layer.removeChildren();
     this.markers = [];
     this.offerTags = [];
-    const add = (target: MarkerTarget, issue: Issue | null, context: GraphicsContext) => {
+    const add = (target: MarkerTarget, issue: Issue | null, context: GraphicsContext, note: string | null = null, radius = issue ? BADGE_RADIUS : DOT_RADIUS) => {
       const spot = spots.get(`${target.kind}:${target.id}`);
       if (!spot) return;
       const graphics = new Graphics(context);
       graphics.pivot.set(12, 12);
       this.layer.addChild(graphics);
-      this.markers.push({ target, spot, issue, graphics });
+      this.markers.push({ target, spot, issue, note, radius, graphics });
     };
     for (const town of this.world.towns) {
       const issue = issues.towns.get(town.id) ?? null;
@@ -178,6 +185,9 @@ export class Markers {
       else if (town.rating !== null) add({ kind: "town", id: town.id }, null, this.dot(fill));
     }
     for (const [id, issue] of issues.stations) add({ kind: "station", id }, issue, this.badge(issue.kind, issue.kind === "yardFull" ? ALARM : WARN));
+    for (const depot of this.world.depots()) {
+      if (!issues.stations.has(depot.id)) add({ kind: "station", id: depot.id }, null, this.depotBadge(), depotNote(this.world, depot), DEPOT_RADIUS);
+    }
     for (const [id, issue] of issues.factories) {
       const fill = issue.kind === "strike" ? IDLE : issue.kind === "needsCoal" || issue.kind === "needsCoalOre" ? COAL : issue.kind === "needsOre" ? ORE : WARN;
       add({ kind: "factory", id }, issue, this.badge(issue.kind, fill));
@@ -213,6 +223,19 @@ export class Markers {
   /** A thin gold ring round the badge: a petition or haul taken on. */
   private ring(): GraphicsContext {
     return this.cached("contract", () => new GraphicsContext().circle(12, 12, BADGE_RADIUS + 3.5).stroke({ width: 2.2, color: OFFER_GOLD }));
+  }
+
+  /** The depot's badge: a small grey disc with a crate on it. */
+  private depotBadge(): GraphicsContext {
+    return this.cached("depot", () => {
+      const c = new GraphicsContext().circle(12, 12, DEPOT_RADIUS).fill(DEPOT_GREY).stroke({ width: 3, color: INK });
+      const scale = 0.68;
+      c.save();
+      c.scale(scale).translate(12 - 12 * scale, 12 - 12 * scale);
+      for (const d of PATHS.cargo) c.path(new GraphicsPath(d)).stroke({ width: 2.8, color: INK, cap: "round", join: "round" });
+      c.restore();
+      return c;
+    });
   }
 
   private dot(fill: number): GraphicsContext {
