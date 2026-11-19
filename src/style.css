@@ -2703,7 +2703,8 @@ button.locked {
 
 /* ---- Reports → Population ---- */
 
-.tiles.region {
+.tiles.region,
+.tiles.books {
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
 }
 
@@ -3694,4 +3695,15 @@ html.intro #hud.phone .modal-actions {
   text-decoration: underline dotted;
   text-underline-offset: 2px;
   cursor: help;
+}
+
+/* A part of a report most players need less often, folded under a line that opens it. */
+.panel details.fold {
+  margin: 8px 0;
+}
+
+.panel details.fold > summary {
+  cursor: pointer;
+  color: var(--link);
+  margin-bottom: 6px;
 }

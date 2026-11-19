@@ -3857,7 +3857,6 @@ export class Hud {
       addLedger(sum, world.ledger.today);
       return sum;
     };
-    const loanLine = el("p", { className: "status" });
     const paidBack = railwayPayoff(world);
     // Each business's takings, and all of them together; a row opens the business.
     const businessRows: Array<() => void> = [];
@@ -3935,15 +3934,64 @@ export class Hud {
       money(building[3], -year.building);
       for (const update of businessRows) update();
       paidBack.refresh();
-      loanLine.textContent = `Cash ${formatMoney(world.money ?? 0)} · loan ${formatMoney(world.loan)} of ${formatMoney(LOAN_LIMIT)}`;
     };
     const act = (run: () => { ok: boolean; reason?: string }) => () => {
       const result = run();
       if (!result.ok) this.controller.refuse(result.reason ?? "");
     };
+    // The numbers a player looks for first, as tiles; the loan's buttons under them.
+    const tile = (label: string) => {
+      const value = el("div", { className: "value" });
+      const sub = el("div", { className: "sub" });
+      return { value, sub, tile: el("div", { className: "tile" }, [el("div", { className: "label" }, [label]), value, sub]) };
+    };
+    const cashTile = tile("Cash");
+    const profitTile = tile(`Profit ${world.calendarYear()}`);
+    const loanTile = tile("Loan");
+    const keyNumbers = () => {
+      const year = operatingProfit(thisYear());
+      cashTile.value.textContent = formatMoney(world.money ?? 0);
+      cashTile.value.className = `value ${(world.money ?? 0) < 0 ? "bad" : ""}`;
+      cashTile.sub.textContent = `net worth ${formatMoney(world.netWorth() ?? 0)}`;
+      profitTile.value.textContent = formatMoney(year);
+      profitTile.value.className = `value ${year < 0 ? "bad" : year > 0 ? "good" : ""}`;
+      profitTile.sub.textContent = `yesterday ${formatMoney(operatingProfit(world.ledger.yesterday))}`;
+      loanTile.value.textContent = formatMoney(world.loan);
+      loanTile.sub.textContent = `of ${formatMoney(LOAN_LIMIT)}, ${LOAN_INTEREST_PER_DAY * 100}% a day`;
+    };
+    const liveLedger = this.live;
+    this.live = () => {
+      liveLedger?.();
+      keyNumbers();
+    };
+    // Businesses and land a player hasn't bought fold away; once there are some they show.
+    const holdings = [
+      { name: "Businesses", has: world.businesses.length > 0, nodes: businessSection },
+      { name: "Land", has: world.plots.length > 0, nodes: landSection },
+    ];
+    const none = holdings.filter((h) => !h.has);
+    const unowned =
+      none.length === 0
+        ? []
+        : [
+            el("details", { className: "fold" }, [
+              el("summary", {}, [`${none.map((h, i) => (i === 0 ? h.name : h.name.toLowerCase())).join(" and ")}: none yet`]),
+              ...none.flatMap((h) => h.nodes),
+            ]),
+          ];
     this.panel.append(
       el("h2", {}, ["Reports"]),
       this.reportTabs("finances"),
+      el("div", { className: "tiles books" }, [cashTile.tile, profitTile.tile, loanTile.tile]),
+      el("div", { className: "actions" }, [
+        offers(world, "loan")
+          ? el("button", { onclick: act(() => world.takeLoan()) }, [`Borrow ${formatMoney(LOAN_STEP)}`])
+          : el("button", { className: "locked", title: "Borrowing isn't on this map", ariaDisabled: "true", onclick: () => this.controller.say("Borrowing isn't on this map") }, [
+              icon("lock"),
+              `Borrow ${formatMoney(LOAN_STEP)}`,
+            ]),
+        el("button", { onclick: act(() => world.repayLoan()) }, [`Repay ${formatMoney(LOAN_STEP)}`]),
+      ]),
       el("table", { className: "ledger" }, [
         el("thead", {}, [el("tr", {}, [el("th"), el("th", {}, ["Today"]), el("th", {}, ["Yesterday"]), el("th", {}, [`${world.calendarYear()}`])])]),
         el("tbody", {}, [
@@ -3954,24 +4002,16 @@ export class Hud {
         ]),
       ]),
       paidBack.element,
-      ...businessSection,
-      ...landSection,
-
-      el("p", { className: "hint" }, [
-        `Trains cost money every hour they run; track and stations cost upkeep at midnight. ${world.unlimitedMoney ? "Unlimited money is on: nothing is refused and the company can't go bankrupt, however far into the red." : "Two midnights in a row in the red and the company is bankrupt."} Each game day is a month: at the end of December the year's books close and ${Math.round(world.taxRate() * 100)}% of a year's running profit is paid in tax.`,
+      ...holdings.filter((h) => h.has).flatMap((h) => h.nodes),
+      ...unowned,
+      el("details", { className: "fold" }, [
+        el("summary", {}, ["How the books work"]),
+        el("p", { className: "hint" }, [
+          `Trains cost money every hour they run; track and stations cost upkeep at midnight. ${world.unlimitedMoney ? "Unlimited money is on: nothing is refused and the company can't go bankrupt, however far into the red." : "Two midnights in a row in the red and the company is bankrupt."} Each game day is a month: at the end of December the year's books close and ${Math.round(world.taxRate() * 100)}% of a year's running profit is paid in tax.`,
+        ]),
+        el("p", { className: "hint price-level" }, [priceLevelText(world)]),
+        el("p", { className: "hint" }, [`Loans cost ${LOAN_INTEREST_PER_DAY * 100}% interest a day.`]),
       ]),
-      el("p", { className: "hint price-level" }, [priceLevelText(world)]),
-      loanLine,
-      el("div", { className: "actions" }, [
-        offers(world, "loan")
-          ? el("button", { onclick: act(() => world.takeLoan()) }, [`Borrow ${formatMoney(LOAN_STEP)}`])
-          : el("button", { className: "locked", title: "Borrowing isn't on this map", ariaDisabled: "true", onclick: () => this.controller.say("Borrowing isn't on this map") }, [
-              icon("lock"),
-              `Borrow ${formatMoney(LOAN_STEP)}`,
-            ]),
-        el("button", { onclick: act(() => world.repayLoan()) }, [`Repay ${formatMoney(LOAN_STEP)}`]),
-      ]),
-      el("p", { className: "hint" }, [`Loans cost ${LOAN_INTEREST_PER_DAY * 100}% interest a day.`]),
       el("button", { className: "link", onclick: () => this.controller.select({ kind: "lines", id: 0 }) }, ["See how each line is doing →"]),
     );
   }
