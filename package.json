@@ -12,7 +12,8 @@
     "playtest": "vitest run --config playtest/vitest.config.ts playtest/playtest.test.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p functions",
     "deploy:pages": "pnpm test && VITE_BUILD=$(git rev-parse --short HEAD) pnpm build && wrangler pages deploy dist --project-name simtrain --branch master",
-    "deploy:preview": "b=${PREVIEW_BRANCH:-$(git branch --show-current)}; if [ -z \"$b\" ] || [ \"$b\" = master ]; then echo 'deploy:preview: check out a branch other than master (production is deploy:pages)' >&2; exit 1; fi; pnpm test && VITE_BUILD=$(git rev-parse --short HEAD) pnpm build && wrangler pages deploy dist --project-name simtrain --branch \"$b\""
+    "deploy:preview": "b=${PREVIEW_BRANCH:-$(git branch --show-current)}; if [ -z \"$b\" ] || [ \"$b\" = master ]; then echo 'deploy:preview: check out a branch other than master (production is deploy:pages)' >&2; exit 1; fi; pnpm test && VITE_BUILD=$(git rev-parse --short HEAD) pnpm build && wrangler pages deploy dist --project-name simtrain --branch \"$b\"",
+    "itch:zip": "mkdir -p dist-itch && rm -f dist-itch/carnegie-itch.zip && cd itch && zip -q ../dist-itch/carnegie-itch.zip index.html && echo dist-itch/carnegie-itch.zip"
   },
   "devEngines": {
     "packageManager": {

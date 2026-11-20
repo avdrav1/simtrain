@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Carnegie</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #10151c; overflow: hidden; }
+  iframe { display: block; width: 100%; height: 100%; border: 0; }
+</style>
+</head>
+<body>
+<!-- The itch.io upload: the live game at carnegiegame.com, tagged so the play statistics count itch players apart. -->
+<iframe id="game" src="https://carnegiegame.com/?ref=itch" title="Carnegie" allow="autoplay; fullscreen; clipboard-write" allowfullscreen></iframe>
+<script>
+  // Keys go to the game as soon as the page is clicked, not only after a click inside the map.
+  const game = document.getElementById("game");
+  game.addEventListener("load", () => game.focus());
+  addEventListener("pointerdown", () => game.focus());
+</script>
+</body>
+</html>
